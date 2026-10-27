@@ -29,7 +29,9 @@ import {
 import { swapCostOf } from '../../src/core/state/battleState.js';
 import {
   createRun, enterBattle, createRunBattle, finishBattle, completeRewards, completeRoom, isBossFloor,
+  enterRoomFromPrep, roomOf,
 } from '../../src/core/run/runFlow.js';
+import { isRoomKind, roomOfKind } from '../../src/core/run/towerLayout.js';
 import { restoreRunFromSave } from '../../src/core/run/saveRestore.js';
 import { chooseSkillReward, chooseRewardPack, PACKS } from '../../src/core/run/rewards.js';
 import {
@@ -51,7 +53,7 @@ import {
   ensureGurpasStock, gurpasView, buyGurpas, takeGurpasCard, sellGurpasRelic, removeCardAtGurpas,
 } from '../../src/core/run/rooms/gurpas.js';
 
-import { defOf, plain, cardDefLine, slotResultText, slotOutcomeText, eventResultText } from './format.mjs';
+import { defOf, plain, cardDefLine, slotResultText, slotOutcomeText, eventResultText, intentText } from './format.mjs';
 import {
   num, idxOk, isIdxArg, nameMatches, resolveHandStrict, resolveHandArg, pickHandCard,
   resolveChoiceArg, resolveChoiceStrict,
@@ -94,9 +96,16 @@ export function freshStateFromSave(save, { makePresenter = null, onBattle = null
   return S;
 }
 
-/** 战斗动作直达：prep 阶段先自动开战（免 fight），再幂等装配本场战斗。 */
+/** 战斗动作直达：prep 阶段先自动开战（免 fight；房间层显式报错指路），再幂等装配本场战斗。 */
 export function ensureBattle(S) {
-  if (S.run.gameStage === 'prep') enterBattle(S.run);
+  if (S.run.gameStage === 'prep') {
+    // 塔楼改制：prep 是楼层统一入口——房间类层没有遭遇，fight/auto 在此指路进房
+    if (!S.run.encounter?.length) {
+      const kind = roomOf(S.run, S.run.floor) ?? '?';
+      throw new Error(`第 ${S.run.floor} 层是房间层（${kind}）——用 next 进房交互；fight/auto 只用于战斗层`);
+    }
+    enterBattle(S.run);
+  }
   if (S.run.gameStage !== 'battle') throw new Error(`当前不在战斗阶段（${stageCn(S.run.gameStage)}）`);
   if (!S.battle) {
     S.presenter.clear(); // 战斗日志按场清零
@@ -227,6 +236,33 @@ const ACTION_WORDS = new Set([
 ]);
 
 export function exec(S, raw) {
+  const r = execInner(S, raw);
+  trackIntentDelta(S);
+  return r;
+}
+
+// ---- 意图活体对账（2026-10-28：R12 手操实录死因——喂暴怒后「9×3（共27）」实际打成
+// 9×4/×5，真 UI 意图动态更新而 headless 文本快照骗人）----
+// 每次 exec 后对账存活敌人的意图文本：**同一回合内**（turn 未推进）意图被出牌改写
+// （喂暴怒/叠力量/晕眩打断/机制触发）时记进 S.intentDelta，render 显式报警「旧→新」。
+// 跨回合的意图轮换是正常刷新，不报。按 uniqueID 对账（同名敌人死亡/复活不误报）。
+function trackIntentDelta(S) {
+  const bs = S.battle?.battleState;
+  if (!bs) { S._intentSnap = null; S.intentDelta = null; return; }
+  const now = new Map();
+  for (const e of bs.enemies) if (!e.isDead()) now.set(e.uniqueID, { name: e.name, text: intentText(e) });
+  const prev = S._intentSnap;
+  S._intentSnap = { turn: bs.turn.count, map: now };
+  if (!prev || prev.turn !== bs.turn.count) { S.intentDelta = null; return; }   // 新回合：正常轮换
+  const lines = [];
+  for (const [uid, cur] of now) {
+    const old = prev.map.get(uid);
+    if (old && old.text !== cur.text) lines.push(`${cur.name}: ${old.text} → ${cur.text}`);
+  }
+  S.intentDelta = lines.length ? lines : null;
+}
+
+function execInner(S, raw) {
   const t = raw.trim().split(/\s+/);
   const cmd = t[0];
   if (!['note', 'dev', 'state', 'deck', 'terms', 'help'].includes(cmd)) {
@@ -337,8 +373,12 @@ function execBattle(S, cmd, t) {
       return;
     }
     case 'fight':
-      if (stage !== 'prep') throw new Error('只能在战前准备(frep/prep)阶段开战');
-      enterBattle(run); ensureBattle(S);
+      // prep（战斗层）→ 开战；已在 battle（挑战事件 outcome 切入）且未装配 → 补装配。
+      // 只装配不出牌（出牌用 play/auto）——牌组脚本按手牌顺序自定义出牌序的基石。
+      if (stage !== 'prep' && !(stage === 'battle' && !S.battle)) {
+        throw new Error('只能在战前准备(prep)阶段开战（或挑战事件切入后未开打的 battle）');
+      }
+      ensureBattle(S);
       S.lastOutcome = '⚔ 战斗开始';
       return;
     case 'play': {
@@ -466,8 +506,7 @@ function execBattle(S, cmd, t) {
       return;
     }
     case 'auto': {
-      if (stage === 'prep') { enterBattle(run); }
-      const battle = ensureBattle(S);
+      const battle = ensureBattle(S);   // prep（战斗层）→ battle + 装配（房间层在此报错指路 next）
       let steps = 0;
       while (!isBattleFinished(battle)) {
         if (++steps > 600) throw new Error('auto 战斗超步数，疑似卡死');
@@ -523,7 +562,9 @@ function execReward(S, cmd, t) {
   S.lastOutcome = '跳过奖励';
 }
 
-// ---- 奖励房（含常驻售货机；房间类型分流到各自子解释器） ----
+// ---- 奖励房（房间类型分流到各自子解释器；商店房 = 三机同房，售货机/老虎机/银行机动作并存）----
+// 塔楼改制：老虎机+银行机并入商店房——slot/bank 系动词在 shop 房里照常可用
+const SLOT_VERBS = new Set(['spin', 'claim', 'drop', 'upgrade', 'devour', 'bank', 'gift']);
 function execRoom(S, t) {
   const run = S.run;
   if (run.gameStage !== 'room') throw new Error('当前不在奖励房');
@@ -546,13 +587,13 @@ function execRoom(S, t) {
       + '｜离开：next');
   }
   if (room === 'gurpas') return execRoomGurpas(S, t);
-  if (room === 'slot') return execRoomSlot(S, t);
+  if (room === 'slot' || (room === 'shop' && SLOT_VERBS.has(a))) return execRoomSlot(S, t);
   if (room === 'event') return execRoomEvent(S, t);
-  // 商店房：房间本体无动作，全部交互在售货机（X2 巡检实报：兜底「未知房间类型：shop」
-  // 泄露内部枚举名且误导——shop 是合法房型，只是没有 act 动作）
+  // 商店房：房间本体无动作，全部交互在三台机器（X2 巡检实报：兜底「未知房间类型：shop」
+  // 泄露内部枚举名且误导——shop 是合法房型，只是没有「act 房间动作」）
   if (room === 'shop') {
     throw new Error(`商店房没有「act ${a}」——货架在售货机：act shop buy <#> 购买`
-      + '｜act shop claim <#> 卡包/遗物包三选一｜离开：next');
+      + '｜act shop claim <#> 三选一｜老虎机：act spin ｜银行机：act bank deposit/withdraw｜离开：next');
   }
   throw new Error(`未知房间类型：${room}`);
 }
@@ -1116,7 +1157,19 @@ function execRelic(S, t) {
 function execNext(S) {
   const run = S.run;
   const stage = run.gameStage;
-  if (stage === 'reward') { completeRewards(run); S.roomDone = false; S.lastOutcome = '离开奖励'; return; }
+  // 塔楼改制：prep 是楼层统一入口——房间类层用 next 进房（fight/auto 只用于战斗层）
+  if (stage === 'prep') {
+    const kind = roomOf(run, run.floor) ?? null;
+    if (isRoomKind(kind)) {
+      enterRoomFromPrep(run);
+      S.roomDone = false; S.campNudged = false;
+      S.lastOutcome = `进入房间（${kind}）：${roomOfKind(kind) === 'event' ? 'act choose <#> 选选项 ｜ act skip 跳过'
+        : 'act <动作> 交互（help 看动作表）'}｜next 离开`;
+      return;
+    }
+    throw new Error(`第 ${run.floor} 层是战斗层（${kind}）——用 fight/auto 开战，next 只用于房间层进房`);
+  }
+  if (stage === 'reward') { completeRewards(run); S.roomDone = false; S.lastOutcome = '奖励领取完成，前往下一层'; return; }
   if (stage === 'room') {
     // 训练必做且先于篝火（2026-09-18 改版）：没开局 / 尾款未清不许离场（GUI 义务门同口径）
     if (run.currentRoom === 'campTraining' || run.currentRoom === 'training') {
@@ -1140,7 +1193,18 @@ function execNext(S) {
       S.lastOutcome = '🔥 还没在火边歇过呢（营地休整未用：act rest 恢复约 35% 生命；再 next 一次直接离房）';
       return;
     }
-    completeRoom(run); S.roomDone = false; S.campNudged = false; S.lastOutcome = '离开房间'; return;
+  // 塔楼改制：挑战事件选打 → completeRoom 切战斗；购物事件选店 → 房内换房——
+  // 离房动作统一走 completeRoom，按落点改写回执指路
+  completeRoom(run); S.roomDone = false; S.campNudged = false;
+  if (run.gameStage === 'battle') {
+    S.lastOutcome = '⚔ 挑战成立——进入战斗（fight/auto 开打）';
+  } else if (run.currentRoom === 'shop') {
+    S.roomDone = false;
+    S.lastOutcome = '🛒 本层切换为商店房：act shop buy <#> ｜ act spin 拉杆 ｜ act bank 存取 ｜ next 离开';
+  } else {
+    S.lastOutcome = '离开房间';
   }
+  return;
+}
   throw new Error(`当前阶段无需 next（${stageCn(stage)}）`);
 }

@@ -70,7 +70,7 @@ function debugSavesPlugin(root) {
             const name = `fxwork-${Date.now().toString(36)}`;
             const args = [
               'tools/saveForge.mjs', '--out', name,
-              '--floor', String(Math.min(Math.max(Number(floor), 1), 43)),
+              '--floor', String(Math.min(Math.max(Number(floor), 1), 65)),
               '--hp', String(Math.min(Math.max(Number(hp), 1), 999)),
               '--seed', String(Math.floor(Math.random() * 1e6)),
             ];

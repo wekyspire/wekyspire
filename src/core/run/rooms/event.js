@@ -17,9 +17,11 @@
 // 占位说明：事件美术只是"取图用的 key"，真素材丢 `src/assets/images/events/<key>.webp` 自动顶替。
 import { allEvents, hasEvent, getEventDefinition } from '../../events/registry.js';
 import { createRunContext } from '../runContext.js';
+import { fixedEventOfKind, kindStaticOf } from '../towerLayout.js';
 
-/** 该事件是否允许在当前 run 出现（模式门禁 + 内容自定义前提）。 */
+/** 该事件是否允许在当前 run 出现（模式门禁 + 内容自定义前提；固定事件不进池）。 */
 export function eventEligible(run, def) {
+  if (def.fixed) return false;
   const mode = def.mode ?? 'both';
   if (mode === 'story' && !run.storyMode) return false;
   if (mode === 'endless' && run.storyMode) return false;
@@ -33,13 +35,20 @@ export const eventPool = (run) => allEvents().filter(def => eventEligible(run, d
 const findScript = (id) => (id && hasEvent(id) ? getEventDefinition(id) : null);
 
 /**
- * 抽到的事件（确定性 + 缓存）：首次取时在可用池里按 weight 抽一个并存进 `run.roomData.eventId`，
+ * 抽到的事件（确定性 + 缓存）：固定事件层（challenge/market/myth）按 kind 表直取；
+ * 普通 event 层首次取时在可用池里按 weight 抽一个并存进 `run.roomData.eventId`，
  * 同一次遇到再取永远同一件（重绘/重进房不重抽、不再消耗 rng）。
  */
 export function eventScriptOf(run) {
   if (run.currentRoom !== 'event') throw new Error('当前不在事件房');
   const cached = findScript(run.roomData?.eventId);
   if (cached) return cached;
+  const fixed = fixedEventOfKind(run.roomTable?.[run.floor] ?? kindStaticOf(run.floor));
+  if (fixed) {
+    if (!hasEvent(fixed)) throw new Error(`固定事件未注册：${fixed}（kind=${run.roomTable?.[run.floor]}）`);
+    run.roomData = { ...(run.roomData ?? {}), eventId: fixed };
+    return getEventDefinition(fixed);
+  }
   const pool = eventPool(run);
   if (!pool.length) throw new Error('没有可用的事件（事件池为空或全被 requires/模式挡掉）');
   const total = pool.reduce((s, d) => s + Math.max(0, d.weight ?? 1), 0);
@@ -70,8 +79,11 @@ export function eventView(run, ctx = null) {
 }
 
 /**
- * 落实玩家的选择（**只允许一次**）：施加效果（内容自己做，写进 `ctx`）+ 返回结果页与效果流水。
- * 逻辑全在 core，Shell 只负责把选项摆出来、把人选的那个交回来、把结果页播出去。
+ * 落实玩家的选择（**只允许一次**）：施加效果（内容自己做，写进 `ctx`）+ 返回结果页、
+ * 效果流水与结局出口。逻辑全在 core，Shell 只负责把选项摆出来、把人选的那个交回来、
+ * 把结果页播出去。
+ * outcome（挑战开战/购物换房）只**挂起**进 `run.roomData.pendingOutcome`——事件过场
+ * 播完（Shell 调 completeRoom）才由阶段机执行，保证结果页先播、战斗/商店后接。
  */
 export function resolveEvent(run, choiceId, ctx = null) {
   const s = eventScriptOf(run);
@@ -79,7 +91,11 @@ export function resolveEvent(run, choiceId, ctx = null) {
   const c = ctx ?? createRunContext(run);
   const mark = c.log.length;                       // 只回收**本次**施加的效果
   const out = s.resolve?.(run, choiceId, c) ?? {};
-  run.roomData = { ...(run.roomData ?? {}), eventResolved: choiceId };
+  run.roomData = {
+    ...(run.roomData ?? {}),
+    eventResolved: choiceId,
+    ...(out.outcome ? { pendingOutcome: out.outcome } : {}),
+  };
   return {
     eventId: s.id,
     name: s.name,

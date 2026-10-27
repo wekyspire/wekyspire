@@ -4,3 +4,7 @@ import './events/moneyBag.js';
 import './events/spring.js';
 import './events/sparringAutomaton.js';
 import './events/bloodAltar.js';
+// 固定事件（kind 表指定层专用，fixed: true 永不进随机池）
+import './events/challenge.js';
+import './events/market.js';
+import './events/myth.js';

@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url';
 import '../src/core/content/index.js'; // 内容登记（副作用 import，必须在造局之前）
 import Player, { PLAYER_BASE_HP, PLAYER_BASE_AP } from '../src/core/state/player.js';
 import { createSkillRuntime } from '../src/core/state/skillRuntime.js';
-import { createRun, advanceFloor, generateEncounter } from '../src/core/run/runFlow.js';
+import { createRun, advanceFloor, ensureEncounter } from '../src/core/run/runFlow.js';
 import { BODY_STARTER_DECK } from '../src/core/content/bodySkills.js';
 import { snapshotRun } from '../src/shell/saves.js';
 import { hasSkill } from '../src/core/skills/registry.js';
@@ -211,7 +211,8 @@ function buildFromSpec(spec) {
     run.gameStage = stage === 'end' ? 'end' : 'prep';
     run.currentRoom = null;
     run.roomData = null;
-    run.encounter = run.encounter ?? generateEncounter(run);
+    // 战斗类层才有遭遇（房间类层 encounter = null；spec.encounter 显式给了则保留）
+    if (!run.encounter) ensureEncounter(run);
   }
   if (notes.length) console.log('注意：', notes.join('；'));
   return { run, notes };

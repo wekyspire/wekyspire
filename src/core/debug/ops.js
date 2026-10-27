@@ -18,12 +18,8 @@ import { BODY_STARTER_DECK } from '../content/bodySkills.js';
 import { refreshRunModifiers, grantRelic, equipRelic, unequipRelic } from '../run/prep.js';
 import { promoteCard, gatedPromotionTargets } from '../run/promotion.js';
 import { LEINO_DIMENSIONS } from '../run/ascension.js';
-import { generateEncounter } from '../run/runFlow.js';
+import { ensureEncounter, enterRoomEffects } from '../run/runFlow.js';
 import { spawnRewards, chooseRewardPack, availablePacks } from '../run/rewards.js';
-import { ensureShopStock } from '../run/rooms/shop.js';
-import { ensureGurpasStock } from '../run/rooms/gurpas.js';
-import { enterSlotRoom } from '../run/rooms/slotMachine.js';
-import { bankOnVisit } from '../run/rooms/bank.js';
 
 // 走 baseStats + 重算的「上限类」字段 → 该字段在 baseStats 里的键名
 const BASE_STAT_FIELDS = Object.freeze({
@@ -176,22 +172,18 @@ export function setFloor(run, floor) {
   run.rewards = null;
   run.gameStage = 'prep';
   run.result = null;
-  run.encounter = generateEncounter(run);
+  ensureEncounter(run);   // 战斗类层才有遭遇（房间类层 encounter = null）
   return `落到第 ${n} 层（战前准备）`;
 }
 
 /**
- * 进入指定奖励房（把 run 摆成"刚进房"）：房型初始化与 completeRewards 同口径
- * （商店层掷货架 / 老虎机层记一次到访 / 古尔帕斯掷货架）。房内演出由 Shell 门面派发。
+ * 进入指定房间（把 run 摆成"刚进房"）：与 enterRoomFromPrep 的进房副作用同口径
+ * （商店房三机同房 / 古尔帕斯掷货架）。房内演出由 Shell 门面派发。
  */
 export function enterRoom(run, roomId) {
-  run.currentRoom = roomId;
   run.roomData = null;
-  run.gameStage = 'room';
   run.rewards = null;
-  ensureShopStock(run);                                   // 售货机与房间并存（商店层）
-  if (roomId === 'slot') { enterSlotRoom(run); bankOnVisit(run); } // 免费抽赠送 + 见银行机一次（递减超额取款黑名单）
-  if (roomId === 'gurpas') ensureGurpasStock(run);
+  enterRoomEffects(run, roomId);
   return `进入房间：${roomId}`;
 }
 

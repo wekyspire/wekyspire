@@ -11,7 +11,9 @@ const KEYS = Object.freeze({
   story: 'wekyspire:save:story',
   debug: 'wekyspire:save:debug',
 });
-const VERSION = 1;
+// v2 = 塔楼改制（0.15.0）：楼层表/kind 语义变更，旧 run 档整体作废（局外晋升 profile
+// 不在 run 档内，不受影响）。版本不符即视为无档（readSave 返回 null），无迁移代码。
+const VERSION = 2;
 
 const memory = new Map(); // 无 localStorage 环境（vitest node）的回退存储
 

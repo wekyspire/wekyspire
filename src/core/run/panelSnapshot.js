@@ -17,7 +17,8 @@ import { getEnemyDefinition } from '../enemies/registry.js';
 import { getRelicDefinition } from '../relics/registry.js';
 import { getSkillDefinition, hasSkill } from '../skills/registry.js';
 import { cardViewFromDef } from '../skills/cardView.js';
-import { isBossFloor, FLOORS_PER_CHAPTER } from './runFlow.js';
+import { isBossFloor, roomOf } from './runFlow.js';
+import { nextBossFloor } from './towerLayout.js';
 import { currentQuestion } from './questions.js';
 import { PACKS } from './rewards.js';
 import {
@@ -26,7 +27,7 @@ import {
 import { campOptions, campLocked } from './rooms/camp.js';
 import { trainUpgradeModes } from './rooms/training.js';
 import { slotView, devourableRelics, devourableCards, slotGiftDue, SLOT_GIFTS } from './rooms/slotMachine.js';
-import { canBuy, isShopFloor, shopItemTip } from './rooms/shop.js';
+import { canBuy, shopItemTip } from './rooms/shop.js';
 import { bankView, pendingDebuffViews } from './rooms/bank.js';
 import { gurpasView } from './rooms/gurpas.js';
 import { gatedPromotionTargets, previewPromotionTargets } from './promotion.js';
@@ -49,16 +50,18 @@ export function panelSnapshot(run, extra = {}) {
   }
 }
 
-/** 战前准备（塔楼层）：层数/敌人预告/遗物装卸/进入战斗。 */
+/** 战前准备（塔楼层）：层数/楼层身份/敌人预告/遗物装卸/进入战斗或房间。 */
 export function prepSnapshot(run) {
   const p = run.player;
-  const nextBoss = Math.ceil(run.floor / FLOORS_PER_CHAPTER) * FLOORS_PER_CHAPTER;
+  const nextBoss = nextBossFloor(run.floor);
   const equipped = new Set(p.equippedRelics);
   return {
     kind: 'prep',
     title: '战前准备',
     floor: run.floor,
     totalFloors: run.totalFloors,
+    // 楼层身份（towerLayout kind；事件层掷取后的真实 kind）：预告/主按钮据此分岔
+    floorKind: roomOf(run, run.floor) ?? null,
     cardRemoval: cardRemovalSnapshot(run),
     toBoss: nextBoss - run.floor,
     atBossFloor: isBossFloor(run.floor),
@@ -156,8 +159,9 @@ export function roomSnapshot(run, extra = {}) {
   // 的统一判据——机器模块不再各自枚举 pending 字段，新增问句种类自动进门。
   const snap = { kind: 'room', room, money: p.money, relicUses: undefined, duty: currentQuestion(run)?.kind ?? null };
 
-  // 售货机（商店房 = room === 'shop'）：货架 + 卡包开出的三选一挂起时优先呈现
-  if (isShopFloor(run.floor) && run.shop) {
+  // 售货机 + 老虎机 + 银行机（商店房 = room === 'shop'，三机同房——塔楼改制后老虎机
+  // 不再独立成房）：货架 + 卡包开出的三选一挂起时优先呈现
+  if (room === 'shop' && run.shop) {
     snap.shop = {
       floor: run.shop.floor,
       discount: run.shop.discount,
@@ -251,8 +255,8 @@ export function roomSnapshot(run, extra = {}) {
     return snap;
   }
 
-  if (room === 'slot') {
-    // 银行机与老虎机成对出现：状态、利率、超额取款档位与待选词条一并下发；
+  if (room === 'shop') {
+    // 老虎机 + 银行机（与售货机同房）：状态、利率、超额取款档位与待选词条一并下发；
     // 词条附赠的「升级/焚毁一张」走同一份选卡快照（Stage 只认数据，不拉 run 状态）
     snap.bank = {
       ...bankView(run),

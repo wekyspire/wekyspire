@@ -8,7 +8,7 @@ import { DeckChipObject, isDeckChipHit } from '../objects/DeckChipObject.js';
 import { TopResourceBarObject } from '../objects/TopResourceBarObject.js';
 import { RelicSlotMeterObject } from '../objects/RelicSlotMeterObject.js';
 import { TowerRulerObject } from '../objects/TowerRulerObject.js';
-import { EnemyPreviewObject } from '../objects/EnemyPreviewObject.js';
+import { FloorPreviewObject } from '../objects/FloorPreviewObject.js';
 import { FloorChromeObject } from '../objects/FloorChromeObject.js';
 import { createParticlePool } from '../fx/gpu/particlePool.js';
 import { ZoneFrameObject } from '../objects/ZoneFrameObject.js';
@@ -63,7 +63,7 @@ export class MapStage {
    *   bakeLabel: 文本烘焙（缺省浏览器用 renderRichTextBlock，node 退化为 1x1 占位）
    *   unitArt: 立牌/图标美术缓存（缺省浏览器用 sharedUnitArtCache，node 为 null）
    */
-  constructor({ totalFloors = 44, bakeLabel = null, unitArt = null, towerArt = null } = {}) {
+  constructor({ totalFloors = 65, bakeLabel = null, unitArt = null, towerArt = null } = {}) {
     this.name = 'map';
     this.scene = new THREE.Scene();
     this.uiScene = new THREE.Scene(); // UI pass：玩家状态栏（StageManager 清深度后二次渲染）
@@ -292,7 +292,7 @@ export class MapStage {
     });
   }
 
-  /** 战前准备 chrome 同步：槽位条/敌人预告（含引出线）只在 prep 阶段可见并吃快照；其余阶段隐藏。 */
+  /** 战前准备 chrome 同步：槽位条/楼层内容预告（含引出线）只在 prep 阶段可见并吃快照；其余阶段隐藏。 */
   _syncPrepChrome() {
     const snap = this._snap;
     const prep = snap?.kind === 'prep';
@@ -300,7 +300,13 @@ export class MapStage {
     this._floorChrome.setPrepVisible(!!prep);
     if (prep) {
       this._slotMeter.setSlots(snap.relicSlots?.used ?? 0, snap.relicSlots?.total ?? 1);
-      this._floorChrome.setEncounter(snap.encounter ?? [], { boss: !!snap.atBossFloor, floor: snap.floor });
+      // 楼层身份驱动预告形态：战斗类层 = 敌人立牌列（Boss/精英吃语义色），
+      // 房间类层 = 身份符号 + 类型名（FloorPreviewObject 泛化口径）
+      this._floorChrome.setFloorContent({
+        kind: snap.floorKind ?? (snap.encounter?.length ? 'battle' : null),
+        encounter: snap.encounter ?? [],
+        boss: !!snap.atBossFloor,
+      }, { floor: snap.floor });
     }
   }
 
@@ -643,7 +649,7 @@ export class MapStage {
     this._deckChip.setHovered(isDeckChipHit(hit)); // chip 在模态层之上：路由前先同步
     this._ruler.setHover(TowerRulerObject.floorOfPickId(hit?.id));
     this._ruler.setPointer(rulerPt);
-    this._enemyPreview.setHover(EnemyPreviewObject.indexOfPickId(hit?.id));
+    this._enemyPreview.setHover(FloorPreviewObject.indexOfPickId(hit?.id));
     const tm = /^topbar:relic:(\d+):/.exec(hit?.id ?? '');   // 顶栏遗物 hover 抬升
     this._setTopBarHover(tm ? Number(tm[1]) : -1);
     if (this._pickerKit.routeHover(hit, x, y)) { this._ruler.setPointer(null); return; }   // 特写吞掉 hover / 全屏界面接管

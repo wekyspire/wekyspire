@@ -78,6 +78,12 @@ export function render(S) {
 function renderBattle(S, L) {
   const p = S.run.player;
   const bs = S.battle.battleState;
+  // 意图活体对账报警：同一回合内意图被出牌改写（喂暴怒/叠力量）——真 UI 是动态的，
+  // 文本界没有这行就是血线误判源（R12 实录：按 9×3 结算被 9×4 斩杀）
+  if (S.intentDelta?.length) {
+    L.push('⚠ 意图更新（本回合内被你的出牌改写，按新数字结算血线）：');
+    for (const line of S.intentDelta) L.push(`   ${line}`);
+  }
   L.push(`〔回合 ${bs.turn.count}〕敌人:`);
   bs.enemies.forEach((e, i) => {
     if (e.isDead()) { L.push(`  [${i + 1}] ${e.name} ✝`); return; }
@@ -390,11 +396,17 @@ function renderAscension(S, L) {
 function renderPrep(S, L) {
   const run = S.run;
   const p = run.player;
-  L.push(`本层遭遇: ${run.encounter.map(e => {
-    const def = getEnemyDefinition(e.defId);
-    const elite = def?.difficulty?.elite ? '精英·' : '';
-    return `${elite}${def?.name ?? e.defId}(${e.maxHp}血${e.difficulty != null ? `·难${e.difficulty}` : ''})`;
-  }).join(' + ')}`);
+  // 塔楼改制：房间类层无遭遇——报楼层身份（kind 表），战斗层照旧列编成
+  if (!run.encounter?.length) {
+    const kind = run.roomTable?.[run.floor] ?? '?';
+    L.push(`本层楼层: ${kind}（房间层，无战斗）→ next 进房`);
+  } else {
+    L.push(`本层遭遇: ${run.encounter.map(e => {
+      const def = getEnemyDefinition(e.defId);
+      const elite = def?.difficulty?.elite ? '精英·' : '';
+      return `${elite}${def?.name ?? e.defId}(${e.maxHp}血${e.difficulty != null ? `·难${e.difficulty}` : ''})`;
+    }).join(' + ')}`);
+  }
   {
     // 未装备遗物显式提醒（买/抽到忘装 = 整场不生效，第 2 轮试玩点名的最大摩擦点）
     const costOf = (id) => { const d = getRelicDefinition(id); return d?.nonSlot ? 0 : (d?.cost ?? 1); };

@@ -4,39 +4,41 @@
 //      敌人元数据只剩 `{ base, floorMin, floorMax }` + 可选 `unique / elite`：
 //      base = 固定难度（该敌的战力档位）、楼层区间 = 允许出没层、unique 每场至多一只、
 //      elite 挡在普通通配池外只经精英房出场；
-//   2. 楼层难度 D(floor) 仍是一层的战斗总预算（曲线见下）；Boss 层走独立难度表；
+//   2. 楼层难度 D(band) 仍是一层的战斗总预算（曲线见下）；Boss 层走独立难度表；
 //   3. 模板（主题编成）= 固定结构 + 楼层区间 + **编成难度**（各槽 base 之和）；
 //   4. 生成 = 在「本层允许、且编成难度落在 [D−2, D+2] 漂移窗内」的模板里，
 //      按「编成难度距 D 越近越常出」加权随机取一，槽位再按敌人 base 就近取材；
 //   5. 后处理：静电毛球血量随机 / 音叉群错拍（见文件尾）。
 //      （「同种错拍」机制已删除——
 //       同种多只的错峰一律由 B 变体起始节拍或定义内机制表达。）
-// 确定性：编成选取全部由 deriveBattleSeed(run.seed, floor) 派生 rng 驱动，
-// 同 seed 同 floor 恒定（回放/测试可复现）。
+// 塔楼改制（0.15.0）：塔层 → 内容坐标经 towerLayout.bandFloor() 线性映射（band 坐标），
+// 本文件内一切「楼层」都指 **band 坐标**（= 旧 44 层绝对坐标）；内容侧难度带零重写。
+// 确定性：编成选取全部由 deriveBattleSeed(run.seed, 塔层) 派生 rng 驱动，
+// 同 seed 同塔层恒定（回放/测试可复现）。
 
 import { createRng } from '../state/rng.js';
 import { allEnemies, getEnemyDefinition } from '../enemies/registry.js';
-import { deriveBattleSeed, isBossFloor, FLOORS_PER_CHAPTER, TOTAL_FLOORS } from './runFlow.js';
+import { deriveBattleSeed, bandFloor, chapterOf, kindStaticOf, TOWER_TOTAL_FLOORS } from './towerLayout.js';
 
-// ---- 楼层难度曲线（调平衡只动这里）----
+// ---- 楼层难度曲线（调平衡只动这里；自变量 = band 坐标）----
 // 章1 表驱动（陡升后收平等 Boss），章 2 表驱动（ENEMIES_2.md 阶梯 10→15，
 // F17/F20 精英位为占位值 D=12/13——精英 base 12 落两窗），章 3–4 每 2 层 +1；
 // Boss 层难度按章取值。D 是一层战斗的总预算，与编成难度对齐（漂移 ±2）。
-const CHAPTER_START = [1, 12, 23, 34];            // 各章普通层起点
+const BAND_CHAPTER_START = [1, 12, 23, 34];       // band 坐标各章起点（= towerLayout.BAND_START）
 const CHAPTER_BASE = [2, 9, 13, 17];              // 章1/章3/章4 起始难度（章2 表驱动，[1] 槽不再消费）
-const CHAPTER1_CURVE = [2, 3, 5, 6, 7, 10, 10, 10, 10, 11]; // 章1 表驱动（6/9 层精英、11 层 Boss；L6/9 位是精英占位值，普通层不消费）。前段放缓（L2/L3 是 build 零成长窗口）+ 中段压平
+const CHAPTER1_CURVE = [2, 3, 5, 6, 7, 10, 10, 10, 10, 11]; // 章1 表驱动（精英/Boss 消费带内对应位；新编排精英位 rel10 → band6.6 → D=10 正好落精英占位档）。前段放缓（L2/L3 是 build 零成长窗口）+ 中段压平
 const CHAPTER2_CURVE = [10, 11, 11, 12, 12, 12, 13, 13, 13, 15]; // 章2 表驱动（ENEMIES_2.md 阶梯；F21=15 是 Boss 前冲刺层）
 const BOSS_DIFFICULTY = [8, 11, 14, 18];
 
-/** 楼层难度（Boss 层返回 Boss 难度；越界钳到 1..44）。 */
-export function floorDifficulty(floor) {
-  const f = Math.min(Math.max(1, Math.floor(floor)), TOTAL_FLOORS);
-  if (isBossFloor(f)) return BOSS_DIFFICULTY[f / FLOORS_PER_CHAPTER - 1];
+/** 楼层难度（自变量 = band 坐标；Boss 位返回 Boss 难度；越界钳到 1..44）。 */
+export function floorDifficulty(band) {
+  const f = Math.min(Math.max(1, Math.floor(band)), 44);
+  if (f % 11 === 0) return BOSS_DIFFICULTY[f / 11 - 1];
   if (f <= 10) return CHAPTER1_CURVE[f - 1];
   if (f <= 21) return CHAPTER2_CURVE[f - 12];
-  const ch = CHAPTER_START.findIndex((s, i) =>
-    f >= s && (i === CHAPTER_START.length - 1 || f < CHAPTER_START[i + 1]));
-  return CHAPTER_BASE[ch] + Math.floor((f - CHAPTER_START[ch]) / 2);
+  const ch = BAND_CHAPTER_START.findIndex((s, i) =>
+    f >= s && (i === BAND_CHAPTER_START.length - 1 || f < BAND_CHAPTER_START[i + 1]));
+  return CHAPTER_BASE[ch] + Math.floor((f - BAND_CHAPTER_START[ch]) / 2);
 }
 
 // ---- 战斗模板（主题编成）----
@@ -170,52 +172,47 @@ const TEMPLATES = [
   { id: 'elitePair', name: '精英押队', minFloor: 12, maxFloor: 43, elite: true, slots: [{ elite: true }, {}] },
 ];
 
-// Boss 表（Boss 只经 boss 分支出场，永不进通配池）：按楼层定 Boss 身份。
-// 值为数组 = 候选池（rng.pick 抽一），值为字符串 = 固定 Boss。
-// 11 层五候选 / 22 层三题 / 33 层四考 / 44 层终塔双候选（神兵躯壳、怪异的瑞米
+// Boss 表（Boss 只经 boss 分支出场，永不进通配池）：按章定 Boss 身份（塔楼改制：
+// Boss 层 = 17/35/53/65，身份随章取）。值 = 候选池（rng.pick 抽一）。
+// 章1 五候选 / 章2 三题 / 章3 四考 / 章4 终塔双候选（神兵躯壳、怪异的瑞米
 // ——三者编成方式待定，暂按入池轮换）——设计与缩放口径见 ENEMY_GENERATION.md §4.3。
-const BOSS_OF_FLOOR = Object.freeze({
-  11: ['pyro', 'kardas', 'mefm1', 'pangolinKing', 'corruptSource'],
-  22: ['knightCommander', 'candleWarden', 'bishopMarchand'],
-  33: ['gluttonLord', 'intactDrone', 'greenhouseQueen', 'essenceEater'],
-  44: ['divineShell', 'weirdRemi'],
+const BOSS_POOL_OF_CHAPTER = Object.freeze({
+  1: ['pyro', 'kardas', 'mefm1', 'pangolinKing', 'corruptSource'],
+  2: ['knightCommander', 'candleWarden', 'bishopMarchand'],
+  3: ['gluttonLord', 'intactDrone', 'greenhouseQueen', 'essenceEater'],
+  4: ['divineShell', 'weirdRemi'],
 });
-const BOSS_IDS = new Set(Object.values(BOSS_OF_FLOOR).flat());
+const BOSS_IDS = new Set(Object.values(BOSS_POOL_OF_CHAPTER).flat());
 
-// 精英层排期（确定性，好记好测）：每章第 6、9 层（6/9、17/20、28/31、39/42）。
-// 该章尚无精英内容时（精英池为空）自动回落普通编成。
-export const isEliteFloor = (floor) =>
-  floor % FLOORS_PER_CHAPTER === 6 || floor % FLOORS_PER_CHAPTER === 9;
-
-// 当层可用敌人（通配池 / 精英池）：楼层区间命中 + 非 Boss + 精英标志匹配。
+// 当层可用敌人（通配池 / 精英池）：band 区间命中 + 非 Boss + 精英标志匹配。
 // **按 id 排序**：取材池的顺序决定 rng.pick 的落点，排序后
 // 生成流与内容文件组织方式彻底解耦（拆分/挪动不改遭遇分布）。
 // difficulty 缺失视为不可生成（防御）。
-function eligiblePool(floor, elite = false) {
+function eligiblePool(band, elite = false) {
   return allEnemies().filter(def =>
     !BOSS_IDS.has(def.id)
     && Boolean(def.difficulty?.elite) === elite
-    && eligibleAtFloor(def, floor)).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    && eligibleAtFloor(def, band)).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
-function eligibleAtFloor(def, floor) {
+function eligibleAtFloor(def, band) {
   const d = def.difficulty;
-  return Boolean(d) && floor >= d.floorMin && floor <= d.floorMax;
+  return Boolean(d) && band >= d.floorMin && band <= d.floorMax;
 }
 
 // 槽位取材池：钉死位 = 该敌人自身；精英槽 = 当层精英池；通配位 = 当层普通池。
 // slot.exclude：通配位排除指定敌 id（血牛互斥——双龟/龟+像是马拉松病灶）。
-function slotPool(slot, floor) {
+function slotPool(slot, band) {
   if (slot.fixed) return [getEnemyDefinition(slot.fixed)];
   if (slot.oneOf) return slot.oneOf.map(getEnemyDefinition); // 择一槽（蛊惑"刺客或保安"）
-  const pool = eligiblePool(floor, slot.elite === true);
+  const pool = eligiblePool(band, slot.elite === true);
   return slot.exclude?.length ? pool.filter(def => !slot.exclude.includes(def.id)) : pool;
 }
 
 // 槽位代表难度：钉死位取自身 base；通配位取当层池 base 的「众数低值」
 // （池面常见档——通配位是变量，模板难度只作锚，实际由取材时的就近原则贴线）。
-function slotBase(slot, floor) {
-  const pool = slotPool(slot, floor);
+function slotBase(slot, band) {
+  const pool = slotPool(slot, band);
   if (pool.length === 0) return null;
   if (slot.fixed) return pool[0].difficulty.base;
   // 池面 base 的最小值作代表（通配位倾向取低，与「先凑基础再抬升」的取材直觉一致）
@@ -224,13 +221,13 @@ function slotBase(slot, floor) {
 
 // 模板编成难度：显式 cost 优先（章1 主题战 = 设计卡标定的遭遇难度），否则各槽代表
 // 难度之和。任一槽无可用取材 → 模板不可用（返回 null）。
-function templateCost(tpl, floor) {
+function templateCost(tpl, band) {
   if (tpl.cost != null) {
-    return tpl.slots.some(s => slotPool(s, floor).length === 0) ? null : tpl.cost;
+    return tpl.slots.some(s => slotPool(s, band).length === 0) ? null : tpl.cost;
   }
   let sum = 0;
   for (const slot of tpl.slots) {
-    const b = slotBase(slot, floor);
+    const b = slotBase(slot, band);
     if (b == null) return null;
     sum += b;
   }
@@ -240,27 +237,27 @@ function templateCost(tpl, floor) {
 // 漂移窗：编成难度允许偏离楼层预算 ±2。
 const DRIFT = 2;
 
-// 模板可用性（不含难度窗）：楼层命中 + 精英标志 + once 未用过 + 互斥组无人用过。
-function templateUsable(tpl, floor, eliteDay, usedOnce) {
+// 模板可用性（不含难度窗）：band 命中 + 精英标志 + once 未用过 + 互斥组无人用过。
+function templateUsable(tpl, band, eliteDay, usedOnce) {
   if (Boolean(tpl.elite) !== eliteDay) return false;
-  if (floor < tpl.minFloor || floor > tpl.maxFloor) return false;
+  if (band < tpl.minFloor || band > tpl.maxFloor) return false;
   if (tpl.once && usedOnce.has(tpl.id)) return false;
   if (tpl.excl?.some(id => usedOnce.has(id))) return false;
   return true;
 }
 
-// 选模板（纯函数：同 floor/rng/usedOnce 恒定同结果——历史重放依赖这一点）。
+// 选模板（纯函数：同 band/rng/usedOnce 恒定同结果——历史重放依赖这一点）。
 // 难度窗是硬门槛：编成难度与当层预算差超过 ±DRIFT 的战斗
 // **永不生成**——含兜底路径（通用模板常驻各层难度窗内，窗空即数据配错，直接抛错
 // 比静默破窗好）。权重随难度差衰减：diff 0/1/2 → 4/2/1。
-function pickTemplateInner(floor, eliteDay, rng, usedOnce = new Set()) {
-  const D = floorDifficulty(floor);
-  const costs = new Map(TEMPLATES.map(t => [t, templateCost(t, floor)]));
-  const usable = TEMPLATES.filter(t => templateUsable(t, floor, eliteDay, usedOnce) && costs.get(t) != null);
+function pickTemplateInner(band, eliteDay, rng, usedOnce = new Set()) {
+  const D = floorDifficulty(band);
+  const costs = new Map(TEMPLATES.map(t => [t, templateCost(t, band)]));
+  const usable = TEMPLATES.filter(t => templateUsable(t, band, eliteDay, usedOnce) && costs.get(t) != null);
   // 优先往低随机（全局规则）：常规池 =
   // [D−DRIFT, D]，只往小随不往大随；池子空了（本局 once 模板耗尽等）才逐级上浮
   // D+1、D+2 **补位**——上浮是兜底不是平级选项。三层试玩实测死亡集中在编成难度
-  // 越过本层预算的「上漂尖刺」（F4 28%/F6 21%），压制上尾即可，D 本身不动。
+  // 越过本层预算的「上漂尖峰」（F4 28%/F6 21%），压制上尾即可，D 本身不动。
   for (const driftUp of [0, 1, 2]) {
     const candidates = usable.filter(t => costs.get(t) - D <= driftUp && D - costs.get(t) <= DRIFT);
     if (candidates.length === 0) continue;
@@ -271,44 +268,124 @@ function pickTemplateInner(floor, eliteDay, rng, usedOnce = new Set()) {
     }
     return rng.pick(weighted);
   }
-  throw new Error(`楼层 ${floor} 无可用战斗模板（难度 D=${D}，窗 [${D - DRIFT}, D+2] 全空——数据配错）`);
+  // 窗空兜底：取编成难度**最接近**预算的可用模板（不再硬抛）。章 3 是「未装修」章：
+  // 敌人 base 4-7、模板成本上限 12，而 D 曲线 13-17——已知数据缺口，硬抛会把塔层
+  // 锁死（旧口径在旧 27 层起即全空，此前靠 PROD 章 1 封顶掩盖）；就近取材至少给出
+  // 一战，章 3 内容补齐后窗口自然收紧。真无模板（池空）仍抛——那是注册表配错。
+  if (usable.length === 0) {
+    throw new Error(`band ${band}（塔层难度 D=${D}）无可用战斗模板（窗 [${D - DRIFT}, D+2] 全空——数据配错）`);
+  }
+  return usable.reduce((a, b) => Math.abs(costs.get(a) - D) <= Math.abs(costs.get(b) - D) ? a : b);
+}
+
+// 池内 base 就近取材（并列多只随机）：挑战支线与通配槽共用。
+function pickNearestByBase(pool, target, rng) {
+  const nearest = Math.min(...pool.map(x => Math.abs(x.difficulty.base - target)));
+  return rng.pick(pool.filter(x => Math.abs(x.difficulty.base - target) === nearest));
 }
 
 /**
  * 生成一层遭遇：返回**可序列化描述符**数组（run.encounter 落此，存档/回放安全）：
  *   { defId, maxHp, attack, difficulty }——maxHp/attack 为该敌固定数值（不再缩放），
- *   difficulty 仅为展示/调试（该敌 base）。Boss 层恒单 Boss；普通层走模板 + 漂移加权。
+ *   difficulty 仅为展示/调试（该敌 base）。Boss 层恒单 Boss；精英层走精英模板
+ * （池空回落普通）；普通层走模板 + 漂移加权。
+ * kind 缺省读 kind 表（塔层 → band 坐标，见文件头）；非战斗层显式炸（防误用）。
  */
-export function generateEncounter(run) {
-  const floor = Math.min(Math.max(1, run.floor), TOTAL_FLOORS);
+export function generateEncounter(run, kind = null) {
+  const floor = Math.min(Math.max(1, run.floor), TOWER_TOTAL_FLOORS);
+  const k = kind ?? run.roomTable?.[floor] ?? kindStaticOf(floor);
+  if (k !== 'battle' && k !== 'elite' && k !== 'boss') {
+    throw new Error(`第 ${floor} 层不是战斗层（kind=${k}），不能生成遭遇`);
+  }
+  const band = Math.round(bandFloor(floor));   // band 取整消费（模板/池的楼层门是整数带）
   const rng = createRng(deriveBattleSeed(run.seed, floor) ^ 0x5EED);
-  if (isBossFloor(floor)) {
-    const chapter = floor / FLOORS_PER_CHAPTER - 1;
-    const entry = BOSS_OF_FLOOR[floor] ?? 'pyro';
-    const bossId = Array.isArray(entry) ? rng.pick(entry) : entry;
+  if (k === 'boss') {
+    const ch = chapterOf(floor);
+    const bossId = rng.pick(BOSS_POOL_OF_CHAPTER[ch] ?? BOSS_POOL_OF_CHAPTER[1]);
     const bossDef = getEnemyDefinition(bossId);
     // v2：Boss 不再缩放——难度仅作展示/调试（取当章 Boss 难度，封顶 def.base 以兼容
     // 候选池里 base 不齐的旧定义；数值恒用授权面板）。
-    const d = Math.min(BOSS_DIFFICULTY[chapter], bossDef.difficulty.base);
+    const d = Math.min(BOSS_DIFFICULTY[ch], bossDef.difficulty.base);
     return [descriptorOf(bossId, d)];
   }
 
-  const eliteDay = isEliteFloor(floor) && eligiblePool(floor, true).length > 0;
+  const eliteDay = k === 'elite' && eligiblePool(band, true).length > 0;
 
-  // once/互斥历史：确定性重放 1..floor-1 的普通层模板选择（每层独立派生 rng，
+  // once/互斥历史：确定性重放 1..floor-1 的普通战斗层模板选择（每层独立派生 rng，
   // 与真实生成同分布——重放只做模板选择这一步 rng 消耗，与真实生成的后续槽位
-  // 取材互不干扰）。
+  // 取材互不干扰）。只有普通战斗层消费 once 模板（精英/Boss/房间层不掷）。
   const usedOnce = new Set();
   for (let f = 1; f < floor; f++) {
-    if (isBossFloor(f) || isEliteFloor(f)) continue;
+    if ((run.roomTable?.[f] ?? kindStaticOf(f)) !== 'battle') continue;
     const fRng = createRng(deriveBattleSeed(run.seed, f) ^ 0x5EED);
-    const tpl = pickTemplateInner(f, false, fRng, usedOnce);
+    const tpl = pickTemplateInner(Math.round(bandFloor(f)), false, fRng, usedOnce);
     if (tpl.once) usedOnce.add(tpl.id);
   }
-  const picked = pickTemplateInner(floor, eliteDay, rng, usedOnce);
+  const picked = pickTemplateInner(band, eliteDay, rng, usedOnce);
+  return postprocessHp(fillTemplate(picked, band, rng), rng);
+}
 
-  // 槽位取材：钉死位直接用；通配位从池里按 base 就近取材（优先贴槽位代表难度），
-  // unique 敌人已被前面槽位占用则不再进池。
+/**
+ * 挑战事件的支线遭遇（三选一中的「精英战/普通战」）。
+ * 与正战的差异：**不走 once 模板**——挑战是否开打取决于玩家选择，确定性重放推不到
+ * 它，消费 once 模板会让重放与真实历史分叉；直接按 D 就近取材组队。
+ * 精英支线不受漂移窗约束（挑战精英本就该强过本层预算）；当层 band 低于本章精英池
+ * 下沿时钳到下沿（章1 挑战位 rel5 → band3.25 < 精英 floorMin4）；精英池空（章4
+ * 无精英段）回落普通编成。
+ */
+export function generateSideBattle(run, { elite = false } = {}) {
+  const floor = Math.min(Math.max(1, run.floor), TOWER_TOTAL_FLOORS);
+  const band = Math.round(bandFloor(floor));   // band 取整消费（同 generateEncounter）
+  const rng = createRng(deriveBattleSeed(run.seed, floor) ^ 0x51DE);
+  if (elite) {
+    const eBand = challengeEliteBand(band);
+    const pool = eligiblePool(eBand, true);
+    if (pool.length > 0) {
+      const D = floorDifficulty(eBand);
+      const lead = pickNearestByBase(pool, D + 3, rng);
+      const out = [descriptorOf(lead.id, lead.difficulty.base)];
+      // 章2+ 偶带押队（精英 + 通配伴飞，伴飞贴剩余预算）
+      if (eBand >= 12 && rng.next() < 0.5) {
+        const wild = eligiblePool(eBand, false);
+        if (wild.length) {
+          const wing = pickNearestByBase(wild, Math.max(1, D * 2 - lead.difficulty.base), rng);
+          out.push(descriptorOf(wing.id, wing.difficulty.base));
+        }
+      }
+      return postprocessHp(out, rng);
+    }
+  }
+  // 普通支线：2 只（章2+ 偶发 3 只）通配位按 D 均摊就近取材（unique 逐槽去重）
+  const D = floorDifficulty(band);
+  const n = band >= 12 ? 2 + (rng.next() < 0.4 ? 1 : 0) : 2;
+  const pool = eligiblePool(band, false);
+  if (!pool.length) throw new Error(`band ${band} 无可用普通敌人（数据配错）`);
+  const used = new Set();
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const avail = pool.filter(x => !(x.unique && used.has(x.id)));
+    const def = pickNearestByBase(avail.length ? avail : pool, D / n, rng);
+    used.add(def.id);
+    out.push(descriptorOf(def.id, def.difficulty.base));
+  }
+  return postprocessHp(out, rng);
+}
+
+// 挑战精英位的 band 钳制：当层精英池空时抬到本章精英池下沿。
+function challengeEliteBand(band) {
+  if (eligiblePool(band, true).length > 0) return band;
+  const ch = BAND_CHAPTER_START.findIndex((s, i) =>
+    band >= s && (i === BAND_CHAPTER_START.length - 1 || band < BAND_CHAPTER_START[i + 1]));
+  const lo = BAND_CHAPTER_START[ch], hi = lo + 10;
+  const mins = allEnemies()
+    .filter(d => d.difficulty?.elite && d.difficulty.floorMin >= lo && d.difficulty.floorMin <= hi)
+    .map(d => d.difficulty.floorMin);
+  return mins.length ? Math.min(...mins) : band;
+}
+
+// 槽位取材（模板 → 描述符）：钉死位直接用；通配位从池里按 base 就近取材
+//（优先贴槽位代表难度），unique 敌人已被前面槽位占用则不再进池。
+function fillTemplate(picked, band, rng) {
   const used = new Set();
   const slots = picked.slots.map((slot) => {
     // 择一槽（蛊惑）：由种子确定性取一（同层重打同配置）
@@ -319,21 +396,18 @@ export function generateEncounter(run) {
     }
     // 固定槽难度取该敌 base；模板专属变体（如根须B）无难度元数据 → 0（仅展示/调试用）
     if (slot.fixed) { used.add(slot.fixed); return { defId: slot.fixed, d: getEnemyDefinition(slot.fixed).difficulty?.base ?? 0 }; }
-    const full = slotPool(slot, floor);
+    const full = slotPool(slot, band);
     const avail = full.filter(x => !(x.unique && used.has(x.id)));
     const poolOfSlot = avail.length > 0 ? avail : full;
-    // 就近取材：池里谁的 base 离槽位代表难度最近取谁（并列随机）
-    const target = slotBase(slot, floor);
-    const nearest = Math.min(...poolOfSlot.map(x => Math.abs(x.difficulty.base - target)));
-    const cands = poolOfSlot.filter(x => Math.abs(x.difficulty.base - target) === nearest);
-    const def = rng.pick(cands);
+    const def = pickNearestByBase(poolOfSlot, slotBase(slot, band), rng);
     used.add(def.id);
     return { defId: def.id, d: def.difficulty.base };
   });
+  return slots.map(s => descriptorOf(s.defId, s.d));
+}
 
-  const out = slots.map(s => descriptorOf(s.defId, s.d));
-
-  // ---- 编成后处理 ----
+// ---- 编成后处理（正战与支线共用）----
+function postprocessHp(out, rng) {
   // 静电毛球：21–38 血随机（ENEMIES_1.md §6.4；描述符落 maxHp，spawnEnemy 按此定血）
   // staticPuffB 固定 17 血——精确 id 匹配不覆盖 B 变体
   for (let i = 0; i < out.length; i++) {

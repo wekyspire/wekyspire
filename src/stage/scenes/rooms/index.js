@@ -5,6 +5,8 @@
 import { DUNGEON } from '../dungeon.js';
 import { composeRoom } from './composeRoom.js';
 import { RECIPES } from './presets.js';
+import { chapterOf } from '../../../core/run/towerLayout.js';
+import { isBossFloor } from '../../../core/run/runFlow.js';
 
 /**
  * @param recipeId 配方 id（presets.js：ch1 / ch3 / boss）
@@ -26,16 +28,15 @@ export function getRoomScene(recipeId, seed = 'dev', roomOverride = null) {
 }
 
 /**
- * 楼层 → 场景 id（P4 接线口）：每章第 10 层为 Boss 层（11/22/33/44）→ pcg:boss；
- * 阶段流：1-10 杂乱要塞 → pcg:fortress，12-21 宫殿 → pcg:palace，
- * 23-32 过往遗迹 → pcg:ruins，34-43 大图书馆 → pcg:library。
+ * 楼层 → 场景 id（P4 接线口）：Boss 层（17/35/53/65）→ pcg:boss；
+ * 阶段流按**章**取（towerLayout.chapterOf）：章 1 杂乱要塞 → pcg:fortress，
+ * 章 2 宫殿 → pcg:palace，章 3 过往遗迹 → pcg:ruins，章 4 大图书馆 → pcg:library。
  * 隔层（boss4 与研究层之间，不计层数）不进本映射——SDK 直接 getRoomScene('mezzanine', seed)。
- * @param floor 1..44
+ * @param floor 1..totalFloors
  */
 export function sceneIdForFloor(floor) {
-  if (floor % 11 === 0) return 'pcg:boss';
-  const stage = Math.ceil(floor / 11); // 1..4
-  return ['pcg:fortress', 'pcg:palace', 'pcg:ruins', 'pcg:library'][stage - 1];
+  if (isBossFloor(floor)) return 'pcg:boss';
+  return ['pcg:fortress', 'pcg:palace', 'pcg:ruins', 'pcg:library'][chapterOf(floor)];
 }
 
 export { RECIPES };

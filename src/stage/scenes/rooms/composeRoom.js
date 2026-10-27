@@ -92,13 +92,15 @@ function tagWeight(def, weights = {}) {
 // 交互设施（老虎机 / 银行机 / 售货机…：prop 定义带 `interactive` 标签，build 时挂 userData.interactive
 // 由 RoomStage 的 rig 驱动）：**只能由配方 guaranteed 定点摆放**，绝不进任何随机池。
 // 它们带着 container / lamp / metal / glass 这些通用标签，不挡就会在任意 PCG 房间里随机长出
-// （这三台机器只该在特定楼层出现）。楼层门禁在房间调度层（SHOP_FLOORS / slot 房），
+// （三台机器只出现在商店房——kind 表 'shop' 层的 shop 配方定点摆放）。
 // 场景层的口径是"随机撒布永不放交互件"，两者互补。
 const isInteractiveFixture = (d) => (d.tags ?? []).includes('interactive');
 
 function poolByPlace(place, weights) {
   return [...propRegistry.values()].filter(
-    d => d.place === place && !isInteractiveFixture(d) && tagWeight(d, weights) > 0,
+    // mount:'ceiling' 的件（吊香炉/吊灯/梁上巢）原点在天花板——进地面撒布只会埋进地板
+    // 浪费槽位，一律排除（顶挂走 ceiling 专用通道；glm-flash 诊断发现）
+    d => d.place === place && d.mount !== 'ceiling' && !isInteractiveFixture(d) && tagWeight(d, weights) > 0,
   );
 }
 

@@ -1,6 +1,6 @@
 // 楼层通过演出（战斗胜利回塔楼那一拍）：刚清掉的楼层敌人预览残影——
 // 逐个**开裂 → 灰暗 → 崩解成灰随风散**（灰由 GPU 池 floorAsh 承载）。
-// 版式与 EnemyPreviewObject 同一份排版常量；立绘走 unitArt 共享缓存（战斗刚渲染过必命中）。
+// 版式与 FloorPreviewObject 同一份排版常量；立绘走 unitArt 共享缓存（战斗刚渲染过必命中）。
 // 逐敌时间线（uClear 0→1 内部分相）：
 //   0.00~0.38 开裂（山脊噪声双层裂纹自中心扩开 + 前沿一闪）
 //   0.22~0.62 灰暗（去饱和 + 压暗成冷灰）
@@ -19,7 +19,7 @@ import {
   mix, dot, exp, abs, length, smoothstep, oneMinus,
 } from 'three/tsl';
 import { TextBlockObject } from '../objects/TextBlockObject.js';
-import { PREVIEW_LAYOUT, previewShadowTexture } from '../objects/EnemyPreviewObject.js';
+import { PREVIEW_LAYOUT, previewShadowTexture } from '../objects/FloorPreviewObject.js';
 import { ubfFbm } from './unitBodyFx.js';
 import { FLOOR_ASH, ashErodeField } from './gpu/floorAsh.js';
 

@@ -12,7 +12,7 @@ export const CUTSCENE_SCRIPTS = [
       {
         type: 'dialogue',
         pages: [
-          { speaker: '???', text: '魏启之力沉睡于塔顶……而塔，共四十四层。' },
+          { speaker: '???', text: '魏启之力沉睡于塔顶……而塔，其高不可估量。' },
           { speaker: 'remi', text: '别发呆了！我在前面开路，你在后面出牌，成交？' },
           { speaker: '骑士', text: '（点点头，踏上了第一层。）' },
         ],

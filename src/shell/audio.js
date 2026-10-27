@@ -327,16 +327,15 @@ export function duckAmbienceLayer(key, level = 1, ramp = 0.8) {
 
 /**
  * 房型 → 氛围组合（挂点 = runController 进房换台那拍，与 duckWind(0) 同节拍）：
- *   商店房（瑞米售货机）：室内底噪 + 显像管白噪
- *   老虎机房（含银行机）：进房通一次电（只此一次）+ 室内底噪
+ *   商店房（三机同房：售货机 + 老虎机 + 银行机）：室内底噪 + 显像管白噪，
+ *   进房通一次电（只此一次——机区上电）
  *   营地训练房（篝火+训练桩）：带火把底噪 + 篝火（休息后火层收掉，见 campChoose）
  * 其余房静默（风声已压暗）。未知房型返回 null 不响。
  */
 export function playRoomAmbience(roomType) {
-  if (roomType === 'shop') return playAmbience(['roomIndoor', 'roomCrtHum']);
-  if (roomType === 'slot') {
-    void play('powerOn');   // 进房通电一次性（走 TRACKS 默认电平）
-    return playAmbience(['roomIndoor']);
+  if (roomType === 'shop') {
+    void play('powerOn');   // 机区通电一次性（走 TRACKS 默认电平）
+    return playAmbience(['roomIndoor', 'roomCrtHum']);
   }
   if (roomType === 'campTraining') return playAmbience(['roomIndoorTorch', 'roomCampfire']);
   return null;

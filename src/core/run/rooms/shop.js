@@ -1,15 +1,14 @@
 // 瑞米维护的自动售货机（SHOP.md §一）：常规补给。
 //
 // 定位：给金币一个稳定的日常出口，用确定性平衡卡包三选一的随机性——想买什么，这里能直接买到。
-// 出没：固定 4/8、15/19、25/29、36/40 层——这些楼层**整层就是商店房**（`roomOfFloor` 直接给
-// `'shop'`，房间场景是一间比战斗房空旷的货房，售货机摆在固定位置）。
-// 每次遇到刷新货架，买光不补。
+// 塔楼改制（0.15.0）：商店房 = 售货机 + 老虎机 + 银行机**三机同房**（楼层表 kind 'shop'，
+// 进房副作用见 runFlow.enterRoomEffects）；每次遇到刷新货架，买光不补。
 //
 // 与瑞米的联动**仅故事模式**（肉鸽模式：货架恒定满、无折扣、无对话、遗物随机刷新）：
 //   · 瑞米被打跑 → 下次遇到时货架不完整（少一件）+ 一句道歉
 //   · 瑞米等级越高 → 货架位更多、偶有折扣
 //
-// 古尔帕斯之店（第 35 层，SHOP.md §二）是**另一条渠道**，不在本文件：它要改造战斗层、卖 S 遗物、
+// 古尔帕斯之店（SHOP.md §二）是**另一条渠道**，不在本文件：它要改造战斗层、卖 S 遗物、
 // 回收遗物与删卡服务，留待下一批。
 
 import { draftRelics } from '../../relics/draft.js';
@@ -20,9 +19,16 @@ import {
 } from '../rewards.js';
 import { createSkillRuntime } from '../../state/skillRuntime.js';
 
-// 商店房楼层（每章两次；已避开训练层 4N-2、Boss 层 11N 与 Boss 前营地层）
-export const SHOP_FLOORS = Object.freeze([4, 8, 15, 19, 25, 29, 36, 40]);
-export const isShopFloor = (floor) => SHOP_FLOORS.includes(floor);
+/**
+ * 进商店房时确保当层货架已掷好（**按楼层缓存**：同一次遇到不重掷，下次遇到换新货）。
+ * 非商店房 → 清空（货架只在商店房存在）。
+ */
+export function ensureShopStock(run) {
+  if (run.currentRoom !== 'shop') { run.shop = null; return run; }
+  if (run.shop?.floor === run.floor) return run; // 同层已掷：不重掷（买光不补）
+  run.shop = rollStock(run);
+  return run;
+}
 
 // 价格（SHOP.md 表；区间内由 rng 定值 → 同种子同价格）
 // 遗物货位是「稀有度遗物包」（买到开三选一；只卖随机一件选择面太窄，
@@ -141,17 +147,6 @@ function rollStock(run) {
   if (discount !== 1) for (const it of items) it.price = Math.max(1, Math.round(it.price * discount));
 
   return { floor: run.floor, discount, items, broken };
-}
-
-/**
- * 进入休息阶段时确保当层货架已掷好（**按楼层缓存**：同一次遇到不重掷，下次遇到换新货）。
- * 非商店层 → 清空（货架只在商店层存在）。
- */
-export function ensureShopStock(run) {
-  if (!isShopFloor(run.floor)) { run.shop = null; return run; }
-  if (run.shop?.floor === run.floor) return run; // 同层已掷：不重掷（买光不补）
-  run.shop = rollStock(run);
-  return run;
 }
 
 /** 该件是否买得起（已售出的不能再买）。 */

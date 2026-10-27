@@ -11,7 +11,7 @@ import gsap from 'gsap';
 import { isBossFloor } from '../../core/run/runFlow.js';
 import { UI_FONT } from '../richtext/uiFont.js';
 import { deferDisposeTexture } from '../deferredDispose.js';
-import { EnemyPreviewObject } from './EnemyPreviewObject.js';
+import { FloorPreviewObject } from './FloorPreviewObject.js';
 import { playFloorClearRow } from '../fx/floorClearFx.js';
 
 const PX_PER_WU = 61;        // 塔深处屏幕换算（1280×720 下 ≈61px/wu；烘焙逻辑像素按它折世界尺寸）
@@ -52,7 +52,7 @@ export class FloorChromeObject extends THREE.Group {
     this.name = 'floorChrome';
     this._floor = 1;           // 当前层（敌人预告挂点 + 必建锚）
     this._landed = 0;          // 登陆水位线：floor > _landed 的楼层牌整体压 0
-    this._total = 44;
+    this._total = 65;
     this._markers = new Map(); // floor -> { group, mats..., elig, op, digitsCX, digitsTop }
     this._focusY = null;       // 相机取景高度（世界 y；宿主每帧喂）
     this._anchorFor = null;    // (floor) => {x,y,z} 世界位（宿主注入：塔局部 → 世界）
@@ -64,7 +64,7 @@ export class FloorChromeObject extends THREE.Group {
     this._geoUnit = new THREE.PlaneGeometry(1, 1);
     this._unitArt = unitArt;
     this._clearFx = null;    // 在途「楼层通过」残影演出（playClear 建；done/dispose 收）
-    // 敌人预告：每层独立实例（floor → EnemyPreviewObject），内容按快照 floor 寻址；
+    // 楼层内容预告：每层独立实例（floor → FloorPreviewObject），内容按快照 floor 寻址；
     // 任意时刻只有内容所属层的实例有 entries（其它层清空），拾取 id 因此不撞
     this._previews = new Map();
     this._picker = null;     // 拾取器（宿主注入；转发现存/未来实例）
@@ -189,13 +189,14 @@ export class FloorChromeObject extends THREE.Group {
     this._ensureMarker(floor);
   }
 
-  /** prep 快照的敌人编成：按 opts.floor（快照楼层字段）落到**该层**的实例上——
-   *  其它层的实例清空（旧层敌人滞留 = 闪现病灶）；层牌未建顺带必建。 */
-  setEncounter(list, opts = {}) {
+  /** prep 快照的楼层内容（战斗类 = 敌人编成；房间类 = 身份符号）：按 opts.floor
+   *  （快照楼层字段）落到**该层**的实例上——其它层的实例清空（旧层内容滞留 =
+   *  闪现病灶）；层牌未建顺带必建。 */
+  setFloorContent(payload, opts = {}) {
     const floor = Math.max(1, opts.floor ?? this._floor);
-    for (const [f, pv] of this._previews) if (f !== floor) pv.setEncounter([]);
+    for (const [f, pv] of this._previews) if (f !== floor) pv.setFloorContent({ encounter: [] });
     const pv = this._previewFor(floor);
-    pv.setEncounter(list, opts);
+    pv.setFloorContent(payload);
     pv.scale.setScalar(this.previewScaleFor(pv.layoutHalfWidth * 2));
     this._placePreviewInstance(floor, pv);
   }
@@ -210,7 +211,7 @@ export class FloorChromeObject extends THREE.Group {
   _previewFor(floor) {
     let pv = this._previews.get(floor);
     if (!pv) {
-      pv = new EnemyPreviewObject({ bakeText: null, unitArt: this._unitArt });
+      pv = new FloorPreviewObject({ bakeText: null, unitArt: this._unitArt });
       if (this._picker) pv.attachPicker(this._picker);
       this._previews.set(floor, pv);
     }
@@ -238,7 +239,7 @@ export class FloorChromeObject extends THREE.Group {
     return { x: m.digitsCX, y: m.digitsTop + GAP_V + 11.2 * rowScale, z: 0 };
   }
 
-  /** 行宽（预告内部单位）→ 行组缩放（与 setEncounter 的预算自适应同式）。 */
+  /** 行宽（预告内部单位）→ 行组缩放（与 setFloorContent 的预算自适应同式）。 */
   previewScaleFor(rowInternal) {
     return Math.min(PREVIEW_SCALE, (WIDTH_BUDGET - 0.5) / Math.max(rowInternal, 1));
   }

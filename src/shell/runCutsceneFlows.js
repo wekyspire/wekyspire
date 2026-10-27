@@ -66,6 +66,11 @@ export function createRunCutsceneFlows(ctx) {
       ctx.notify();                             // 金币/生命变化先反映到塔楼状态栏
       if (!res) return false;                   // 没选就退出（异常路径：不结算也不离房）
       await cutscene.play({ steps: [{ type: 'dialogue', bg, pages: res.pages }] });
+      // 事件结局出口（塔楼改制）：挑战选打 → 一拍切幕直入战斗（楼层未推进、无爬升拍）；
+      // 购物选店 → 换房直切商店房场景。两者都不回塔楼绕圈。
+      const outcome = run.roomData?.pendingOutcome ?? null;
+      if (outcome?.battle) { lifecycle.enterOutcomeBattle(); return true; }
+      if (outcome?.room) { lifecycle.enterOutcomeRoom(() => lifecycle.completeRoom()); return true; }
       // 退出切幕（cutscene 回塔楼本质上和场景切换没区别）：
       // 黑幕盖住 → 阶段迁移 + 塔楼刷新 → 揭幕；获得演出排在揭幕之后（不然会被黑幕吞掉半截）。
       // completeRoom 在此推进楼层 → 揭幕即排相机爬升（事件房不换台，swapRoomToMap 摸不到这里）。
@@ -82,6 +87,9 @@ export function createRunCutsceneFlows(ctx) {
       try {
         if (!run.roomData?.eventResolved) resolveEvent(run, eventView(run, runCtx).choices[0]?.id ?? null, runCtx);
         if (run.gameStage === 'room') lifecycle.completeRoom();
+        // 结局出口的兜底同口径：切战斗 / 换商店房（completeRoom 已把阶段翻过去）
+        if (run.gameStage === 'battle') lifecycle.enterOutcomeBattle();
+        else if (run.gameStage === 'room' && run.currentRoom === 'shop') lifecycle.enterOutcomeRoom();
         lifecycle.arriveMapFloor();   // 兜底离房若推进了楼层，同样补爬升（幂等）
       } catch { /* 已经结算过/已离房：忽略 */ }
       runPresenter.clear();                     // 异常路径不补演出

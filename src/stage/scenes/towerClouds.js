@@ -50,9 +50,9 @@ const CORNER_NDC = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
 const PI = 3.141592653589793;
 
 // ---- 分章观感预设（TOWER.md 四阶段；全部为用户 cloudGallery 实调值）----
-// 云板几何对齐塔楼（：11 层 boss 前恰在云外、12-33 层完全在云内、34 层起云上）：
-// 层 f 相机锚 y = -58.5+(f-0.5)×7 → 11 层 15 / 12 层 22 / 33 层 169 / 34 层 176。
-// base 18 = 11 层上方 3 / 12 层下方 4；top 174 = 33 层上方 5 / 34 层下方 2。
+// 云板几何对齐塔楼（塔楼改制后：章 1 Boss 17 层前恰在云外、19-54 层云中、55 层起云上）：
+// 层 f 相机锚 y = -58.5+(f-0.5)×7 → 17 层 57 / 19 层 71 / 53 层 309 / 55 层 323。
+// base 60 = 17 层上方 3 / 19 层下方 11；top 314 = 53 层上方 5 / 55 层下方 9。
 // ch1 = 一章塔外·云底仰视；ch2 = 二/三章·云中。towerWilderness.setStormLevel 按层
 // 在两套之间插值（爬升跨章连续渐变）；三/四章云观感待美术 pass 后在此追加。
 // haze 语义 = 云雾等效密度（march 侧与场景 FogExp2 同为平方指数 ramp）：ch1 取
@@ -61,14 +61,14 @@ const PI = 3.141592653589793;
 // underShade = 相机在云板下时的云体压暗系数（一章云底仰视暗一点，云底背光）。
 export const CLOUD_PRESETS = {
   ch1: {
-    base: 18, top: 174, scale: 69, coverage: 0.83, density: 0.15,
+    base: 60, top: 314, scale: 69, coverage: 0.83, density: 0.15,
     stepSize: 7, steps: 32, haze: 0.005, underShade: 0.78,
     windX: -2.5, windZ: 2.5, sun: 1.3,
     detailAmt: 0.5, detailFreq: 0.2, warpAmt: 18, warpFreq: 0.032,
     gustBoost: 2.3, innerStep: 0.55, nearFadeStart: 6, nearFadeEnd: 45, nearFadeAmt: 0.35,
   },
   ch2: {
-    base: 18, top: 174, scale: 82, coverage: 0.77, density: 0.15,
+    base: 60, top: 314, scale: 82, coverage: 0.77, density: 0.15,
     stepSize: 7, steps: 32, haze: 0.005, underShade: 1,
     windX: -1.5, windZ: 0, sun: 1.3,
     detailAmt: 0.85, detailFreq: 0.31, warpAmt: 18, warpFreq: 0.032,

@@ -75,8 +75,8 @@ export function restoreRunFromSave(run, save) {
       run.gameStage = 'room';
       run.currentRoom = save.currentRoom;
       run.roomData = save.roomData ? JSON.parse(JSON.stringify(save.roomData)) : null;
-      // 房内现场 > 房间表：旧档房内现场是旧派发口径的既成事实，表向它对齐（只改本层）
-      if (run.roomTable) run.roomTable[run.floor] = save.currentRoom;
+      // 楼层表是 kind 语义（v2 档恒带表，进房现场由表+currentRoom 共同表达）；
+      // 不再做旧版「表向房内现场对齐」的覆写（currentRoom ≠ kind，覆写会写坏表）。
     } else {
       run.gameStage = save.gameStage === 'end' ? 'end' : 'prep';
       run.currentRoom = null;

@@ -8,13 +8,15 @@ import {
 } from '../flow/battle.js';
 import {
   createRun, enterBattle, createRunBattle, finishBattle, completeRewards, completeRoom,
+  enterRoomFromPrep,
 } from './runFlow.js';
+import { deriveBattleSeed } from './towerLayout.js';
 import { chooseSkillReward, chooseRewardPack, isRewardsClaimed } from './rewards.js';
 import { chooseAscension, chooseAscensionAbility } from './ascension.js';
 import { upgradableCards, beginTraining, trainDrawChoices, trainDraw, trainUpgrade, trainUpgradeStart, trainUpgradeModes } from './rooms/training.js';
 import { campOptions, campRest, campRecoverRemi } from './rooms/camp.js';
 import { getSkillDefinition } from '../skills/registry.js';
-import { playEvent } from './rooms/event.js';
+import { playEvent, eventView } from './rooms/event.js';
 
 // Headless 整局 SDK（类比 BattleDriver，RUN_DESIGN §6.5）：一行驱动完整爬塔，
 // 供 agent 批量验证流程正确性与（未来的）经济平衡/奖励分布。
@@ -98,16 +100,26 @@ export class RunDriver {
     return this;
   }
 
-  // 推进阶段机一步（end 时返回 false）
+  // 推进阶段机一步（end 时返回 false）。塔楼改制：prep 按楼层 kind 分岔——
+  // 战斗类层开打，房间类层进房；挑战事件经 completeRoom 的 pendingOutcome 切
+  // 'battle'（不经 prep，直接打）或房内换房（回 'room' 再走一步）。
   step() {
     switch (this.run.gameStage) {
       case 'prep': {
-        const { floor, encounter } = this.run;
-        enterBattle(this.run);
-        this.fightBattle();
-        if (this.run.gameStage === 'reward') this.history.push({ floor, encounter, room: null });
+        if (this.run.encounter?.length) {
+          const { floor, encounter } = this.run;
+          enterBattle(this.run);
+          this.fightBattle();
+          if (this.run.gameStage === 'reward') this.history.push({ floor, encounter, room: null });
+          return true;
+        }
+        enterRoomFromPrep(this.run);
+        this.history.push({ floor: this.run.floor, encounter: null, room: this.run.currentRoom });
         return true;
       }
+      case 'battle': // 挑战事件支路开战（pendingOutcome 切进来的，无 prep）
+        this.fightBattle();
+        return true;
       case 'reward':
         this.onRewards?.(this.run);
         // 缺省领取策略：钩子未抉择时开第一个可用卡包并领首张候选（占位，供后续替换）
@@ -118,16 +130,15 @@ export class RunDriver {
           chooseSkillReward(this.run, this.run.rewards.skillChoices[0] ?? null);
         }
         completeRewards(this.run);
-        if (this.run.gameStage === 'room') {
-          this.history[this.history.length - 1].room = this.run.currentRoom;
-        }
         return true;
       case 'room':
         this.onRoom?.(this.run);
         this.defaultRoomAction(this.run);
         // 训练开始那一刻可能把阶段切到 'ascension'（房内升阶）：本步到此为止，
-        // 进阶在下一步解掉并回房，再下一步继续房内剩余部分（可选段/篝火）→ completeRoom
-        if (this.run.gameStage === 'ascension') return true;
+        // 进阶在下一步解掉并回房，再下一步继续房内剩余部分（可选段/篝火）→ completeRoom。
+        // completeRoom 的 pendingOutcome 出口（挑战开战/购物换房）同理：本步收，
+        // 下一步按新阶段/新房继续。
+        if (this.run.gameStage !== 'room') return true;
         completeRoom(this.run);
         return true;
       case 'ascension':
@@ -174,11 +185,17 @@ export class RunDriver {
         if (campOptions(run).includes('recoverRemi')) campRecoverRemi(run);
         else campRest(run);
         break;
-      case 'event':
-        playEvent(run);
+      case 'event': {
+        // 固定事件（挑战/购物/神话）多选项按种子确定性轮换（fuzz 覆盖全支路）；
+        // 普通事件池也是同口径（不固定首选项）。
+        const view = eventView(this.run);
+        const idx = view.choices.length > 1
+          ? deriveBattleSeed(this.run.seed, this.run.floor) % view.choices.length : 0;
+        playEvent(this.run, { choice: view.choices[idx]?.id ?? null });
         break;
+      }
       default:
-        break; // slot 缺省不抽奖（省钱；老虎机交互待阶段 7 UI 接入）
+        break; // 商店房（三机同房）缺省不消费：不买不抽不存（交互待 UI 接入）
     }
   }
 

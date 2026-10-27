@@ -312,7 +312,7 @@ function makePrize(run, tier) {
  * 产出不允许被下一次 roll 顶掉：还有未结算的产出时直接抛错。
  */
 export function spinSlot(run) {
-  if (run.currentRoom !== 'slot') throw new Error('当前不在老虎机房');
+  if (run.currentRoom !== 'shop') throw new Error('当前不在商店房（老虎机在商店房里）');
   if (run.slotPending) throw new Error('上一次的产出还没处理（领取或放弃）');
   // 恶魔 roll 挂着时机器是"恶魔形态"：先把词条选了（钱已经到手，不能拿钱跑）
   if (run.bank?.pendingRoll) throw new Error('先处理恶魔 roll（在机器上选一个词条）');
@@ -494,7 +494,7 @@ export function devourableCards(run) {
  * S 级遗物嚼不动（抛错）；诅咒卡（curse 标记）额外获得「下次 roll 免费」。
  */
 export function devourSlot(run, { kind, relicId = null, uniqueID = null } = {}) {
-  if (run.currentRoom !== 'slot') throw new Error('当前不在老虎机房');
+  if (run.currentRoom !== 'shop') throw new Error('当前不在商店房（老虎机在商店房里）');
   if (!devourReady(run)) throw new Error(`吞噬进度不足（${devourProgress(run)}/${SLOT.devourEvery}）`);
   const roll = (range) => intIn(range, run.rng);
   let gold = 0;

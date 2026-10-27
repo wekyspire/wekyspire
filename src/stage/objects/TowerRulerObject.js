@@ -1,26 +1,24 @@
 // TowerRulerObject：本章楼层刻度条（塔左缘、楼层牌右侧，Three.js uiScene）。
-// 只列**本章** 11 层（含 Boss 层）：楼层 1 在下、章节末 Boss 在上；刻度长短表楼层语义：
-//   普通层 = 短刻度（白灰）；每 5 层 = 中档；精英层 = 橙；Boss 层 = 最长 + 敌人红（语义色）；
-//   当前层 = 最长 HDR 白刻度（起辉）。
-// 房型 = 线头符号通道（房间表开局按种子定死，见 runFlow.buildRoomTable）：房层刻度左尖端
-//   挂小符号（◆老虎机 / ?事件 / ▲营地&训练场 / ■商店 / ★古尔帕斯），随线尖缩放/滚动跟随；
-//   hover 冒泡报真实房型。
+// 塔楼改制（0.15.0）重构：楼层身份 = towerLayout kind 表（事件层掷取后的真实 kind），
+// **每层都有符号**（战斗层是少数派，符号是身份而非房层装饰；形谱与楼层预告共享
+// kindGlyphs 烘焙）。刻度语言按 kind 驱动：Boss 最长 + 敌人红、精英长 + 橙、战斗中档白、
+// 房间类短 + 冷灰；当前层 = 最长 HDR 白刻度（起辉）。旧「每 5 层中档」与房型谓词
+// 推断链已死——表缺失时回落 towerLayout 静态编排。
+// 只列**本章**楼层（章长 18/11 由 layout 定）：楼层 1 在下、章末 Boss 在上；
+// 条带顶部挂章号小标（一/二/三/四）。
 // 滚动形式：条带窗口半高 WIN_H，滚轮/换层驱动 scroll（楼层单位的平滑游标）——
 //   换层自动回中当前层；滚轮在本章内浏览。刻度随 |距窗口中心| 边缘渐隐。
 // 交互：指针靠近标尺竖带 → 本章全部刻度弱显示（一览全章格局）；带内指针附近刻度
-//   按距离 smooth-zoomin；hover 单根 → 强化 + 左侧冒泡框（Three 层烘焙件）报该层房型。
+//   按距离 smooth-zoomin；hover 单根 → 强化 + 左侧冒泡框（Three 层烘焙件）报楼层身份。
 // 跨层亮浪（同章内 arriveFloor 同拍）保留：亮头骑 scroll 游标，爬升 tween 途经即亮。
 import * as THREE from 'three';
 import gsap from 'gsap';
-import { isBossFloor, isPreBossFloor, isTrainingFloor, FLOORS_PER_CHAPTER } from '../../core/run/runFlow.js';
-import { isEliteFloor } from '../../core/run/floorEnemyGenerator.js';
-import { isShopFloor } from '../../core/run/rooms/shop.js';
-import { GURPAS_FLOOR } from '../../core/run/rooms/gurpas.js';
+import { chapterOf, chapterStart, chapterLength, kindStaticOf, TOWER_TOTAL_FLOORS } from '../../core/run/towerLayout.js';
+import { KIND_SEMANTICS, kindGlyphTexture, KIND_GLYPH_WU } from './kindGlyphs.js';
 import { UI_FONT, UI_FONT_BODY } from '../richtext/uiFont.js';
 import { lerp } from 'three/src/math/MathUtils.js';
 
-const LEN = { normal: 2.0, mid: 3.2, boss: 4.6, current: 6.2 };   // 刻度长（wu）
-const COL = { normal: 0xc4c4c4, mid: 0xdcdcdc, boss: 0xe85a5a, elite: 0xeda24e, current: 0xf2f2f2 };
+const LEN_CURRENT = 6.2;          // 当前层刻度长（wu；其余档位在 KIND_SEMANTICS.len）
 // 当前层 HDR 基色（分量略过 bloom 阈值 1.45 起辉——uiScene 终段过 bloom 链；无辉光档退化为纯白）
 const COL_CURRENT_HDR = [1.62, 1.78, 2.24];
 const TICK_H = 0.4;              // 刻度线粗（wu；雪地背景上再细就消失）
@@ -31,10 +29,11 @@ const WIN_H = 11;                 // 条带窗口半高（wu）：|局部 y| 超
 const EDGE_FADE = 2.4;            // 窗口边缘的渐隐带宽
 // 指针临近：横向上只在刻度列附近生效（局部 x），纵向上 radius 内按距离平滑推放大
 const PROX = { radius: 4.5, xIn: -16, xOut: 6, len: 0.55, speed: 12 };
-// 总览（指针靠近标尺竖带）：本章全部刻度弱显示。竖带半高覆盖本章最大伸展（10 层 × 3.3wu），
+// 总览（指针靠近标尺竖带）：本章全部刻度弱显示。竖带半高覆盖本章最大伸展，
 //  hovered 根强化走既有 hov 通道；glyph 给独立下限（符号是总览的信息主体，线体可以比它弱）
 const OVERVIEW = { v: 0.5, glyph: 0.62, yIn: 35, speed: 5 };
 const UI_PX_PER_WU = 7.2;         // uiScene 100wu = 720p 视口高（烘焙 px → wu 换算）
+const CHAPTER_NUMERALS = ['一', '二', '三', '四'];
 
 const _smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -55,61 +54,6 @@ function tickTexture() {
   return _tickTex;
 }
 
-// —— 房型线头装饰（房间表开局定死后，自由层房型对玩家可见 = 路径级战略信息）——
-// 房层刻度左尖端挂一个小符号（线体保持素线）：小尺寸下**几何形**最易分辨，
-// 五形谱 = ◆老虎机（牌花色）/ ?事件 / ▲营地&训练场（帐篷）/ ■商店（货箱）/ ★古尔帕斯。
-// 与颜色通道正交（Boss 红/精英橙/当前层 HDR 照旧），透明底共享烘焙、随刻度色同步。
-const GLYPH_GAP = 0.35;         // 符号与线尖的间隙（wu）
-const GLYPH_DEF = {             // wu = 符号面片边长（按视觉重量配平；刻度间距 3.3wu 内不打架）
-  slot: { draw: 'diamond', wu: 2.15 },
-  event: { draw: 'question', wu: 2.25 },
-  campTraining: { draw: 'triangle', wu: 2.15 },
-  shop: { draw: 'square', wu: 2.05 },
-  gurpas: { draw: 'star', wu: 2.30 },
-};
-const _glyphTexCache = new Map();
-function glyphTexture(kind) {
-  if (_glyphTexCache.has(kind)) return _glyphTexCache.get(kind);
-  const S = 64, c = document.createElement('canvas');
-  c.width = S; c.height = S;
-  const g = c.getContext('2d');
-  g.shadowColor = 'rgba(6,8,14,0.9)';
-  g.shadowBlur = 6;
-  g.shadowOffsetY = 2.5;
-  g.fillStyle = '#ffffff';
-  const m = S / 2, r = S * 0.30;
-  switch (GLYPH_DEF[kind]?.draw) {
-    case 'diamond':
-      g.beginPath();
-      g.moveTo(m, m - r); g.lineTo(m + r * 0.78, m); g.lineTo(m, m + r); g.lineTo(m - r * 0.78, m);
-      g.closePath(); g.fill(); break;
-    case 'triangle':
-      g.beginPath();
-      g.moveTo(m, m - r * 0.9); g.lineTo(m + r, m + r * 0.62); g.lineTo(m - r, m + r * 0.62);
-      g.closePath(); g.fill(); break;
-    case 'square':
-      g.beginPath(); g.roundRect(m - r * 0.82, m - r * 0.82, r * 1.64, r * 1.64, 3); g.fill(); break;
-    case 'star': {
-      g.beginPath();
-      for (let i = 0; i < 10; i++) {
-        const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.45 : r;
-        g[i ? 'lineTo' : 'moveTo'](m + Math.cos(a) * rr, m + Math.sin(a) * rr);
-      }
-      g.closePath(); g.fill(); break;
-    }
-    case 'question':
-      g.font = `700 ${Math.round(S * 0.62)}px ${UI_FONT}`;
-      g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.fillText('?', m, m + S * 0.03); break;
-    default: break;
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  _glyphTexCache.set(kind, tex);
-  return tex;
-}
-
 export class TowerRulerObject extends THREE.Group {
   constructor({ picker = null } = {}) {
     super();
@@ -117,9 +61,10 @@ export class TowerRulerObject extends THREE.Group {
     this._picker = picker;
     this._pickIds = [];
     this._floor = 1;
-    this._total = 44;
+    this._total = TOWER_TOTAL_FLOORS;
     this._chapter = -1;           // 当前章（0 起；变章重建刻度）
-    this._ticks = [];             // { mesh, hit, floor, baseLen, len, zoom, bright, brightT, op }
+    this._ticks = [];             // { mesh, hit, glyph, floor, baseLen, len, zoom, bright, brightT, op }
+    this._chapterMark = null;     // 章号小标（mesh + mat；随滚动逐帧对位）
     this._sweep = null;           // { from, to, head } 跨层亮浪（head 骑 scroll 游标）
     this._hoverFloor = null;
     this._pointer = null;         // 指针的 UI 世界坐标（null = 不在图上/被模态吞掉）
@@ -127,8 +72,8 @@ export class TowerRulerObject extends THREE.Group {
     this._scroll = 1;             // 窗口中心（楼层单位，平滑）
     this._scrollT = 1;            // 窗口中心目标（换层回中 / 滚轮浏览）
     this._anchorT = null;         // 条带锚点目标（UI 世界坐标，宿主每帧喂）
-    this._roomTable = null;       // 塔楼房间表（run.roomTable，宿主推入）：房型花纹 + 冒泡房型的数据源
-    // 冒泡框（hover 层房型）：右缘中心为原点——pop 时从刻度尖向左长出
+    this._roomTable = null;       // kind 表（run.roomTable，宿主推入）：符号/冒泡的数据源
+    // 冒泡框（hover 楼层身份）：右缘中心为原点——pop 时从刻度尖向左长出
     this._bubbleGeo = new THREE.PlaneGeometry(1, 1);
     this._bubbleGeo.translate(-0.5, 0, 0);
     this._bubbleMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
@@ -143,10 +88,14 @@ export class TowerRulerObject extends THREE.Group {
     this.position.z = 6;
   }
 
-  /** 本章楼层区间 [lo, hi]（末章可能不满一章）。 */
+  /** 该层 kind：kind 表（事件层掷取后的真实身份）优先，无表回落静态编排（画廊/旧档）。 */
+  _kindOf(f) { return this._roomTable?.[f] ?? kindStaticOf(f); }
+
+  /** 本章楼层区间 [lo, hi]（末章可能不满一章；章长由 towerLayout 定）。 */
   _chapterRange() {
-    const lo = this._chapter * FLOORS_PER_CHAPTER + 1;
-    return [lo, Math.min(lo + FLOORS_PER_CHAPTER - 1, this._total)];
+    const ch = this._chapter;
+    const lo = chapterStart(ch);
+    return [lo, Math.min(lo + chapterLength(ch) - 1, this._total)];
   }
 
   /** 换/脱拾取器（舞台 attachInput/detachInput 时注入；重登记当前刻度）。 */
@@ -170,13 +119,12 @@ export class TowerRulerObject extends THREE.Group {
   /** 刻度局部 y（条带窗口中心为 0）：scroll 以楼层单位滑动。 */
   _yOf(f) { return (f - this._scroll) * SPACING; }
 
-  _baseLenOf(f) { return isBossFloor(f) ? LEN.boss : (f % 5 === 0 ? LEN.mid : LEN.normal); }
-  // 精英层（章内 6/9）橙色——与每 5 层中档/Boss 层无交集（isEliteFloor 口径），次序随便
-  _colOf(f) { return isBossFloor(f) ? COL.boss : (isEliteFloor(f) ? COL.elite : (f % 5 === 0 ? COL.mid : COL.normal)); }
+  _baseLenOf(f) { return KIND_SEMANTICS[this._kindOf(f)]?.len ?? 2.0; }
+  _colOf(f) { return KIND_SEMANTICS[this._kindOf(f)]?.color ?? 0xc4c4c4; }
 
   /**
-   * 房间表推入（宿主编排器喂；表变即重建刻度换花纹——表静态，一局只推一两次）。
-   * 冒泡的房型文案也读表，置空 key 强制下次 hover 重烘。
+   * kind 表推入（宿主编排器喂；表变即重建刻度换符号——表静态，一局只推一两次）。
+   * 冒泡的楼层身份文案也读表，置空 key 强制下次 hover 重烘。
    */
   setRoomTable(table) {
     this._roomTable = table ?? null;
@@ -184,7 +132,7 @@ export class TowerRulerObject extends THREE.Group {
     if (this._ticks.length) this._build();
   }
 
-  /** 本章刻度全量重建（变章/首建/总数变/房间表变）。 */
+  /** 本章刻度全量重建（变章/首建/总数变/kind 表变）。 */
   _build() {
     for (const t of this._ticks) {
       this.remove(t.mesh, t.hit);
@@ -193,11 +141,18 @@ export class TowerRulerObject extends THREE.Group {
       if (t.glyph) { this.remove(t.glyph); t.glyph.material.dispose(); } // 符号纹理是共享烘焙，只弃材质
     }
     this._ticks = [];
+    if (this._chapterMark) {
+      this.remove(this._chapterMark);
+      this._chapterMark.material.map?.dispose?.();
+      this._chapterMark.material.dispose();
+      this._chapterMark = null;
+    }
     for (const id of this._pickIds) this._picker?.removePickable(id);
     this._pickIds = [];
     const [lo, hi] = this._chapterRange();
     for (let f = lo; f <= hi; f++) {
-      const room = this._roomTable?.[f] ?? null;
+      const kind = this._kindOf(f);
+      const sem = KIND_SEMANTICS[kind];
       const mat = new THREE.MeshBasicMaterial({
         map: tickTexture(), color: this._colOf(f), transparent: true, opacity: 0, depthWrite: false,
       });
@@ -212,29 +167,48 @@ export class TowerRulerObject extends THREE.Group {
         this._geo,
         new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
       );
-      const hitW = LEN.current + 2.4;
+      const hitW = LEN_CURRENT + 2.4;
       hit.scale.set(hitW, SPACING * 0.72, 1);
       hit.position.set(-hitW / 2 + 0.9, this._yOf(f), -0.5);
       this.add(hit);
-      // 房层线头符号：独立小面片挂线尖（位置/明度逐帧随刻度同步，见 update）
-      let glyph = null;
-      if (room && GLYPH_DEF[room]) {
-        glyph = new THREE.Mesh(
-          this._geo,
-          new THREE.MeshBasicMaterial({
-            map: glyphTexture(room), color: this._colOf(f),
-            transparent: true, opacity: 0, depthWrite: false,
-          }),
-        );
-        const s = GLYPH_DEF[room].wu;
-        glyph.scale.set(s, s, 1);
-        glyph.position.set(-len - GLYPH_GAP - s / 2, mesh.position.y, 0.1);
-        glyph.visible = false;
-        this.add(glyph);
-      }
+      // 楼层身份符号：每层都有（改制核心——符号 = 身份）；独立小面片挂线尖
+      //（位置/明度逐帧随刻度同步，见 update）
+      const tex = kindGlyphTexture(kind);
+      const glyph = new THREE.Mesh(
+        this._geo,
+        new THREE.MeshBasicMaterial({
+          ...(tex ? { map: tex } : { color: 0xffffff }),
+          color: this._colOf(f), transparent: true, opacity: 0, depthWrite: false,
+        }),
+      );
+      glyph.scale.set(KIND_GLYPH_WU, KIND_GLYPH_WU, 1);
+      glyph.position.set(-len - 0.35 - KIND_GLYPH_WU / 2, mesh.position.y, 0.1);
+      glyph.visible = false;
+      this.add(glyph);
       const entry = { mesh, hit, glyph, floor: f, baseLen: len, len, zoom: 0, bright: 0, brightT: 0, op: 0 };
       this._ticks.push(entry);
       if (this._picker) this._register(entry);
+    }
+    // 章号小标：条带顶部（章末 Boss 之上），常显弱亮度、总览时随包络抬升
+    if (typeof document !== 'undefined') {
+      const numeral = CHAPTER_NUMERALS[this._chapter] ?? String(this._chapter + 1);
+      const c = document.createElement('canvas');
+      const S = 3;
+      c.width = 40 * S; c.height = 40 * S;
+      const g = c.getContext('2d');
+      g.font = `700 30px ${UI_FONT}`;
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.shadowColor = 'rgba(6,8,14,0.9)'; g.shadowBlur = 6; g.shadowOffsetY = 2.5;
+      g.fillStyle = '#e8eef6';
+      g.fillText(numeral, 20 * S, 21 * S);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 4;
+      this._chapterMark = new THREE.Mesh(this._geo, new THREE.MeshBasicMaterial({
+        map: tex, transparent: true, opacity: 0.3, depthWrite: false,
+      }));
+      this._chapterMark.scale.set(4.2, 4.2, 1);
+      this.add(this._chapterMark);
     }
   }
 
@@ -250,7 +224,7 @@ export class TowerRulerObject extends THREE.Group {
   setFloor(floor, totalFloors, { animate = false, defer = false } = {}) {
     floor = Math.max(1, floor ?? 1);
     if (totalFloors && totalFloors !== this._total) this._total = totalFloors;
-    const ch = Math.floor((floor - 1) / FLOORS_PER_CHAPTER);
+    const ch = chapterOf(floor);
     if (ch !== this._chapter || !this._ticks.length) {
       this._chapter = ch;
       this._build();
@@ -321,38 +295,30 @@ export class TowerRulerObject extends THREE.Group {
     return m ? Number(m[1]) : null;
   }
 
-  /** 该层房型的一句话描述（冒泡框第二行）。战斗语义优先（Boss/精英配色归它们）；
-   *  其余层报房间表的真实房型（开局定死）；无表（旧档/直建舞台）退回到层随机推断口径。 */
+  /** 该层身份的冒泡描述（KIND_SEMANTICS 单一事实源；hint 可空 = 不加第三行）。 */
   _descOf(f) {
-    if (isBossFloor(f)) return { text: 'Boss', tint: '#e86a6a' };
-    if (isEliteFloor(f)) return { text: '精英战斗', tint: '#eda24e' };
-    const room = this._roomTable?.[f];
-    if (room === 'campTraining') return { text: '营地 & 训练场', tint: '#a8c6e8' };
-    if (room === 'gurpas') return { text: '古尔帕斯之店', tint: '#a8c6e8' };
-    if (room === 'shop') return { text: '商店', tint: '#a8c6e8' };
-    if (room === 'slot') return { text: '老虎机', tint: '#e8c86a' };
-    if (room === 'event') return { text: '事件', tint: '#a8c6e8' };
-    if (isPreBossFloor(f) || isTrainingFloor(f)) return { text: '营地 & 训练场', tint: '#a8c6e8' };
-    if (f === GURPAS_FLOOR) return { text: '古尔帕斯之店', tint: '#a8c6e8' };
-    if (isShopFloor(f)) return { text: '商店', tint: '#a8c6e8' };
-    return { text: '事件 或 老虎机', tint: '#8f9bb0' };
+    const sem = KIND_SEMANTICS[this._kindOf(f)];
+    return sem
+      ? { text: sem.label, hint: sem.hint, tint: `#${(sem.color & 0xffffff).toString(16).padStart(6, '0')}` }
+      : { text: '未知楼层', hint: null, tint: '#8f9bb0' };
   }
 
-  /** 冒泡框烘焙：深底扁平框 + 右侧小尾巴 + 两行（层号 / 房型）。整框一张纹理。 */
+  /** 冒泡框烘焙：深底扁平框 + 右侧小尾巴 + 两行（层号 / 身份）+ 可选第三行提示。整框一张纹理。 */
   _bakeBubble(f) {
     const key = `${f}:${f === this._floor ? 1 : 0}`;
     if (key === this._bubbleKey) return;
     this._bubbleKey = key;
     const S = 3, pad = 9, gap = 4, tailW = 7, tailH = 11;
     const l1 = `第 ${f} 层`;
-    const { text: l2, tint } = this._descOf(f);
+    const { text: l2, hint: l3, tint } = this._descOf(f);
     const c = document.createElement('canvas');
     const g = c.getContext('2d');
-    const f1 = `${14}px ${UI_FONT}`, f2 = `${11.5}px ${UI_FONT_BODY}`;
+    const f1 = `${14}px ${UI_FONT}`, f2 = `${11.5}px ${UI_FONT_BODY}`, f3 = `${10.5}px ${UI_FONT_BODY}`;
     g.font = f1; const w1 = g.measureText(l1).width;
     g.font = f2; const w2 = g.measureText(l2).width;
-    const W = Math.ceil(Math.max(w1, w2)) + pad * 2 + tailW;
-    const H = Math.ceil(pad * 2 + 14 + gap + 11.5);
+    g.font = f3; const w3 = l3 ? g.measureText(l3).width : 0;
+    const W = Math.ceil(Math.max(w1, w2, w3)) + pad * 2 + tailW;
+    const H = Math.ceil(pad * 2 + 14 + gap + 11.5 + (l3 ? gap + 10.5 : 0));
     c.width = W * S; c.height = H * S;
     g.scale(S, S);
     const bw = W - tailW;
@@ -374,6 +340,11 @@ export class TowerRulerObject extends THREE.Group {
     g.font = f2;
     g.fillStyle = tint;
     g.fillText(l2, pad, pad + 14 + gap + 11.5 * 0.82);
+    if (l3) {
+      g.font = f3;
+      g.fillStyle = 'rgba(168,198,255,0.75)';
+      g.fillText(l3, pad, pad + 14 + gap + 11.5 + gap + 10.5 * 0.82);
+    }
     const old = this._bubbleMat.map;
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -455,7 +426,7 @@ export class TowerRulerObject extends THREE.Group {
       const curT = curT0 * curT0 * (3 - 2 * curT0);
       const hov = t.floor === this._hoverFloor;
       const grown = t.baseLen * (1 + PROX.len * t.zoom + (hov ? 0.45 : 0));
-      const curLenTMin = lerp(LEN.current, t.baseLen, curT);
+      const curLenTMin = lerp(LEN_CURRENT, t.baseLen, curT);
       const lenT = Math.max(curLenTMin, grown);
       t.len += (lenT - t.len) * Math.min(1, dt * 10);
       if (Math.abs(t.len - t.mesh.scale.x) > 0.005) {
@@ -499,15 +470,22 @@ export class TowerRulerObject extends THREE.Group {
       } else {
         t.mesh.material.color.set(this._colOf(t.floor));
       }
-      // 线头符号逐帧跟随：线尖位置 + 明度 + 色（HDR/亮浪与线体同源）；
-      // 总览下符号给独立下限——房型符号是总览的信息主体，线体可以比它弱
+      // 楼层身份符号逐帧跟随：线尖位置 + 明度 + 色（HDR/亮浪与线体同源）；
+      // 总览下符号给独立下限——符号是总览的信息主体，线体可以比它弱
       if (t.glyph) {
-        t.glyph.position.x = -t.len - GLYPH_GAP - t.glyph.scale.x / 2;
+        t.glyph.position.x = -t.len - 0.35 - t.glyph.scale.x / 2;
         t.glyph.position.y = t.mesh.position.y + TICK_PLANE_H / 12; // 对齐线体（纹理上部）
         t.glyph.material.opacity = Math.max(t.op, this._overview * OVERVIEW.glyph);
         t.glyph.material.color.copy(t.mesh.material.color);
         t.glyph.visible = t.mesh.visible;
       }
+    }
+    // 章号小标：骑本章顶刻度上方，随滚动对位；亮度走「基础弱显 + 总览抬升」
+    if (this._chapterMark) {
+      const [, hi] = this._chapterRange();
+      this._chapterMark.position.set(-2.4, this._yOf(hi + 0.9), 0);
+      this._chapterMark.material.opacity = 0.3 + this._overview * 0.45;
+      this._chapterMark.visible = this._chapterMark.material.opacity > 0.01;
     }
     // 冒泡框：pop 包络 → 缩放/透明度；跟随 hover 刻度线尖
     if (this._bubble.visible) {
@@ -530,6 +508,12 @@ export class TowerRulerObject extends THREE.Group {
       if (t.glyph) { this.remove(t.glyph); t.glyph.material.dispose(); }
     }
     this._ticks = [];
+    if (this._chapterMark) {
+      this.remove(this._chapterMark);
+      this._chapterMark.material.map?.dispose?.();
+      this._chapterMark.material.dispose();
+      this._chapterMark = null;
+    }
     this._geo.dispose();
     this._bubbleGeo.dispose();
     this._bubbleMat.map?.dispose?.();

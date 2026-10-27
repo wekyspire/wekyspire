@@ -42,14 +42,14 @@ const DOME_RADIUS = 900;
 // 待二三章美术 pass 时与 STORM_WIND 重新对齐。
 export const STORM_WIND = { x: 7, z: 2.5 };
 
-// 雪相/云观感的分章混合系数（TOWER.md 四阶段）：
-// 11 层 boss 前恰在云外（ch1 平静雪）、12 层入云、12-33 层完全在云内（ch2 风暴）、
-// 34 层起太虚回静。混合跨 5 层（11→16 入、33→38 出）——雪速渐变摊到多次攀爬里，
-// 不挤在一次爬升中造成"短暂明显加快"。云板几何由 CLOUD_PRESETS.base/top
-// 对齐塔层（18..174），与本地曲线配套。
+// 雪相/云观感的分章混合系数（TOWER.md 四阶段，塔楼改制后按新章边界锚定）：
+// 章 1 Boss（17 层）前恰在云外（ch1 平静雪）、章 2（19-36 层）风暴入云、
+// 章 3（37-54 层）云中、章 4（55 层起）太虚回静。混合跨 5 层（17→22 入、53→58 出）——
+// 雪速渐变摊到多次攀爬里，不挤在一次爬升中造成"短暂明显加快"。云板几何由
+// CLOUD_PRESETS.base/top 对齐塔层（60..314），与本地曲线配套。
 export function towerStormLevel(floor) {
-  const rise = smoothstep(11, 16, floor);
-  const fall = 1 - smoothstep(33, 38, floor);
+  const rise = smoothstep(17, 22, floor);
+  const fall = 1 - smoothstep(53, 58, floor);
   return Math.min(1, Math.max(0, rise * fall));
 }
 
@@ -385,7 +385,7 @@ export function buildTowerWilderness({ towerX = TOWER_X, towerZ = TOWER_Z } = {}
       for (const k in a) clouds.params[k] = a[k] + (b[k] - a[k]) * t;
       let density = FOG_DENSITY;
       if (floor != null) {
-        const clear = smoothstep(33, 38, floor);   // 四章太虚：雾密度 0.015 → 0.004
+        const clear = smoothstep(53, 58, floor);   // 四章太虚：雾密度 0.015 → 0.004（新章边界）
         density = FOG_DENSITY + (0.004 - FOG_DENSITY) * clear;
         fog.density = density;
       }

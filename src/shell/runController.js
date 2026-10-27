@@ -6,8 +6,9 @@ import Player, { PLAYER_BASE_HP, PLAYER_BASE_AP } from '../core/state/player.js'
 import { createSkillRuntime } from '../core/state/skillRuntime.js';
 import {
   createRun, enterBattle, finishBattle, completeRewards, completeRoom,
-  assembleBattle, isBossFloor, advanceFloor, TOTAL_FLOORS, FLOORS_PER_CHAPTER,
+  assembleBattle, isBossFloor, advanceFloor, TOTAL_FLOORS, enterRoomFromPrep,
 } from '../core/run/runFlow.js';
+import { FIRST_CHAPTER_FLOORS } from '../core/run/towerLayout.js';
 import { chooseSkillReward, chooseRewardPack as chooseRewardPackCore } from '../core/run/rewards.js';
 import { restoreRunFromSave } from '../core/run/saveRestore.js';
 import { gatedPromotionTargets } from '../core/run/promotion.js';
@@ -127,10 +128,10 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
     seed: save?.seed ?? seed,
     player: new Player({ maxHp: PLAYER_BASE_HP, maxMana: 3, maxActionPoints: PLAYER_BASE_AP }),
     route: save ? null : route,   // 读档恢复现场，不重复结算路线授予
-    // 生产版封顶第一章：11 层 Boss 打完即终局（胜利/失败）——
-    // 二章及以后的内容与数值还没到能见人的时候。dev 保持全程 44 层。
+    // 生产版封顶第一章：18 层 Boss 打完即终局（胜利/失败）——
+    // 二章及以后的内容与数值还没到能见人的时候。dev 保持全程 65 层（过渡塔高）。
     // totalFloors 走 core 的覆盖位：advanceFloor 的终局判定/塔楼高度/层数文案全部随之。
-    totalFloors: import.meta.env.PROD ? FLOORS_PER_CHAPTER : TOTAL_FLOORS,
+    totalFloors: import.meta.env.PROD ? FIRST_CHAPTER_FLOORS : TOTAL_FLOORS,
   }));
   if (save) restoreRunFromSave(run, save); // 恢复原语在 core（headless 工具共用同一份）
   else {
@@ -226,7 +227,7 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
     // （奖励选卡在 reward 阶段完成）——无 cutscene 的普通层也有整个战前准备
     // 阶段可用作加载窗口（幂等：共享缓存按 url 去重）。预热失败只损失加载窗
     //（陈年坏档的死键等），绝不让它炸穿构造/迁移链
-    if (run.gameStage === 'prep') {
+    if (run.gameStage === 'prep' && run.encounter?.length) {
       try { preloadBattleArt({ deck: run.player.deck, ...assembleBattle(run) }); }
       catch (err) { console.warn('[preload] 战前预热失败（照常运行）：', err?.message ?? err); }
     }
@@ -436,6 +437,12 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
       // 各条「揭幕回塔楼」的节拍上（1 层事件房升 2 层没有爬升）。
       arriveMapFloor: () => arriveMapFloor(),
       exitSceneAfterCutscene: (fn) => exitSceneAfterCutscene(fn),
+      // 事件结局出口（塔楼改制）：挑战选打 → completeRoom（room→battle）在战斗切幕的
+      // 黑幕中点落（beforeSwap），一拍直达战斗台不回塔楼；购物选店 → completeRoom
+      // 换房后直接切商店房场景（maybeEnterRestScene 自带切幕与中点 notify）。
+      // 两者都由事件幕间流在结果页播完后调用（见 runCutsceneFlows）。
+      enterOutcomeBattle: () => startOutcomeBattle(),
+      enterOutcomeRoom: (fn) => { fn?.(); void maybeEnterRestScene(); },
     },
   });
 
@@ -555,17 +562,20 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
     });
     return () => { stopFuse(); dedicatedSequencer.cancelByOwner(bridge); };
   }
-  function startBattle() {
-    if (run.gameStage !== 'prep') return;
-    if (dedicatedSequencer.findPending(i => i.meta?.event === 'run:battle-entry')) return;
+  // 战斗开场公共内核：装配（含素材预载）→ 黑幕中点建台换景 → 装闸门/监听 → 揭幕。
+  // 两条入口共用：prep 主按钮（startBattle，先 enterBattle）与挑战事件播完直开
+  // （startOutcomeBattle——core 已在 completeRoom 的 pendingOutcome 里把 room 切成 battle）。
+  function enqueueBattleEntry({ entryOk, beforeSwap = null }) {
     // 素材预载即刻发起（不等黑幕）：立绘/卡图进共享缓存，战前剧本（cutscene）
     // 与黑幕转场的整段窗口都用于加载；BattleStage 建视图时同步命中，不再
     // "占位后补挂"。assembleBattle 是纯读取（encounter/remi/种子派生），
-    // 可先于 enterBattle 调用，doSwap 复用同一份装配
-    const assembled = assembleBattle(run);
+    // 可先于阶段迁移调用，doSwap 复用同一份装配。挑战事件路径在 enqueue 时
+    // encounter 还没落（completeRoom 在切幕中点才写）——先借 pendingOutcome 装配。
+    const source = run.encounter?.length ? run : { ...run, encounter: run.roomData?.pendingOutcome?.battle };
+    const assembled = assembleBattle(source);
     preloadBattleArt({ deck: run.player.deck, ...assembled });
     const doSwap = async () => {
-      enterBattle(run);
+      beforeSwap?.();
       const { enemies, allies, seed } = assembled;
       const bridge = createBridge({ runState: run, enemies, allies, seed, frontendBus: battleBus, sequencer: battleSequencer });
       battleBridge = markRaw(bridge);
@@ -605,11 +615,55 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
     };
     enqueueFlowInstruction(dedicatedSequencer, {
       tag: 'battle-entry', meta: { event: 'run:battle-entry' },
+      entryOk,
+      play: async (done) => {
+        try {
+          if (run.gameStage === 'prep') await playPendingCutscenes(); // prep 入口命中项（Boss 层 = preBoss）
+          await transitionStage({ migrate: doSwap, holdMs: 250 });
+        } finally { done(); }
+      },
+    });
+  }
+
+  function startBattle() {
+    if (run.gameStage !== 'prep') return;
+    if (!run.encounter?.length) return;   // 房间类层无遭遇：主按钮该走 enterRoom（防御迟到点击/旧面板）
+    if (dedicatedSequencer.findPending(i => i.meta?.event === 'run:battle-entry')) return;
+    enqueueBattleEntry({
+      entryOk: () => run.gameStage === 'prep' && !!run.encounter?.length,
+      beforeSwap: () => enterBattle(run),
+    });
+  }
+
+  /** 挑战事件播完直开战（core 已落 'battle' 或仍在 'room' 待 completeRoom 落 battle；
+   *  无 prep/战前剧本，幕间黑幕直接切入战斗——battle-entry 指令自带切幕与模态清算）。 */
+  function startOutcomeBattle() {
+    const ready = () => run.gameStage === 'battle' || (run.gameStage === 'room' && !!run.roomData?.pendingOutcome?.battle);
+    if (!ready()) return;
+    if (dedicatedSequencer.findPending(i => i.meta?.event === 'run:battle-entry')) return;
+    enqueueBattleEntry({
+      entryOk: ready,
+      beforeSwap: () => { if (run.gameStage === 'room') completeRoom(run); },
+    });
+  }
+
+  /**
+   * prep → 房间（房间类楼层的唯一进房入口；塔楼改制后 prep 是楼层统一入口）。
+   * core 迁移（enterRoomFromPrep：进房副作用 + currentRoom）→ 强制刷新（面板翻面）→
+   * 进房演出派发（事件幕间 / RoomStage 配方房 / 无配方占位面板）。
+   */
+  function enterRoomFromPrepFlow() {
+    if (run.gameStage !== 'prep') return;
+    if (dedicatedSequencer.findPending(i => i.meta?.event === 'run:room-entry-direct')) return;
+    enqueueFlowInstruction(dedicatedSequencer, {
+      tag: 'room-entry', meta: { event: 'run:room-entry-direct' },
       entryOk: () => run.gameStage === 'prep',
       play: async (done) => {
         try {
-          await playPendingCutscenes(); // prep 阶段命中项（Boss 层 = preBoss）
-          await transitionStage({ migrate: doSwap, holdMs: 250 });
+          enterRoomFromPrep(run);
+          roomScenePending = run.currentRoom === 'event' || !!restRecipeFor(run.currentRoom);
+          notify({ force: true });     // 面板即刻翻面（塔楼层不再铺房间面板）
+          enterRoomPresentation();
         } finally { done(); }
       },
     });
@@ -738,10 +792,8 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
     chooseSkillReward(run, defId);
     completeRewards(run);
     if (run.gameStage === 'end') { void enterEndScreen(); notify(); return; } // 登顶终局：直调结算屏路由（不再借 notify 触发），不回塔楼
-    if (run.gameStage === 'room') {
-      // 将要用幕间/房间场景呈现的房间：先置"待呈现"，notify 与切幕之间塔楼层不再铺房间面板
-      if (run.currentRoom === 'event' || restRecipeFor(run.currentRoom)) roomScenePending = true;
-    }
+    // 塔楼改制：战斗层战后**直接下一层**（completeRewards 已推进），不再进房——
+    // roomScenePending 只有 prep 进房路径（enterRoomFromPrepFlow）会置位。
     // 奖励环节结束 → （Boss 删卡机会就地弹选卡）→ 切幕回塔楼 → clear 动画 → 战后剧本 → 进房
     // 整条收尾 = 'run:reward-exit' 流程指令（队列单飞）：Boss 删卡是玩家节奏段，没落定
     // 不切幕（选卡不会被黑幕中途吞掉）；afterRewardToFloor 内部的切幕/剧本步骤排同一
@@ -813,8 +865,9 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
   function enterRoomPresentation() {
     if (run.gameStage !== 'room') return;
     if (run.currentRoom === 'event') { void cutsceneFlows.playEventScene(); return; }   // 事件房风声由幕间流压暗
-    // 赌厅进房钩子：吞噬教学/恶魔解说的电平覆盖（正常触发在机器意图拍；这里兜恢复/重进）
-    if (run.currentRoom === 'slot') machines.onSlotRoomEntered();
+    // 商店房进房钩子（老虎机在商店房里）：吞噬教学/恶魔解说的电平覆盖（正常触发在
+    // 机器意图拍；这里兜恢复/重进/购物事件换房）
+    if (run.currentRoom === 'shop') machines.onSlotRoomEntered();
     // 无配方房（古尔帕斯）：留在塔楼画面 + 面板，但也不算塔楼层——同样压暗；
     // 有配方房的压暗在 enterRestRoomScene 换台那拍
     void maybeEnterRestScene().then((entered) => { if (!entered) duckWind(0); });
@@ -1119,6 +1172,7 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
     unequip: (i) => unequip(i.relicId),
     useRelic: (i) => useRelic(i.relicId),
     startBattle: () => startBattle(),
+    enterRoom: () => enterRoomFromPrepFlow(),   // 塔楼改制：房间类层的主行动键
     chooseRewardPack: (i) => chooseRewardPack(i.packId),
     claimReward: (i) => claimReward(i.defId ?? null),
     trainingBegin: () => trainingBegin(),

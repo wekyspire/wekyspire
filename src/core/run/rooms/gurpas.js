@@ -18,7 +18,7 @@ import { recordGold } from '../runStats.js';
 // 未实装（属故事模式大项）：跨轮回回购/捡漏 7 折/「最后一果」苹果与挑战战/初见对话；
 // 「携带 S/A 遗物暴毙 → 流入此处」也需要跨轮回存档，一并留待故事模式。
 
-export const GURPAS_FLOOR = 35;
+// 塔楼改制：古尔帕斯之店 = kind 表固定层（章 4 过渡表 rel2 → 塔层 56），不再有楼层常量。
 
 export const GURPAS = Object.freeze({
   prices: {
