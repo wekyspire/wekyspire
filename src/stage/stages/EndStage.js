@@ -14,10 +14,10 @@ import { ButtonObject } from '../objects/ButtonObject.js';
 import { Picker } from '../picker/Picker.js';
 import { sharedRelicArtCache } from '../art/relicArt.js';
 import { scheduleGpuDestroy } from '../gpuResources.js';
+import { buildEndVista } from '../scenes/endVista.js';
 
 const KILLS_SHOW_MAX = 8;   // 讨伐清单至多逐条列 8 种，余者并入「另 K 种」
-const RELIC_ICON_WU = 5.2;  // 遗物图标边长（世界单位）
-const RELIC_ICON_MAX = 10;
+const RELICS_PER_ROW = 12;
 
 export class EndStage {
   /**
@@ -26,9 +26,10 @@ export class EndStage {
    *          deckCount, goldEarned, relics:[{id,name}], title, subtitle }
    *   onAction(action)：按钮语义出口（'restart'）
    */
-  constructor({ view, onAction }) {
+  constructor({ view, onAction, onWeather }) {
+    this._onWeather = onWeather;
     this.name = 'end';
-    this.scene = new THREE.Scene();      // 世界层留空（结算内容全在 UI 正交层）
+    this.scene = new THREE.Scene();      // 天景留在世界层，结算内容在 UI 正交层
     this.uiScene = new THREE.Scene();
     this._view = view;
     this._onAction = onAction;
@@ -42,7 +43,7 @@ export class EndStage {
     this._content = new THREE.Group(); // 结算内容组：建完后按实际高度整体居中
     this.uiScene.add(this._content);
 
-    this._buildBackdrop();
+    this.scene.background = new THREE.Color(0x080f1e);
     this._buildContent();
     this._centerContent();
   }
@@ -60,25 +61,6 @@ export class EndStage {
     }
     if (!Number.isFinite(top)) return;
     this._content.position.y = Math.min(-4 - (top + bottom) / 2, 38 - top);
-  }
-
-  /** 暗场底：纵向渐变的整屏面片（UI 层最深处），把纯黑清场压出一点纵深。 */
-  _buildBackdrop() {
-    const geo = new THREE.PlaneGeometry(230, 140);
-    const top = new THREE.Color('#0b1020');   // 顶：极深藏青
-    const bottom = new THREE.Color('#030409'); // 底：近黑
-    const colors = [];
-    const pos = geo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const t = (pos.getY(i) / 140) + 0.5;
-      const c = bottom.clone().lerp(top, t);
-      colors.push(c.r, c.g, c.b);
-    }
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }));
-    mesh.position.set(0, -10, -80); // UI 取景中心 y=-10，压到内容最后
-    this.uiScene.add(mesh);
-    this._disposables.push(mesh);
   }
 
   _addText(text, { x = 0, y = 0, fontPx = 16, tint = '#d4dbe8' } = {}) {
@@ -118,62 +100,58 @@ export class EndStage {
     this._disposables.push(divider);
     push(divider, 0.22);
 
-    // 讨伐清单（逐条登场 = 结算感主体）
-    let y = 18.5;
-    const kills = v.kills ?? [];
+    // 整局数字先亮，讨伐只列常见的八种，遗物全部摆出，长局分两排。
+    const kills = v.kills ?? [], relics = v.relics ?? [];
     const totalKills = kills.reduce((a, k) => a + k.count, 0);
-    push(this._addText(`讨伐 共 ${totalKills} 只`, { y, fontPx: 15, tint: '#8fa0bd' }), 0.26);
-    y -= 3.4;
-    for (const k of kills.slice(0, KILLS_SHOW_MAX)) {
-      push(this._addText(`${k.name} ×${k.count}`, { y, fontPx: 17, tint: '#d4dbe8' }), 0.14);
-      y -= 3.4;
+    const stats = [
+      ['讨伐', totalKills], ['获得金币', v.goldEarned ?? 0, '#ffd479'],
+      ['卡组', v.deckCount ?? 0], ['遗物', relics.length],
+    ];
+    for (const [i, [label, n, tint = '#e0edfc']] of stats.entries()) {
+      const x = (i - 1.5) * 12.8;
+      push([
+        this._addText(label, { x, y: 19.6, fontPx: 16, tint: '#9bacbf' }),
+        this._addText(String(n), { x, y: 16.4, fontPx: 29, tint }),
+      ], 0.11);
+    }
+    let y = 9.6;
+    const shown = kills.slice(0, KILLS_SHOW_MAX), cols = shown.length > 4 ? 2 : 1;
+    for (let i = 0; i < shown.length; i += cols) {
+      const row = shown.slice(i, i + cols);
+      push(row.map((k, j) => this._addText(`${k.name}  ×${k.count}`, {
+        x: (j - (row.length - 1) / 2) * 21, y, fontPx: 17, tint: '#c2d1df',
+      })), 0.145);
+      y -= 3.7;
     }
     if (kills.length > KILLS_SHOW_MAX) {
-      push(this._addText(`……另 ${kills.length - KILLS_SHOW_MAX} 种`, { y, fontPx: 14, tint: '#6d7c96' }), 0.14);
-      y -= 3.4;
-    }
-    if (!kills.length) {
-      push(this._addText('（未尝胜绩）', { y, fontPx: 15, tint: '#6d7c96' }), 0.14);
-      y -= 3.4;
+      push(this._addText(`另有 ${kills.length - KILLS_SHOW_MAX} 种`, { y, fontPx: 15, tint: '#96a8c1' }), 0.14);
+      y -= 3.7;
     }
 
-    // 卡组 / 金币（金色只给金钱行）
-    y -= 0.8;
-    push(this._addText(`卡组 ${v.deckCount ?? 0} 张`, { y, fontPx: 17, tint: '#d4dbe8' }), 0.26);
-    y -= 3.4;
-    push(this._addText(`金币 本局共获得 ${v.goldEarned ?? 0}`, { y, fontPx: 17, tint: '#ffd479' }), 0.26);
-    y -= 4.6;
-
-    // 遗物：标签行 + 图标行（立绘惰性贴图，未命中留底块）
-    const relics = (v.relics ?? []).slice(0, RELIC_ICON_MAX);
-    push(this._addText(`遗物 ${v.relics?.length ?? 0} 件`, { y, fontPx: 17, tint: '#d4dbe8' }), 0.26);
-    y -= 6.4;
-    if (relics.length) {
-      const gap = 1.3;
-      const rowW = relics.length * RELIC_ICON_WU + (relics.length - 1) * gap;
-      let x = -rowW / 2 + RELIC_ICON_WU / 2;
+    const perRow = relics.length > RELICS_PER_ROW ? Math.ceil(relics.length / 2) : RELICS_PER_ROW;
+    const pitch = Math.min(5.8, 68 / perRow);
+    y -= 4.2;
+    for (let i = 0; i < relics.length; i += perRow) {
+      const row = relics.slice(i, i + perRow);
       const icons = [];
-      for (const r of relics) {
+      for (const [j, r] of row.entries()) {
         const icon = new THREE.Mesh(
-          new THREE.PlaneGeometry(RELIC_ICON_WU, RELIC_ICON_WU),
+          new THREE.PlaneGeometry(pitch * 0.83, pitch * 0.83),
           new THREE.MeshBasicMaterial({ color: '#232c3e', transparent: true, fog: false }),
         );
-        icon.userData.sharedMap = true; // 遗物立绘是进程级共享纹理——dispose 不可连带销毁
-        icon.position.set(x, y, 0);
+        icon.position.set((j - (row.length - 1) / 2) * pitch, y, 0);
         this._content.add(icon);
         this._disposables.push(icon);
         this._relicIcons.push({ mesh: icon, name: r.name });
         icons.push(icon);
-        x += RELIC_ICON_WU + gap;
       }
-      push(icons, 0.30);
-      y -= 5.4;
+      push(icons, 0.22);
+      y -= pitch;
     }
-
     // 再来一局
     const btn = new ButtonObject({ id: 'end:restart', width: 260, height: 62 });
     btn.setData({ label: '再来一局' });
-    btn.placeCenter(0, Math.max(y - 2.0, -46));
+    btn.placeCenter(0, Math.max(y - 4.1, -46));
     btn.position.z = 1;
     this._content.add(btn);
     this._disposables.push(btn);
@@ -238,7 +216,14 @@ export class EndStage {
   // ---- 帧推进：遗物立绘惰性贴图（未就绪下一帧再试）----
 
   onEnter(manager) {
-    this._unsubTick = manager?.onTick?.(() => {
+    if (!this._vista && manager?.camera && typeof document !== 'undefined') {
+      this._vista = buildEndVista(this._view);
+      this.scene.add(this._vista.group);
+      this._vista.update(0, manager.camera);
+    }
+    this._unsubTick = manager?.onTick?.((dt) => {
+      this._vista?.update(dt, manager.camera);
+      if (this._vista) this._onWeather?.(this._vista.weather);
       for (const it of this._relicIcons) {
         if (it.done) continue;
         const tex = sharedRelicArtCache.getTexture(it.name);
@@ -259,12 +244,18 @@ export class EndStage {
   dispose() {
     this.onExit();
     this.detachInput();
+    this._vista?.dispose();
+    this._vista = null;
     for (const m of this._disposables) {
       gsap.killTweensOf(m.material);
       gsap.killTweensOf(m.position);
-      scheduleGpuDestroy(m.geometry);
-      if (!m.userData?.sharedMap) m.material?.map?.dispose?.(); // 共享纹理（遗物立绘）不销毁
-      m.material?.dispose?.();
+      if (typeof m.dispose === 'function') {
+        m.dispose(); // 文字和按钮自行释放资源域
+      } else {
+        scheduleGpuDestroy(m.geometry);
+        // 其余仅有分隔线与图标。遗物图标纹理归进程缓存持有。
+        scheduleGpuDestroy(m.material);
+      }
     }
     this._disposables.length = 0;
     this._relicIcons.length = 0;

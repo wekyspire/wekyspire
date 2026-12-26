@@ -1,5 +1,5 @@
 <template>
-  <div class="start-screen" :style="{ '--grit': `url(${GRIT_URL})` }">
+  <div class="start-screen">
 
     <!-- 背景常驻同一元素：模式切换只换 class（blur 渐清 + zoom 渐近，暗示距离上靠近），
     transition 被打断时也能平滑续接，支持快速反复切换 -->
@@ -35,7 +35,7 @@
         <Transition name="swing-fade" mode="out-in">
           <div v-if="canContinue" :key="saveKey" class="save-block">
             <div class="save-title">存档</div>
-            <button class="continue-btn" @click="launch(save)">继续存档</button>
+            <button class="continue-btn" @click="launch(save)">{{ save.gameStage === 'end' ? '回看战绩' : '继续存档' }}</button>
             <div v-if="saveText" class="save-info">{{ saveText }}</div>
           </div>
         </Transition>
@@ -59,8 +59,6 @@
 <script setup>
 import { ref, computed, watch, inject, onMounted, onBeforeUnmount } from 'vue';
 import ChangeLog from './ChangeLog.vue';
-// 粗粝纹理（public/ui/grit256.png）：经 --grit CSS 变量喂给按钮填充，base 安全
-const GRIT_URL = `${import.meta.env.BASE_URL}ui/grit256.png`;
 import { settings, persistSettings, setDebugMode } from '../settings';
 import { showMenuDialog } from '../menuDialog';
 import { readSave } from '../saves';
@@ -115,9 +113,9 @@ const saveText = computed(() => {
   const s = save.value;
   if (!s || !canContinue.value) return '';
   const when = s.savedAt ? new Date(s.savedAt).toLocaleString() : '';
-  const suffix = s.gameStage === 'end' ? '（已通关）' : '';
+  const suffix = s.gameStage === 'end' ? (s.result === 'victory' ? '（已通关）' : '（已落败）') : '';
   const tag = s.debugMode ? '调试局 ' : '';
-  return `存档：${tag}第 ${s.floor}/${s.totalFloors} 层${suffix}${when ? ' ' + when : ''}`;
+  return `存档：${tag}第 ${Math.min(s.floor, s.totalFloors)}/${s.totalFloors} 层${suffix}${when ? ' ' + when : ''}`;
 });
 // 存档块 key 含模式：切模式时与标题/主按钮同一节奏切入切出，而非原地不动
 const saveKey = computed(() => {
@@ -131,7 +129,7 @@ async function launch(loadSave) {
   // 调试局读档：强制带调试标记（面板/槽位随档走）
   const debug = loadSave ? !!loadSave.debugMode : isDebug.value;
   // 新开局且**真实**槽已有存档：确认覆盖（调试局写独立 debug 槽，不需要问）
-  if (!loadSave && canContinue.value && !debug) {
+  if (!loadSave && canContinue.value && save.value.gameStage !== 'end' && !debug) {
     const { ok } = await showMenuDialog({
       title: '覆盖存档？',
       message: `已有进行中的存档（${saveText.value}），开始新游戏将覆盖它。`,
@@ -236,7 +234,8 @@ onBeforeUnmount(() => {
 }
 .main-btn-story::after, .main-btn-rogue::after, .continue-btn::after, .route-chip::after {
   content: ''; position: absolute; inset: 0; pointer-events: none;
-  background-image: var(--grit); background-size: 256px 256px;
+  /* 静态 URL 由 Vite 按 CSS 产物的位置改写，兼容相对路径部署。 */
+  background-image: url('/ui/grit256.png'); background-size: 256px 256px;
   opacity: .13; mix-blend-mode: screen;
 }
 .main-btn-story:hover, .main-btn-rogue:hover, .continue-btn:hover, .route-chip:hover {

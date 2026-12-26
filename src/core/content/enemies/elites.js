@@ -9,6 +9,7 @@ import { AddEffectInstruction } from '../../instructions/effects.js';
 import { UnitSpawnInstruction } from '../../instructions/units.js';
 import { PlayerTurnEndInstruction } from '../../instructions/turn.js';
 import { aliveEnemies, zoneOf, enemySlotCap } from '../../state/battleState.js';
+import { shift, strike, guard } from './actionPlan.js';
 
 // ==== 精英怪：机制更强 / 基准数值更高 / 战力≈两个普通敌人 ====
 // 精英只经「精英怪房」模板出场（difficulty.elite: true 同时把它挡在普通通配池外）。
@@ -291,50 +292,29 @@ corruptSeedDef('corruptSeedA', { beat0: 'strength' });
 corruptSeedDef('corruptSeedB', { startBeat: 1, beat1: 'attack8' });
 corruptSeedDef('corruptSeedC', { beat0: 'attack' });
 
-// ㉒ 庄园主（章3 精英·召唤主题）——四拍循环：
-// 攻9 → 召唤仆人（场上无仆人且有空位）→ 攻13 → 自身盾8。
-// 仆人护主（给它盾5）——先杀仆人还是抢主人，是每回合的账。
-registerEnemy({
+// 庄园主第二拍叫人，仆人在场或没有空位时补一击。清掉仆人能改变本拍意图。
+shift({
+  id: 'manorLord', name: '庄园主', hp: 148,
   difficulty: { base: 7, floorMin: 23, floorMax: 32, elite: true },
-  id: 'manorLord', name: '庄园主',
-  createUnit: () => new Enemy({ defId: 'manorLord', name: '庄园主', maxHp: 148 }),
-  act(actx) {
-    const { unit, battleState: bs } = actx;
+  read(unit, bs) {
     const phase = unit.actionIndex % 4;
+    if (phase === 3) return guard(8, '自身护盾+8', null, [unit]);
     if (phase === 1) {
-      const noServant = !aliveEnemies(bs).some(e => e.defId === 'footmanImp');
-      const hasSlot = aliveEnemies(bs).length < enemySlotCap(bs);
-      if (noServant && hasSlot) {
-        actx.kernel.submitInstruction(new UnitSpawnInstruction({
-          unit: getEnemyDefinition('footmanImp').createUnit(),
-          source: unit,
-        }));
-        return;
+      const allies = aliveEnemies(bs);
+      if (!allies.some(e => e.defId === 'footmanImp') && allies.length < enemySlotCap(bs)) {
+        return {
+          intent: { kinds: ['summon'], note: '召唤仆人' },
+          perform(ctx) {
+            ctx.kernel.submitInstruction(new UnitSpawnInstruction({
+              unit: getEnemyDefinition('footmanImp').createUnit(), source: unit,
+            }));
+          },
+        };
       }
-      // 仆从已就位：召唤拍退化为攻击拍
     }
-    if (phase === 3) {
-      actx.kernel.submitInstruction(new GainShieldInstruction({ target: unit, amount: 8 }));
-      return;
-    }
-    actx.kernel.submitInstruction(new DealDamageInstruction({
-      source: unit, target: actx.player,
-      amount: (phase === 2 ? 13 : 9) + unit.getStat('attack'),
-    }));
-  },
-  getIntention: (unit, battleState) => {
-    const phase = unit.actionIndex % 4;
-    if (phase === 1) {
-      const noServant = !aliveEnemies(battleState).some(e => e.defId === 'footmanImp');
-      const hasSlot = aliveEnemies(battleState).length < enemySlotCap(battleState);
-      if (noServant && hasSlot) return { kinds: ['summon'], note: '召唤仆人' };
-      return { kinds: ['attack'], hits: 1, damage: 9 + unit.getStat('attack') };
-    }
-    if (phase === 2) return { kinds: ['attack'], hits: 1, damage: 13 + unit.getStat('attack') };
-    return { kinds: ['defend'], shield: 8, note: '自身护盾+8' };
+    return strike(unit, phase === 2 ? 13 : 9);
   },
 });
-
 // 庄园仆从（召唤物，不进生成池：无 difficulty 元数据 = 通配/精英池都取不到它——
 // 「difficulty 缺失视为不可生成」的生成器防御口径）。护主 ↔ 攻4 两拍。
 // 护主对象 = 庄园主或饕餮领主（后者复用此件作「盛宴」资粮）。

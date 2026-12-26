@@ -1,0 +1,319 @@
+// node tools/testChapters.mjs · 固定局面只用真实指令与事件入口，不需要图形环境。
+import assert from 'node:assert/strict';
+import '../src/core/content/index.js';
+import { BattleDriver } from '../src/core/sdk/driver.js';
+import { DealDamageInstruction, GainShieldInstruction } from '../src/core/instructions/combat.js';
+import { AddEffectInstruction } from '../src/core/instructions/effects.js';
+import { refreshIntentions } from '../src/core/instructions/aiAct.js';
+import { getEventDefinition } from '../src/core/events/registry.js';
+import { eventView, playEvent } from '../src/core/run/rooms/event.js';
+import { createRun, completeRoom, enterRoomFromPrep, roomOf } from '../src/core/run/runFlow.js';
+import { snapshotRun } from '../src/shell/saves.js';
+import { restoreRunFromSave } from '../src/core/run/saveRestore.js';
+import { generateEncounter, spawnEnemy } from '../src/core/run/floorEnemyGenerator.js';
+import { isBattleKind } from '../src/core/run/towerLayout.js';
+import { createSkillRuntime } from '../src/core/state/skillRuntime.js';
+import { activeRelics } from '../src/core/run/prep.js';
+import { promoteCard } from '../src/core/run/promotion.js';
+import { keywordsOf } from '../src/core/skills/cardModifiers.js';
+import { recordKills } from '../src/core/run/runStats.js';
+
+const punches = Array(10).fill('punchC');
+function battle(enemies, relics = [], deck = punches) {
+  const d = new BattleDriver({ enemies, deck });
+  d.player.relics.push(...relics);
+  d.start();
+  return d;
+}
+function hit(d, target, amount) {
+  d.dispatch(new DealDamageInstruction({ source: d.player, target, amount }));
+}
+
+{
+  const d = battle(['candleWarden']);
+  const [e] = d.state.enemies;
+  e.actionIndex = 2; // 添烛和半血加速撞上同一回合
+  e._bellCount = 3;
+  e.hp = e.maxHp / 2;
+  refreshIntentions(d.ctx);
+  assert.equal(e.intention.fx, 'toll');
+  assert.equal(e.intention.damage, 16);
+  assert.equal(e.intention.shield, 16);
+  d.play('punchC');
+  assert.equal(e.intention.fx, 'muted');
+  assert.equal(e.intention.damage, undefined);
+  d.endTurn();
+  assert.equal(e._bellCount, 0);
+  assert.equal(d.player.hp, d.player.maxHp);
+}
+{
+  const d = battle(['divineShell']);
+  const [e] = d.state.enemies;
+  hit(d, e, 120);
+  assert.equal(e._phase, 2);
+  d.endTurn();
+  assert.equal(e.intention.fx, 'feathers');
+  hit(d, e, 999);
+  assert.equal(e._phase, 3);
+  assert.equal(e.hp, 1);
+  const calls = d.calls('playScript').map(c => c.args[0]).filter(p => p.script === 'bosses/unfurl');
+  assert.deepEqual(calls.map(p => p.phase), [2, 3]);
+}
+{
+  const d = battle(['essenceEater']);
+  const [e] = d.state.enemies;
+  e.hp = 125;
+  d.endTurn(); // 吸食回到 70% 以上，不能回退到一阶段
+  assert.equal(e.hp, 137);
+  assert.equal(e._phase, 2);
+  assert.equal(e.intention.damage, 6 + e.getStat('attack'));
+  d.dispatch(new AddEffectInstruction({ target: d.player, effectId: 'strength', stacks: 1 }));
+  refreshIntentions(d.ctx);
+  assert.equal(e.intention.fx, 'siphon');
+  d.endTurn();
+  assert.equal(d.player.hp, d.player.maxHp);
+  assert.equal(d.player.getEffectStacks('strength'), 0);
+  assert.equal(e.intention.hits, 2);
+}
+{
+  const d = battle(['wireGuard']);
+  const [e] = d.state.enemies;
+  d.endTurn();
+  assert.equal(e.shield, 10);
+  for (let n = 4; n > 0; n--) {
+    assert.equal(e.intention.hits, n);
+    hit(d, e, 2);
+  }
+  assert.equal(e.hp, e.maxHp);
+  assert.equal(e.intention.fx, 'grounded');
+  d.endTurn();
+  assert.equal(d.player.hp, d.player.maxHp);
+  d.endTurn();
+  assert.equal(e.intention.hits, 4);
+}
+{
+  const d = battle(['oracleYes', 'oracleNo']);
+  const [yes, no] = d.state.enemies;
+  d.playAll(['punchC', 'punchC']);
+  assert.equal(no.intention.fx, 'no');
+  d.play('punchC');
+  assert.equal(no.intention.fx, 'twinWard');
+  assert.equal(yes.intention.fx, 'yes');
+  hit(d, yes, yes.guard.threshold);
+  assert(yes.guard.broken);
+  d.endTurn();
+  assert.equal(yes.actionIndex, 0);
+  assert.equal(d.player.hp, d.player.maxHp);
+  assert.equal(yes.intention.fx, 'twinWard');
+  hit(d, yes, 500);
+  assert.equal(no.intention.fx, 'severed');
+}
+{
+  const d = battle(['lastSentinel']);
+  const [old, sub] = d.state.enemies;
+  assert(old.retired && old.isDead() && !d.isFinished());
+  assert.equal(sub.defId, 'understudy');
+  assert.equal(sub.slot, old.slot);
+  assert.equal(d.calls('unitDeath').length, 1);
+  assert.equal(d.calls('unitSpawned').length, 1);
+  d.playAll(['punchC', 'punchC']);
+  assert.equal(sub.intention.fx, 'lostLine');
+  d.endTurn();
+  assert.equal(d.player.hp, d.player.maxHp);
+  assert.equal(sub.intention.fx, 'prompt');
+  hit(d, sub, 999);
+  assert.equal(d.verdict, 'victory');
+  const run = createRun();
+  recordKills(run, d.state.enemies);
+  assert.deepEqual(run.stats.kills, { understudy: 1 });
+}
+{
+  const d = battle(['wellBell','echoShade']);
+  const [bell, shade] = d.state.enemies;
+  assert.equal(bell.intention.damage, 3);
+  d.play('punchC');
+  assert.equal(bell.intention.damage, 16);
+  d.play('punchC');
+  assert.equal(bell.intention.damage, 3);
+  assert.equal(shade.intention.hits, 2);
+  d.endTurn();
+  assert.equal(shade.intention.hits, 1);
+}
+{
+  const d = battle(['ferryKeeper']);
+  const [e] = d.state.enemies;
+  assert.equal(e.intention.damage, 7);
+  d.dump(d.state.zones.hand.slice(0, 3).map(c => c.uniqueID));
+  assert.equal(e.intention.damage, 15);
+  d.endTurn();
+  assert.equal(d.player.hp, d.player.maxHp - 12);
+}
+{
+  const d = battle(['meridianEye', 'nightPress']);
+  const [e, press] = d.state.enemies;
+  d.playAll(['punchC', 'punchC']);
+  assert.equal(e.intention.fx, 'reflect');
+  e.shield = 10; // 反射击穿现有护盾，意图说明的 22 点生命必须兑现。
+  const hp = e.hp;
+  d.endTurn();
+  assert.equal(e.hp, hp - 22);
+  assert.equal(press.intention.hits, 2);
+  assert.equal(d.player.hp, d.player.maxHp);
+}
+{
+  const d = battle(['ferryKeeper'], ['cloudBottle','rainStamp','slowWatch','lightningBell']);
+  const [e] = d.state.enemies;
+  d.dispatch(new GainShieldInstruction({ target: e, amount: 50 }));
+  d.playAll(['punchC', 'punchC']);
+  assert.equal(e.hp, e.maxHp - 6);
+  d.endTurn();
+  assert.equal(d.player.shield, 7);
+  assert.equal(d.player.mana, 3);
+  assert.equal(d.handIds().length, d.player.maxHandSize + 2);
+  assert.equal(d.player.actionPoints, d.player.maxActionPoints + 1);
+  d.endTurn();
+  assert.equal(d.player.actionPoints, d.player.maxActionPoints);
+}
+console.log('通过 · 连击卸雷、感应与破防、换班、回声、渡船、光束、制版、四件信物');
+
+function at(run, floor) {
+  run.gameStage = 'prep';
+  run.floor = floor;
+  run.roomData = null;
+  enterRoomFromPrep(run);
+  return eventView(run);
+}
+function pick(run, choice) {
+  const r = playEvent(run, { choice });
+  assert.throws(() => playEvent(run, { choice }), /已经结算/);
+  completeRoom(run);
+  return r;
+}
+function restore(run) {
+  const copy = createRun({ seed: run.seed });
+  restoreRunFromSave(copy, JSON.parse(JSON.stringify(snapshotRun(run))));
+  return copy;
+}
+for (const method of ['letter', 'sample', 'write', 'fee']) {
+  let run = createRun({ seed: 39 });
+  assert.equal(at(run, 33).id, 'nightPost');
+  pick(run, 'carry');
+  run = restore(run);
+  assert(run.eventFlags.cloudLetter);
+  assert.equal(at(run, 47).id, 'lastBoat');
+  pick(run, 'sound');
+  run = restore(run);
+  assert.equal(run.pendingManaBonus, 2);
+  assert.equal(at(run, 54).id, 'cloudGate');
+  pick(run, 'climb');
+  assert.equal(eventView(run).id, 'myth');
+  pick(run, 'leave');
+  assert.equal(run.floor, 55);
+  assert.equal(at(run, 55).id, 'cloudReply');
+  const mailed = pick(run, method);
+  assert.equal(mailed.outcome.replyFlight, ['letter', 'sample'].includes(method) ? method : undefined);
+  assert.equal(eventView(run).id, 'myth');
+  pick(run, 'leave');
+  assert.equal(run.floor, 56);
+  assert.equal(run.eventFlags.weatherEntry, method);
+  const plus = ['letter', 'sample'].includes(method);
+  if (plus) assert(activeRelics(run).includes(method === 'letter' ? 'rainStamp' : 'cloudBottle'));
+  const view = at(run, 65);
+  assert.equal(view.id, 'lastFolio');
+  assert.equal(view.pages[0].text.includes('铁卫来信'), plus);
+  const bonus = run.pendingManaBonus;
+  pick(run, 'leave');
+  assert.equal(run.pendingManaBonus, bonus + Number(plus));
+}
+{
+  const noLetter = createRun();
+  noLetter.eventFlags = { cloudSample: true };
+  at(noLetter, 55);
+  assert.equal(pick(noLetter, 'sample').outcome.replyFlight, undefined);
+}
+{
+  const run = createRun();
+  at(run, 54);
+  pick(run, 'finish');
+  assert.deepEqual([run.floor, run.gameStage, run.result], [54, 'end', 'victory']);
+  const replay = restore(run);
+  assert.deepEqual([replay.floor, replay.gameStage, replay.result], [54, 'end', 'victory']);
+  const story = createRun();
+  story.storyMode = true;
+  for (const [f,id] of [[33,'market'],[47,'restEvent'],[54,'myth'],[55,'myth']]) assert.equal(at(story, f).id, id);
+}
+for (const [total, floor, result] of [[67,68,'victory'], [67,35,'defeat'], [18,19,'victory']]) {
+  const run = createRun({ totalFloors: total, seed: 52 });
+  Object.assign(run, { gameStage: 'end', floor, result });
+  if (result === 'defeat') run.player.hp = 0;
+  for (const debugMode of [false, true]) {
+    const replay = restore({ ...run, debugMode });
+    assert.equal(replay.totalFloors, total);
+    assert.equal(replay.floor, Math.min(total, floor));
+    assert.equal(replay.result, result);
+    assert.equal(replay.gameStage, 'end');
+    assert.equal(replay.encounter, null);
+    assert.equal(replay.player.hp, run.player.hp);
+  }
+}
+{
+  let run = createRun();
+  run.player.deck = punches.map(id => createSkillRuntime(id));
+  run.player.money = 0;
+  run.roomTable[21] = 'event';
+  at(run, 21);
+  run.roomData = { eventId: 'punchPress' };
+  const choice = eventView(run).choices[0];
+  assert(choice.disabled);
+  assert.throws(() => playEvent(run, { choice: choice.id }), /不能选/);
+  run.player.money = 50;
+  pick(run, choice.id);
+  run = restore(run);
+  const punched = run.player.deck.filter(c => keywordsOf(c).includes('innate'));
+  assert.equal(punched.length, 1);
+  run.player.bodyLevel = 5;
+  assert(promoteCard(run, punched[0].uniqueID));
+  assert(keywordsOf(punched[0]).includes('innate'));
+  const d = battle(['slime'], [], run.player.deck);
+  assert.equal(d.handIds().length, 5);
+  assert(d.handIds().includes(punched[0].defId));
+}
+console.log('通过 · 送信四种结局、同层奖励、读档、主动结算、故事隔离、检票后晋升');
+
+const chapter = { redMitten: 1, thunderChimes: 2, punchPress: 2, rollCall: 2, backwardClock: 3, echoRecord: 3, cloudWell: 3 };
+const creatures = new Set();
+const events = new Set();
+for (let seed = 1; seed <= 120; seed++) {
+  const run = createRun({ seed });
+  run.player.money = 80;
+  run.player.bodyLevel = 2;
+  for (let f = 1; f <= run.totalFloors; f++) {
+    const kind = roomOf(run, f);
+    if (isBattleKind(kind)) {
+      run.floor = f;
+      const encounter = generateEncounter(run);
+      assert.deepEqual(encounter, generateEncounter(run));
+      for (const e of encounter) {
+        assert(spawnEnemy(e).maxHp > 0);
+        creatures.add(e.defId);
+      }
+    } else if (kind === 'event') {
+      const view = at(run, f);
+      events.add(view.id);
+      const before = run.rng.getState();
+      assert.deepEqual(eventView(run), view);
+      assert.equal(run.rng.getState(), before);
+      for (const ch of view.choices.filter(ch => !ch.disabled)) {
+        const fork = restore(run);
+        fork.currentRoom = 'event';
+        fork.gameStage = 'room';
+        fork.roomData = { eventId: view.id };
+        pick(fork, ch.id);
+        if (view.id in chapter) assert(!getEventDefinition(view.id).requires(fork));
+      }
+    }
+  }
+}
+for (const id of Object.keys(chapter)) assert(events.has(id), id);
+for (const id of 'wireGuard lateBugler lampClerk oracleYes oracleNo echoShade wellBell tabletMender bridgeStatue ferryKeeper lastSentinel meridianEye starReader pageBinder nightPress'.split(' ')) assert(creatures.has(id), id);
+console.log('通过 · 120 个种子的编成与偶遇分支', creatures.size, '种敌人，', events.size, '种随机事件');

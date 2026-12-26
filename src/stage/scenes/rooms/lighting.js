@@ -389,6 +389,7 @@ export function createLighting(key, fireAnchors = [], lampAnchors = []) {
   };
   return {
     group, torches, moonlight, tint, mood, update, setFocus, focusLight,
+    structure: { hemi, fill, centerFill, battleGlow, bounceA: pA, bounceB: pB },
     setLampTint,   // (color, k) 灯池染色：恶魔 roll 等运行期换风格
   };
 }

@@ -189,6 +189,24 @@ const MORPH_PERIOD = 53;   // 两层主导权轮换周期（秒）
 const MORPH_DEPTH = 0.25;  // 主导轮换幅度（骑在各层 gust 增益上）
 let wind = null;           // { morphSrc, layers: [...] } 单实例
 let windToken = 0;         // 同 musicToken：await 解码期间的竞态丢弃
+// 先记目标，即便从存档直接进房、解码稍后才结束，也要从正确的音量起播。
+let windDuck = 1;
+const windMix = [1, 1]; // 强风、柔风，顺序同 WIND_LAYERS
+
+/** 两条原录音在同一个取景高度下交叉变化。风随挂灯起伏，出云后只余一线高风。 */
+export function mixTowerWind({ snow, storm, mist, stars, gust }) {
+  const strong = snow * 0.80 + storm * (1.04 + 0.32 * gust) + mist * 0.12 + stars * 0.04;
+  const soft = snow + storm * 0.84 + mist * 0.72 + stars * 0.40;
+  for (let i = 0; i < windMix.length; i++) {
+    const target = i ? soft : strong;
+    if (Math.abs(target - windMix[i]) < 0.012) continue;
+    windMix[i] = target;
+    // 事件过场背后塔楼仍在 tick，不得把已经压下去的风重新拉起。
+    if (wind && windDuck > 0) {
+      wind.layers[i].duck.gain.setTargetAtTime(windDuck * target, ctx.currentTime, 0.28);
+    }
+  }
+}
 
 function makeGustLfo(period) {
   const N = 1024;
@@ -237,7 +255,7 @@ export async function playWind({ fadeIn = 3 } = {}) {
     src.buffer = bufs[i];
     src.loop = true;
     const gust = ctx.createGain(); gust.gain.value = l.mean;
-    const duck = ctx.createGain(); duck.gain.value = 1;
+    const duck = ctx.createGain(); duck.gain.value = windDuck * windMix[i];
     const gain = ctx.createGain();
     const send = ctx.createGain(); send.gain.value = def.reverb;
     src.connect(gust).connect(duck).connect(gain).connect(musicBus);
@@ -264,8 +282,9 @@ export async function playWind({ fadeIn = 3 } = {}) {
 
 /** 战斗/事件房把风声压到 0（不切源：回来 duckWind(1) 原样续播）；ramp = setTargetAtTime 时间常数。 */
 export function duckWind(level = 1, ramp = 0.9) {
+  windDuck = level;
   if (!wind || !ctx) return;
-  for (const l of wind.layers) l.duck.gain.setTargetAtTime(level, ctx.currentTime, ramp);
+  wind.layers.forEach((l, i) => l.duck.gain.setTargetAtTime(level * windMix[i], ctx.currentTime, ramp));
 }
 
 /** 收掉风声床（两层同步淡出后停源拆链）。 */

@@ -66,6 +66,7 @@ import { getScene } from '../scenes/index.js';
 import { createVolumetricMoonlight } from '../scenes/volumetricMoon.js';
 import { createDeferredShading } from '../post/deferredShading.js';
 import { runScript } from '../fx/script.js';
+import { createBattleSigns } from '../fx/battleSigns.js';
 import { createChantSceneFx } from '../fx/chantSceneFx.js';
 import { Cast } from '../fx/cast.js';
 import { createProjectileTracker } from '../fx/spells/projectileTrack.js';
@@ -273,6 +274,7 @@ export class BattleStage {
     // 单位常驻 aura（fx/aura.js）：uniqueID → AuraHost。由显示状态 diff 驱动
     // （_syncUnits 里对账），观战端经同一份 state sync 自动一致
     this._unitAuras = new Map();
+    this._battleSigns = createBattleSigns(this.scene, this._units);
     // 命名寻址注册表（fx/cast.js）：剧本/相机经名字拿句柄。战斗内登记
     // unit:<uniqueID> 与 role:player。
     this._cast = new Cast();
@@ -335,6 +337,7 @@ export class BattleStage {
     // 角色对话/思索泡泡层（UI 空间：恒定屏幕尺寸、清晰、压在 3D 场景之上）
     // ====== 装配：泡泡层与帧循环（onTick：弹簧/场景/粒子/特效收敛/billboard 朝向/状态栏） ======
     this._bubbles = new BubbleLayer();
+    this._spokenLines = new Set();
     this.uiScene.add(this._bubbles);
 
     this._unsubTick = stageManager.onTick((dt) => {
@@ -354,6 +357,7 @@ export class BattleStage {
       for (const btn of Object.values(this._buttons)) btn.updateFx(dt);
       this._pickerKit.update(dt);  // 特写 + 全屏选卡/选遗物的候选卡 fx（选中高亮收敛靠它）
       this._chantSceneFx.update(dt); // 咏唱场景演出包络（暖调/余烬/火流环绕逐帧派生）
+      this._battleSigns.update(dt);
       this._panel?.update(dt);       // 模态面板卡阵的 fx（奖励三选一 hover 高亮收敛）
       for (const unit of this._units.values()) {
         unit.update(dt);
@@ -1006,6 +1010,7 @@ export class BattleStage {
       camera: this._sm.cameraDirector,
       renderCamera: this._sm.camera,   // 真渲染相机（世界空间雷电面片朝向）
       notify: this.notify,
+      say: (id, opts) => this.say(id, opts),
       onStageDispose: (fn) => this.onFxDispose(fn),
       runScript: (body) => this._fxRunScript(body),
       unitById: (id) => this._units.get(id) ?? null,
@@ -1038,13 +1043,16 @@ export class BattleStage {
    * 让某单位冒一个**对话/思索泡泡**（通用接口：位置 + 文本 + 持续时间 + 类型）。
    * 位置由单位锚定（头顶自动跟随），文本纯文本（自动折行，不做富文本）。
    * @param uniqueID 单位 uniqueID
-   * @param data { text, kind:'speech'|'thought', duration, tint, dy }
+   * @param data { text, kind:'speech'|'thought', duration, tint, dx, dy, width, once }
    */
-  say(uniqueID, { text = '', kind = 'speech', duration = 2.6, tint = null, dy = BUBBLE_HEAD_DY } = {}) {
+  say(uniqueID, { text = '', kind = 'speech', duration = 2.6, tint = null, dx = 0, dy = BUBBLE_HEAD_DY, width, once = false } = {}) {
     const unit = this._units.get(uniqueID);
-    if (!unit) return null;
-    const p = this._unitToUI(unit, 0, dy);
-    return this._bubbles.say(uniqueID, { x: p.x, y: p.y, text, kind, duration, tint });
+    if (!unit || (once && this._spokenLines.has(text))) return null;
+    if (once) this._spokenLines.add(text);
+    const p = this._unitToUI(unit, dx, dy);
+    const bubble = this._bubbles.say(uniqueID, { x: p.x, y: p.y, text, kind, duration, tint, width });
+    bubble.userData.offset = { dx, dy };
+    return bubble;
   }
 
   /** 已经开了泡泡的单位 id 列表（调试/测试）。 */
@@ -1055,7 +1063,8 @@ export class BattleStage {
     for (const key of this._bubbles.keys) {
       const unit = this._units.get(key);
       if (!unit || unit.visible === false) continue;
-      const p = this._unitToUI(unit, 0, BUBBLE_HEAD_DY);
+      const { dx, dy } = this._bubbles.get(key).userData.offset;
+      const p = this._unitToUI(unit, dx, dy);
       this._bubbles.moveTo(key, p.x, p.y);
     }
   }
@@ -1286,6 +1295,7 @@ export class BattleStage {
     this._fxDisposeHooks.clear();
     this._notifyHub.dispose();     // 道具在途行为补间收尾（先于 cast 清空）
     this._chantSceneFx.dispose();  // 咏唱场景演出收尾（mood/uTint 还原，发射器/环绕件收）
+    this._battleSigns.dispose();
     this._cast.clear(); // 命名寻址随舞台销毁（下一场 beginBattle 重建）
     this._closeViewer();
     // 拆台前的演出收殓：先静默杀掉 animator 直链补间（死亡/离场链的完成回调不得在
@@ -1302,6 +1312,7 @@ export class BattleStage {
     this._deferred?.dispose(); // deferred 实验路径：还原 twin/层位后释放 G-buffer 链
     this._deferred = null;
     // 房间 PCG 场景（每场新建）：几何/材质/贴图整棵回收；kit 族共享材质已 pin。
+    this._scene3D?.interior?.dispose();
     this._scene3D?.propPhys?.dispose?.();
     this._scene3D?.combust?.dispose?.();
     disposeObject3DResources(this._scene3D?.group, { label: 'battleRoom' });

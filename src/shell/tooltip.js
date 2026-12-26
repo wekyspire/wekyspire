@@ -19,7 +19,7 @@
 //   shift    Shift 详情方标（文案由热区携带）
 
 import { allEffects, getEffectDefinition } from '../core/effects/registry.js';
-import { isAttackKind, ATTACK_KIND_NAMES } from '../core/intentKinds.js';
+import { attackNumbers, isAttackKind, ATTACK_KIND_NAMES } from '../core/intentKinds.js';
 import { getSkillDefinition, hasSkill } from '../core/skills/registry.js';
 import { getCardModifier, hasCardModifierDef } from '../core/skills/cardModifiers.js';
 import { getNamedTerm } from '../core/skills/namedTerms.js';
@@ -132,6 +132,7 @@ const INTENTION_ACTS = Object.freeze({
   strongDebuff: '强大削弱',
   summon: '召唤',
   stun: '晕眩',
+  idle: '停手',
 });
 
 function intentionSentence(intention) {
@@ -139,10 +140,7 @@ function intentionSentence(intention) {
   if (kinds.includes('unknown')) return '未知';
   return kinds.map((k) => {
     if (isAttackKind(k)) {
-      if (intention.damage == null) return ATTACK_KIND_NAMES[k];
-      return intention.hits > 1
-        ? `${ATTACK_KIND_NAMES[k]}${intention.damage}×${intention.hits}`
-        : `${ATTACK_KIND_NAMES[k]}${intention.damage}`;
+      return ATTACK_KIND_NAMES[k] + attackNumbers(intention);
     }
     if (k === 'defend' && intention.shield != null) return `防御${intention.shield}`;
     return INTENTION_ACTS[k] ?? '行动';

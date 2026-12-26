@@ -28,13 +28,14 @@ export function getRoomScene(recipeId, seed, roomOverride = null) {
 }
 
 /**
- * 楼层 → 场景 id：Boss 层（17/35/53 与章 4 的 62/63/64/67）→ pcg:boss；
+ * 楼层 → 场景 id：首章首领保留专属场地与焚化机制。其余首领在本章建筑中迎战，
+ * 房间里的演出跟实际层号走，同样适用于营地与商店。
  * 阶段流按**章**取（towerLayout.chapterOf）：章 1 杂乱要塞 → pcg:fortress，
  * 章 2 宫殿 → pcg:palace，章 3 过往遗迹 → pcg:ruins，章 4 大图书馆 → pcg:library。
  * 隔层配方 mezzanine 不在楼层表里，不进本映射——SDK 直接 getRoomScene('mezzanine', seed)。
  * @param floor 1..totalFloors
  */
 export function sceneIdForFloor(floor) {
-  if (isBossFloor(floor)) return 'pcg:boss';
+  if (chapterOf(floor) === 0 && isBossFloor(floor)) return 'pcg:boss';
   return ['pcg:fortress', 'pcg:palace', 'pcg:ruins', 'pcg:library'][chapterOf(floor)];
 }

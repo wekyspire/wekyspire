@@ -122,16 +122,17 @@ export function createBridgePresenter({
       // 时刻）；自身同样旁挂——否则死亡时长经 sync 的 'all' 标签传递性再串行全队。
       // 乱序覆盖由显示时刻单调守卫兜底（更晚的快照天然含 isDead）
       syncState({ tagAll: false, waitTags: ['all', `unit:${uid}`] });
-      log(`${p.unit.name} 被击败！`, 'combat');
+      log(p.tags?.includes('retire') ? `${p.unit.name} 年久失修，散架了。` : `${p.unit.name} 被击败！`, 'combat');
     },
 
     // 单位生成（召唤）：入场类——先 sync（视图/槽位就位）再播「立起」演出。
-    // 立起拍等同名单位的死亡拍：复活（假死→复苏）从倒地姿态起身的衔接；
-    // 新召唤无同名前序，waitTags 自然落空零影响
+    // 复活等本人倒下。换班要连同新人的首张快照一起等原岗退场，避免同槽叠影。
     unitSpawned: (p) => {
-      syncState();
-      anim(EventNames.ANIM_UNIT_SPAWN, p, { waitTags: ['all', `unit:${p.unit?.uniqueID}`] });
-      log(p.source ? `${p.source.name} 召唤了 ${p.unit.name}！` : `${p.unit.name} 现身！`, 'combat');
+      const waitTags = ['all', `unit:${p.replaces ?? p.unit?.uniqueID}`];
+      syncState(p.replaces != null ? { waitTags } : null);
+      anim(EventNames.ANIM_UNIT_SPAWN, p, { waitTags });
+      if (p.replaces != null) log(`${p.unit.name} 接替了守关人。`, 'combat');
+      else log(p.source ? `${p.source.name} 召唤了 ${p.unit.name}！` : `${p.unit.name} 现身！`, 'combat');
     },
 
     // ---- 入场/信息类：先 sync，后动画（先转移再播动画） ----

@@ -7,6 +7,7 @@ import { DeckChipObject, isDeckChipHit } from '../objects/DeckChipObject.js';
 import { TopResourceBarObject } from '../objects/TopResourceBarObject.js';
 import { RelicSlotMeterObject } from '../objects/RelicSlotMeterObject.js';
 import { TowerRulerObject } from '../objects/TowerRulerObject.js';
+import { floorGlyphKind } from '../objects/kindGlyphs.js';
 import { FloorPreviewObject } from '../objects/FloorPreviewObject.js';
 import { FloorChromeObject } from '../objects/FloorChromeObject.js';
 import { createParticlePool } from '../fx/gpu/particlePool.js';
@@ -22,27 +23,20 @@ import { makeCardFaceBaker } from '../richtext/cardFaceDefaults.js';
 import { sharedCardArtCache } from '../art/cardArtCache.js';
 import { renderRichTextBlock } from '../richtext/texture.js';
 import { sharedUnitArtCache } from '../art/unitArt.js';
-import { sharedTowerArtCache } from '../art/towerArt.js';
-import { buildTowerWilderness, towerFacingY, towerCameraPose, towerStormLevel, TOWER_X, TOWER_Z, TOWER_BASE_Y } from '../scenes/towerWilderness.js';
+import { buildTowerFacade } from '../scenes/towerFacade.js';
+import { TOWER_TOTAL_FLOORS } from '../../core/run/towerLayout.js';
+import {
+  buildTowerWilderness, towerFacingY, towerCameraPose, towerStormLevel,
+  TOWER_X, TOWER_Z, TOWER_BASE_Y, TOWER_FLOOR_HEIGHT as FLOOR_GAP,
+} from '../scenes/towerWilderness.js';
 import { Cast } from '../fx/cast.js';
 import { runScript } from '../fx/script.js';
 import { EventNames } from '../../bridge/events.js';
 
 // 快照 kind → builder/形态 的共享表在 panels/index.js（战斗层战后奖励面板共用同一份）
 
-// 战前准备/地图舞台：大雪荒原 + 孤立塔楼。
-// 塔身 = billboard 纸片塔——每层一张模块贴片（assets/tower/，全部楼层同一模块直
-// 到后续章节素材落位）。塔是世界固定的（塔基轻吻雪面，锚 TOWER_BASE_Y）；相机随层沿
-// 塔身爬升表达「到层」（arriveFloor 上升动画），爬升时雪盒/填充光同步跟随。贴图缺席
-// （加载中）退化为色块层。
-// 雪原/天空/雾/雪花在 scenes/towerWilderness.js（环境件），本舞台只持塔身
-// （对外接口 setFloor/arriveFloor）。
-// uiScene pass 绘左下角玩家状态栏（与战斗内 PlayerStatusObject 同物同位）。
-const FLOOR_GAP = 7;            // 层间纵向间距（世界单位）= 模块贴片高
-const MODULE_ASPECT = 2048 / 1199;  // 模块素材宽高比（层宽 = FLOOR_GAP × 此值）
-const INITIAL_TOTAL_FLOORS = 65; // 构造首拍铺塔身的层数（宿主 setFloor 按 run 塔高覆写）
-// 塔世界位 TOWER_X/Z/BASE_Y 在 scenes/towerWilderness.js（塔环境共享锚点，本舞台 import 取用）
-const TOWER_MODULE = '第一章_基础';  // 全楼层共用的模块（后续按章换）
+// 塔身世界固定，爬升只移动机位。保留作者手绘首章的留白比例作为层牌、标尺的锚。
+const MODULE_ASPECT = 2048 / 1199;
 // 鼠标视差：相机随鼠标绝对位置轻微平移——**二阶弹簧阻尼平滑**
 // （保留动量，一阶指数趋近太"黏"）。刚度/阻尼/幅度都是调参位：塔距相机 30、
 // 画面高 ~25 世界单位，1 单位平移 ≈ 画面 4%。ζ≈0.92 略欠阻尼，带一点惯性尾。
@@ -56,7 +50,8 @@ const _swayLook = new THREE.Vector3();
 const _swayWorldUp = new THREE.Vector3(0, 1, 0);
 
 export class MapStage {
-  constructor() {
+  constructor({ onWeather } = {}) {
+    this._onWeather = onWeather;
     this.name = 'map';
     this.scene = new THREE.Scene();
     this.uiScene = new THREE.Scene(); // UI pass：玩家状态栏（StageManager 清深度后二次渲染）
@@ -69,6 +64,9 @@ export class MapStage {
     this._tower.position.set(TOWER_X, TOWER_BASE_Y, TOWER_Z); // 塔是世界固定的（锚塔基）
     this._tower.rotation.y = towerFacingY({ x: TOWER_X, z: TOWER_Z });
     this.scene.add(this._tower);
+    this._facade = buildTowerFacade(this._tower, FLOOR_GAP);
+    // 层牌仍用世界相机与拾取坐标，最后叠到云之上，雾雨不盖住关键信息。
+    this._chromeScene = new THREE.Scene();
     // 相机所在层（爬升动画的起点锚）：setFloor 首次落位初始化，之后只由 arriveFloor
     // 推进——战后换台 setFloor 摆新层模块但不动它，相机爬升才有可见起点
     this._cameraFloor = null;
@@ -78,7 +76,15 @@ export class MapStage {
     // 体积光同范式）：mesh pass → 云 march（读场景深度）→ transmittance 合成。
     // UI pass（uiScene）仍由 StageManager 在其后兜底渲染，不受影响。
     this.composeScene = ({ renderer, scene, camera }) => {
-      this._wilderness?.clouds?.composeFrame({ renderer, scene, camera });
+      this._wilderness?.clouds?.composeFrame({ renderer, scene, camera, lantern: this._facade.lantern });
+      const autoClear = renderer.autoClear;
+      renderer.autoClear = false;
+      try {
+        renderer.clearDepth();
+        renderer.render(this._chromeScene, camera);
+      } finally {
+        renderer.autoClear = autoClear;
+      }
     };
     // 逻辑机位（视差的基座）：锚点摆位与爬升 tween 只写它，tick 统一把「机位 +
     // 鼠标视差偏移」落到共享相机（onEnter 设、onExit 还）
@@ -86,18 +92,6 @@ export class MapStage {
     this._mouseTarget = { x: 0, y: 0 };  // 鼠标归一化目标 [-1,1]（x 右、y 上）
     this._mouseSway = { x: 0, y: 0 };    // 二阶平滑：视差位置（弹簧位移）
     this._mouseSwayVel = { x: 0, y: 0 }; // 二阶平滑：视差速度（保留的动量）
-    // 塔楼模块贴图缓存（应用级共享单例；预载门 warm 过则首拍同步命中，
-    // 未命中时层块退化色块，到图后重建）
-    this._towerArt = sharedTowerArtCache;
-    this._towerTexture = this._loadTowerTexture();
-    // 模块贴图晚到（首拍未命中）→ 重取并重建塔身挂图（重取即同步命中）
-    this._unsubTowerArt = this._towerArt.addOnLoad(() => {
-      if (this._towerTexture) return;
-      this._towerTexture = this._loadTowerTexture();
-      if (this._towerTexture && this._floorState) {
-        this.setFloor(this._floorState.floor, this._floorState.totalFloors);
-      }
-    });
 
     // ---- 玩家状态栏（与战斗内共享 PlayerStatusObject，同位同尺寸）----
     // 头像素材走应用级共享立牌缓存（与 BattleStage 同一份，互为预热）；
@@ -157,7 +151,7 @@ export class MapStage {
     // 显隐/缩放由「取景高度离各层锚点几个层距」帧驱动（靠近淡入微放大、远去淡出微缩小），
     // 未登陆层压 0——爬升/跨层跳转不需要任何排期动画。
     this._floorChrome = new FloorChromeObject({ unitArt: this._unitArt });
-    this.scene.add(this._floorChrome);
+    this._chromeScene.add(this._floorChrome);
     this._floorChrome.configure({
       gap: FLOOR_GAP,
       baseY: TOWER_BASE_Y,
@@ -194,7 +188,7 @@ export class MapStage {
     this._runSequencer = null;  // run 级动画队列（runController 后置注入：得卡演出指令化）
     this._grantBusy = false;    // 「择卡得卡」演出进行中：吞掉面板动作（见 _onPanelAction）
     this._downHit = null;  // 按压命中（抬起时配对，防"按下 A 抬起 B"误触发）
-    this.setFloor(1, INITIAL_TOTAL_FLOORS);
+    this.setFloor(1, TOWER_TOTAL_FLOORS);
   }
 
   get statusBar() { return this._statusBar; }
@@ -285,14 +279,16 @@ export class MapStage {
   _syncPrepChrome() {
     const snap = this._snap;
     const prep = snap?.kind === 'prep';
-    this._slotMeter.visible = !!prep;
+    this._slotMeter.visible = !!prep && !!snap.relics?.some(r => !r.nonSlot && r.cost > 0);
     this._floorChrome.setPrepVisible(!!prep);
     if (prep) {
+      this._ruler.setStoryMode(snap.storyMode);
+      this._facade.setStoryMode(snap.storyMode);
       this._slotMeter.setSlots(snap.relicSlots?.used ?? 0, snap.relicSlots?.total ?? 1);
       // 楼层身份驱动预告形态：战斗类层 = 敌人立牌列（Boss/精英吃语义色），
       // 房间类层 = 身份符号 + 类型名（FloorPreviewObject 泛化口径）
       this._floorChrome.setFloorContent({
-        kind: snap.floorKind ?? (snap.encounter?.length ? 'battle' : null),
+        kind: floorGlyphKind(snap.floorKind ?? (snap.encounter?.length ? 'battle' : null), snap),
         encounter: snap.encounter ?? [],
         boss: !!snap.atBossFloor,
       }, { floor: snap.floor });
@@ -780,7 +776,10 @@ export class MapStage {
       }
       this._ruler.update(dt);             // 刻度尺亮浪/滚动/长度弹性
       if (this._slotMeter.visible) this._anchorSlotMeter();   // 随从顶栏窄条右缘（内容变宽即跟随）
-      this._wilderness?.update(dt);      // 荒原环境（雪花 GPU 推进）
+      this._wilderness.update(dt);
+      this._onWeather?.(this._wilderness.weather);
+      const focus = (focusY - TOWER_BASE_Y) / FLOOR_GAP + 0.5;
+      this._facade.update(dt, focus, this._floorState.totalFloors, this._wilderness.weather);
       this._followBubbles();             // 泡泡跟随世界锚点（相机移动也要跟）
       this._bubbles.update(dt);
       this._applyMouseParallax(dt);      // 鼠标视差：机位+偏移 → 共享相机（每帧唯一落点）
@@ -794,6 +793,7 @@ export class MapStage {
   }
 
   onExit() {
+    this._facade.endFlight();
     this._unsubTick?.();
     this._unsubTick = null;
     this._floorChrome.cancelClear(); // 在途楼层通过演出：离场即收（灰粒子随池续存无妨）
@@ -801,6 +801,12 @@ export class MapStage {
     // 还原世界相机基准机位（塔楼层专属机位不外泄到战斗/房间层）
     this._mgr?.restoreBaseCamera?.();
     this._mgr = null;
+  }
+
+  /** 从窗中寄出的天气回信。离场或中断也兑现，房间结算不依赖画面能否播放。 */
+  playReplyFlight(type = 'letter') {
+    if (!this._mgr) return Promise.resolve();
+    return this._facade.playReplyFlight(this._cameraFloor, type);
   }
 
   /**
@@ -839,8 +845,6 @@ export class MapStage {
     this._unsubArt?.(); // 共享缓存订阅摘除（防幽灵舞台补挂头像）
     this._unsubCardArt?.();
     this._unsubCardArt = null;
-    this._unsubTowerArt?.(); // 塔楼模块晚到订阅摘除
-    this._unsubTowerArt = null;
     for (const h of this._fxScripts) h.kill(); // 在途剧本协程统一取消
     this._fxScripts.clear();
     for (const fn of this._fxDisposeHooks) { try { fn(); } catch (_) {} } // 剧本常驻效果收尾
@@ -865,13 +869,8 @@ export class MapStage {
     this._slotMeter.dispose();      // 槽位条（grit 纹理/轨道烘焙）
     this._ruler.dispose();          // 刻度尺（刻度材质/层号文本）
     this._floorChrome.dispose();    // 层链 chrome（层号烘焙/引出线/敌人预告一并释放）
-    for (const child of [...this._tower.children]) { // 塔身层块（与 setFloor 重建同律）
-      releaseGpuResource(child.geometry);
-      releaseGpuResource(child.material);
-      this._tower.remove(child);
-    }
-    releaseGpuResource(this._towerTexture);
-    this._towerTexture = null;
+    this._floorChrome.removeFromParent();
+    this._facade.dispose();
     this._wilderness?.dispose(); // 荒原环境（天空穹/雪原/雪花/灯光，几何材质统一释放）
     this._wilderness = null;
     this._fxPool?.dispose();   // 世界 GPU 池（灰烬段/present 件）
@@ -884,42 +883,9 @@ export class MapStage {
     disposeObject3DResources(this.scene, { detach: false, label: 'mapScene' });
   }
 
-  /** 模块贴图同步取：命中 → THREE 纹理（propArt 同款 sRGB/各向异性）；未命中 null。 */
-  _loadTowerTexture() {
-    const img = this._towerArt.getModule(TOWER_MODULE) ?? null;
-    if (!img) return null;
-    const tex = new THREE.Texture(img);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
-    tex.needsUpdate = true;
-    return tex;
-  }
-
-  // 重建塔身：全楼层 billboard 贴片（视锥外的自动剔除）。塔是世界固定的——塔组锚
-  // TOWER_BASE_Y（塔基轻吻雪面 0.5），层 f 模块中心 = (f-0.5)×层高（层 1 坐在塔基
-  // 线上，只埋 0.5）；全部层白 tint（贴图原色），「到层」由相机爬升表达。贴图缺席
-  // （首拍加载中）为纯色块层。受光材质（Lambert）吃荒原灯组，与雪原同一套光照。
-  setFloor(floor, totalFloors) {
+  setFloor(floor, totalFloors = TOWER_TOTAL_FLOORS) {
     this._floorState = { floor, totalFloors };
-    if (this._cameraFloor == null) this._cameraFloor = floor; // 首次落位初始化，之后只由 arriveFloor 推进
-    for (const child of [...this._tower.children]) {
-      scheduleGpuDestroy(child.geometry);
-      child.material?.dispose?.();
-      this._tower.remove(child);
-    }
-    const w = FLOOR_GAP * MODULE_ASPECT;
-    for (let f = 1; f <= totalFloors; f++) {
-      const color = 0xffffff;
-      const plane = new THREE.Mesh(
-        new THREE.PlaneGeometry(w, FLOOR_GAP),
-        new THREE.MeshLambertMaterial({
-          color, map: this._towerTexture ?? null,
-          transparent: true, alphaTest: 0.35, depthWrite: true,
-        }),
-      );
-      plane.position.set(0, (f - 0.5) * FLOOR_GAP, 0); // 层 f 中心 = 塔基 + (f-0.5)×层高（层 1 坐在塔基线上）
-      this._tower.add(plane);
-    }
+    if (this._cameraFloor == null) this._cameraFloor = floor;
     // 相机还在旧层 = 爬升待播（战后换台先摆新层模块，arriveFloor 随后才爬）：
     // 标尺呈现按兵不动（defer）——亮浪/当前层/回中全留给抵达的 animate 拍，
     // 否则静默预推进会吃掉亮浪，预收敛的 scroll 撞上爬升 tween 的绝对驱动 = 条带瞬移跳变
@@ -990,7 +956,7 @@ export class MapStage {
     const to = towerCameraPose({
       towerX: TOWER_X, towerY: this._floorAnchorY(floor), towerZ: TOWER_Z,
     });
-    const fromFloor = this._cameraFloor; // 雪相插值起点（跨 11→12 爬升时雪渐变成风暴配方）
+    const fromFloor = this._cameraFloor;
     this._cameraFloor = floor;
     const proxy = { k: 0 };
     const finish = () => { this._floorChrome.markLanded(floor); onDone?.(); };
@@ -1004,10 +970,9 @@ export class MapStage {
         this._basePose.position.lerpVectors(from.position, to.position, proxy.k);
         this._basePose.lookAt.lerpVectors(from.lookAt, to.lookAt, proxy.k);
         this._wilderness?.setAnchorY(this._basePose.lookAt.y); // 雪盒/跟随光跟相机爬
-        // 雪相/云观感/雾跨章渐变（爬过 11→16 边界时渐入风暴，雾在 33→38 渐小）
-        this._wilderness?.setStormLevel(
-          towerStormLevel(fromFloor) * (1 - proxy.k) + towerStormLevel(floor) * proxy.k,
-          fromFloor + (floor - fromFloor) * proxy.k);
+        // 天气跟实际取景高度走，跨越多章也会依次穿过云层。
+        const focus = fromFloor + (floor - fromFloor) * proxy.k;
+        this._wilderness.setStormLevel(towerStormLevel(focus), focus);
         // 刻度尺游标与爬升同一补间（同 duration/ease 逐帧直写）——刻度尺自身的 dt·8 指数收敛与
         // power2.inOut 的 5s 节奏脱节（起步拖尾、收尾追不上）
         this._ruler.setScrollFloat(fromFloor + (floor - fromFloor) * proxy.k);

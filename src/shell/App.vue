@@ -16,7 +16,7 @@ import MenuPopup from './components/MenuPopup.vue';
 import MenuDialog from './components/MenuDialog.vue';
 import TooltipOverlay from './components/TooltipOverlay.vue';
 import { fitGameFrame } from './frame.js';
-import { stopMusic, playWind, duckWind, stopWind, preloadAudio } from './audio.js';
+import { stopMusic, playWind, duckWind, stopWind, preloadAudio, mixTowerWind } from './audio.js';
 import { audioPackInfo } from './audiopack.js';
 import { attachTooltipForwarding } from './tooltipForward.js';
 import { menuDialogState } from './menuDialog.js';
@@ -163,10 +163,14 @@ function newGame({ storyMode = false, loadSave = null, debugMode = false, route 
   detachTooltipForward?.();
   detachTooltipForward = null;
   mapStage?.dispose();
-  mapStage = new MapStage({});
+  mapStage = new MapStage({ onWeather: mixTowerWind });
   ctrl.value = createRunController({
     stageManager, mapStage, save: loadSave, storyMode, debugMode, route,
-    onRestart: () => onStart(), // 结算屏「再来一局」出口
+    // 要取此刻的 run。普通局中途操作过调试面板也可能已经转成了调试局。
+    onRestart: () => {
+      const { storyMode, debugMode, route } = ctrl.value.run;
+      onStart({ storyMode, debugMode, route });
+    },
   });
   ctrl.value.debug.setToast((text) => showPopup('调试', text));   // 调试回执同时进全局 toast
   // 地图舞台的输入通道 + 常驻 tooltip 转发：装配点在此（同时持有 stageManager 与 animBus）
@@ -204,7 +208,8 @@ function onStart(opts = {}) {
 
 /** 调试面板的「重载局面/导入 JSON」：以给定快照重开一局（调试面板发起 → 恒为调试局）。 */
 function onDebugRestart({ loadSave } = {}) {
-  newGame({ loadSave, debugMode: loadSave?.debugMode ?? true });
+  // 读档优先采用快照内的模式，导入正式快照也只能在调试槽续玩。
+  newGame({ loadSave: loadSave ? { ...loadSave, debugMode: true } : null, debugMode: true });
 }
 
 /**

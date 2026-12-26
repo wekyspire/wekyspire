@@ -7,7 +7,8 @@ import { AddCardInstruction, MoveCardInstruction } from '../../instructions/card
 import { DealDamageInstruction, GainShieldInstruction, ApplyHealInstruction } from '../../instructions/combat.js';
 import { AddEffectInstruction } from '../../instructions/effects.js';
 import { aliveEnemies } from '../../state/battleState.js';
-import { handLimitOf } from '../../skills/helpers.js';
+import { handLimitOf, heldForEnemy } from '../../skills/helpers.js';
+import { shift, strike, guard } from './actionPlan.js';
 
 // ㉓ 禁书守卫（章4·终章防线锚）——攻10 → 全体友军盾12 → 攻14 三拍循环。
 // 宫廷守卫的终章上位：数值跨档 + 自带 3 层「防御」效果（开局上、玩家可见），群体盾更厚。
@@ -105,7 +106,7 @@ registerEnemy({
   getIntention: (unit) => {
     const phase = unit.actionIndex % 3;
     if (phase === 0) return { kinds: ['buff'], note: '拂尘：净化全体友军的中毒与燃烧' };
-    if (phase === 2) return { kinds: ['defend'], shield: 8, note: '自身护盾+8' };
+    if (phase === 2) return { kinds: ['defend'], shield: 12, note: '自身护盾+12' };
     return { kinds: ['attack'], hits: 1, damage: 10 + unit.getStat('attack') };
   },
 });
@@ -407,43 +408,26 @@ registerEnemy({
   },
 });
 
-// ⑨ 账房墨灵（C3）：收账时若你手牌近乎满（≥ 上限-1），攻击 +6 且力量 +2——囤牌课税的
-// 敌人化（读当下手牌数，快打流白嫖记账拍）。超载流/留手流被点名。
-// 容量口径 = handLimitOf（含紧勒/扩容效果折入）；意图侧读上次行动时的见证值
-// （_seenCapacity，意图函数拿不到 player——首拍前回落常量 6）。
-registerEnemy({
+// 收账读当前手牌上限（紧勒、扩容都算），玩家弃到线下就能免掉罚息。
+shift({
+  id: 'ledgerImp', name: '账房墨灵', hp: 114,
   difficulty: { base: 7, floorMin: 36, floorMax: 43 },
-  id: 'ledgerImp', name: '账房墨灵',
-  createUnit: () => new Enemy({ defId: 'ledgerImp', name: '账房墨灵', maxHp: 114 }),
-  act(actx) {
-    const { unit, battleState: bs } = actx;
-    if (unit.actionIndex % 2 === 1) {
-      actx.kernel.submitInstruction(new GainShieldInstruction({ target: unit, amount: 6 }));
-      return;
-    }
-    const capacity = handLimitOf(actx);
-    unit._seenCapacity = capacity;
-    const hoarding = bs.zones.hand.length >= capacity - 1;
-    if (hoarding) {
-      actx.kernel.submitInstruction(new AddEffectInstruction({
-        target: unit, effectId: 'strength', stacks: 2 }));
-    }
-    actx.kernel.submitInstruction(new DealDamageInstruction({
-      source: unit, target: actx.player,
-      amount: 13 + (hoarding ? 6 : 0) + unit.getStat('attack') }));
-  },
-  getIntention: (unit, bs) => {
-    if (unit.actionIndex % 2 === 1) return { kinds: ['defend'], shield: 6, note: '记账（自身盾6）' };
-    const capacity = unit._seenCapacity ?? 6;
-    const hoarding = (bs?.zones?.hand?.length ?? 0) >= capacity - 1;
+  read(unit, bs, player) {
+    if (unit.actionIndex % 2 === 1) return guard(6, '记账。自身获得 6 护盾。', null, [unit]);
+    const hoarding = player && heldForEnemy(bs, player).length >= handLimitOf({ player }) - 1;
+    const note = '收账。手牌距上限不足两张时，伤害增加 6，墨灵获得 2 力量。';
+    const charge = strike(unit, hoarding ? 19 : 13, note, null);
+    if (!hoarding) return charge;
     return {
-      kinds: ['attack'], hits: 1,
-      damage: 13 + (hoarding ? 6 : 0) + unit.getStat('attack'),
-      note: hoarding ? '收账：你手牌近乎满——罚息+6且力量+2' : '收账',
+      intent: { ...charge.intent, kinds: ['attack', 'buff'] },
+      perform(ctx) {
+        // 收账数额已锁定，本次得到的力量从下次攻击起生效。
+        ctx.kernel.submitInstruction(new AddEffectInstruction({ target: unit, effectId: 'strength', stacks: 2 }));
+        charge.perform(ctx);
+      },
     };
   },
 });
-
 // ⑩ 学术监察（C4）：驳回复拍削你下回合抽牌（drawPenaltyTurns 通道）；论证据读你上回合
 // 出牌数（history.turn.played 在敌方行动时读到的即玩家上回合总量）——多动流出牌 ≥4
 // 时攻击 +5。「多动罚」：复读机/高频引擎被点名，序列多样化无感。

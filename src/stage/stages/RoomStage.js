@@ -70,7 +70,7 @@ export class RoomStage {
    * 与 BattleStage 同律：**自己建 Picker**（App.vue 只给 mapStage 注入输入通道，
    * 战斗/房间舞台各自持有自己的拾取器）。
    */
-  constructor({ recipe, seed, stageManager, snap = null, units = null, bus = null } = {}) {
+  constructor({ recipe, seed, floor = null, stageManager, snap = null, units = null, bus = null } = {}) {
     this.name = 'room';
     this.recipe = recipe;
     this.scene = new THREE.Scene();
@@ -105,7 +105,7 @@ export class RoomStage {
     this._fxDisposeHooks = new Set(); // 舞台寿命钩子（剧本常驻效果收尾，dispose 统一回调）
 
     // ---- 3D 房间（PCG 配方；与战斗房同一 composeRoom 契约）----
-    this._sceneDef = getScene(`pcg:${recipe}`, seed);
+    this._sceneDef = getScene(`pcg:${recipe}`, seed, { towerFloor: floor });
     this._room = this._sceneDef.build3D();
     this.scene.add(this._room.group);
     const fogDef = this._room.recipe.fog;
@@ -447,6 +447,7 @@ export class RoomStage {
     this._roomUnits?.dispose();
     this._roomUnits = null;
     // 房间 PCG 场景（每次进房新建）：物理/燃烧世界与整棵场景树一并回收。
+    this._room?.interior?.dispose();
     this._room?.propPhys?.dispose?.();
     this._room?.combust?.dispose?.();
     disposeObject3DResources(this._room?.group, { label: 'roomScene' });

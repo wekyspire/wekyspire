@@ -74,7 +74,9 @@ export function promoteCard(run, uniqueID, targetId = null, { myth = false } = {
       ? targets[Math.floor(run.rng.next() * targets.length)]
       : targets[0]);
   if (!next) return null; // 晋升目标内容缺省/被门禁挡下 → 跳过（占位）
-  Object.assign(runtime, createSkillRuntime(next), { uniqueID: runtime.uniqueID });
+  // 充能和冷却重置，检票等本局修正跟着卡实例走。旧定义自带的临时词条不继承。
+  const modifiers = (runtime.modifiers ?? []).filter(m => !m.source?.startsWith?.('def:'));
+  Object.assign(runtime, createSkillRuntime(next), { uniqueID: runtime.uniqueID, modifiers });
   runtime.promoted = true; // 「已升级」标记：卡面行为分叉用（火种系：升级=抽牌加一）
   return runtime;
 }

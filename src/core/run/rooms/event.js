@@ -46,7 +46,7 @@ export function eventScriptOf(run) {
   const cached = findScript(run.roomData?.eventId);
   if (cached) return cached;
   const kind = roomOf(run, run.floor);
-  const fixed = fixedEventOfKind(kind);
+  const fixed = fixedEventOfKind(kind, run);
   if (fixed) {
     if (!hasEvent(fixed)) throw new Error(`固定事件未注册：${fixed}（kind=${kind}）`);
     run.roomData = { ...(run.roomData ?? {}), eventId: fixed };
@@ -70,7 +70,7 @@ export function eventView(run, ctx = null) {
   const s = eventScriptOf(run);
   const c = ctx ?? createRunContext(run);
   return {
-    id: s.id, name: s.name, art: s.art,
+    id: s.id, name: s.name, art: s.art, prompt: s.prompt,
     pages: pagesOf(s, run, c),
     choices: (s.choices?.(run, c) ?? []).map(ch => ({ ...ch })),
   };
@@ -87,6 +87,9 @@ export function resolveEvent(run, choiceId, ctx = null) {
   const s = eventScriptOf(run);
   if (run.roomData?.eventResolved) throw new Error('这一房的事件已经结算过了');
   const c = ctx ?? createRunContext(run);
+  // 调试、直播和无头入口都要遵守按钮禁用条件。检验先于落账。
+  const pick = s.choices(run, c).find(ch => ch.id === choiceId);
+  if (!pick || pick.disabled) throw new Error(`事件「${s.name}」当前不能选「${choiceId}」`);
   const mark = c.log.length;                       // 只回收**本次**施加的效果
   const out = s.resolve?.(run, choiceId, c) ?? {};
   run.roomData = {
@@ -103,8 +106,9 @@ export function resolveEvent(run, choiceId, ctx = null) {
   };
 }
 
-/** 该事件的默认选项（无头驱动用：不选就是第一个）。 */
-const defaultEventChoice = (run) => eventView(run).choices[0]?.id ?? null;
+/** 无头默认与演出兜底只走可用选项，不替玩家结算旅程。 */
+export const defaultEventChoice = run =>
+  eventView(run).choices.find(ch => !ch.disabled && !ch.endsRun)?.id ?? null;
 
 /**
  * 无头入口（RunDriver / 试玩引擎 / 测试）：抽事件 + 用默认选项结算。

@@ -1,6 +1,8 @@
 # 肉鸽战斗的守势与破防
 
-看敌人血条上方的「防 1 · 差 15 破防」。一张基础「拳」打 6，扣掉 1 点守势后掉 5 血。对满血的 47 血史莱姆连出三拳，第三拳正好打断它，剩余 32 血。若只出两拳，下回合仍要重新打足 15 点。手里的牌可以留，因此值得看一眼它的意图再决定何时集火。
+青色菱形标在本回合的破防点。把敌人的红色血条打到这里，菱形会裂开，变成橙红色。悬停血条或生命数字可查减伤和还差多少生命。若击倒会先于破防，血条不再标点。
+
+一张基础「拳」打 6，扣掉 1 点守势后掉 5 血。对满血的 47 血史莱姆连出三拳，第三拳正好打断它，剩余 32 血。若只出两拳，下回合仍要重新打足 15 点。手里的牌可以留，因此值得看一眼它的意图再决定何时集火。
 
 ## 结算
 
@@ -24,9 +26,10 @@
 
 ## 本地试玩
 
-在项目根目录运行以下命令，打开开发服的 `/?debug=1&save=guard-demo`。调试存档与正式进度分开。
+在项目根目录运行以下命令。体修种子 9 首回合恰好有三张「拳」，可[复现上面的例子](http://localhost:5177/?debug=1&save=three-punches)。另一个[试牌存档](http://localhost:5177/?debug=1&save=guard-demo)加入了三张配合破防的牌。调试存档与正式进度分开。
 
 ```sh
+node tools/saveForge.mjs --out three-punches --seed 9 --floor 1
 node tools/saveForge.mjs --out guard-demo --floor 1 --add-card testEdgeC --add-card gatherForceC --add-card downpourB
 npm run dev
 ```

@@ -9,7 +9,7 @@
 // lifecycle 是 runController 注入的房间/舞台生命周期动作（黑幕中点的阶段迁移与换台）。
 // 模块内的 core 调用（eventView/resolveEvent/chooseAscension/chooseAscensionAbility）见下方 import。
 
-import { eventView, resolveEvent } from '../core/run/rooms/event.js';
+import { eventView, resolveEvent, defaultEventChoice } from '../core/run/rooms/event.js';
 import {
   chooseAscension, LEINO_DIMENSIONS, ASCENSION_PLACEHOLDER, FIRST_ASCENSION_GRANT,
   chooseAscensionAbility,
@@ -41,30 +41,53 @@ export function createRunCutsceneFlows(ctx) {
       play: playEventSceneChain,
     });
   }
+  async function playOneEvent() {
+    const view = eventView(run, runCtx);      // 确定性抽事件（记进 roomData，重绘不重抽）
+    const bg = eventArtUrlNamed(view.art ?? view.id, view.name);
+    let res = null;
+    await cutscene.play({
+      steps: [
+        { type: 'wipe' },                     // 幕间切幕：黑幕盖住 → 事件画面在幕后就位 → 揭开
+        {
+          type: 'dialogue', bg,
+          pages: [
+            ...view.pages,
+            { speaker: view.name, text: view.prompt ?? '你要怎么做？', choices: view.choices },
+          ],
+          // 同步结算（选完即落账）：效果由事件内容**主动施加**（core/run/runEffects.js），
+          // 这里拿到的只有结果页与一份"发生了什么"的流水——Shell 不解释效果。
+          onChoice: (id) => { res = resolveEvent(run, id, runCtx); },
+        },
+      ],
+    });
+    ctx.notify();                             // 金币/生命变化先反映到塔楼状态栏
+    if (!res) return false;                   // 没选就退出（异常路径：不结算也不离房）
+    if (res.pages.length) await cutscene.play({ steps: [{ type: 'dialogue', bg, pages: res.pages }] });
+    return true;
+  }
   async function playEventSceneChain(done) {
     try {
       duckWind(0);   // 事件房不算塔楼层：幕间期间风声压暗（finally 恢复，正常/异常出口同覆盖）
-      const view = eventView(run, runCtx);      // 确定性抽事件（记进 roomData，重绘不重抽）
-      const bg = eventArtUrlNamed(view.art ?? view.id, view.name);
-      let res = null;
-      await cutscene.play({
-        steps: [
-          { type: 'wipe' },                     // 幕间切幕：黑幕盖住 → 事件画面在幕后就位 → 揭开
-          {
-            type: 'dialogue', bg,
-            pages: [
-              ...view.pages,
-              { speaker: view.name, text: '你要怎么做？', choices: view.choices },
-            ],
-            // 同步结算（选完即落账）：效果由事件内容**主动施加**（core/run/runEffects.js），
-            // 这里拿到的只有结果页与一份"发生了什么"的流水——Shell 不解释效果。
-            onChoice: (id) => { res = resolveEvent(run, id, runCtx); },
-          },
-        ],
-      });
-      ctx.notify();                             // 金币/生命变化先反映到塔楼状态栏
-      if (!res) return false;                   // 没选就退出（异常路径：不结算也不离房）
-      await cutscene.play({ steps: [{ type: 'dialogue', bg, pages: res.pages }] });
+      // 同层可先遇路口再进神龛。沿用一次输入闸与风声包络，切换事件不爬楼。
+      const visited = new Set();
+      while (eventEntryOk()) {
+        if (!await playOneEvent()) return false;
+        visited.add(run.roomData.eventId);
+        const next = run.roomData.pendingOutcome?.event;
+        if (!next) break;
+        if (visited.has(next)) throw new Error('同层事件循环：' + next);
+        // 纸飞机从本层窗户飞出去。短暂揭幕让地图可见，仍在事件输入闸内，
+        // 不提前晋层，也不让随后排队的获得特写挡住飞机。
+        const flight = run.roomData.pendingOutcome?.replyFlight;
+        if (flight && lifecycle.playReplyFlight) {
+          ctx.setRoomScenePending(true);
+          await lifecycle.exitSceneAfterCutscene();
+          try { await lifecycle.playReplyFlight(flight); }
+          catch (err) { console.warn('[event] 回信演出中断', err); }
+        }
+        lifecycle.completeRoom();
+        ctx.notify();
+      }
       // 事件结局出口：挑战选打 → 一拍切幕直入战斗（楼层未推进、无爬升拍）；
       // 购物选店 → 换房直切商店房场景。两者都不回塔楼绕圈。
       const outcome = run.roomData?.pendingOutcome ?? null;
@@ -84,7 +107,7 @@ export function createRunCutsceneFlows(ctx) {
       // 兜底：幕间出问题也不能把玩家卡在事件房里（用默认选项结算后离房）
       console.warn('[event]', err?.message ?? err);
       try {
-        if (!run.roomData?.eventResolved) resolveEvent(run, eventView(run, runCtx).choices[0]?.id ?? null, runCtx);
+        if (!run.roomData?.eventResolved) resolveEvent(run, defaultEventChoice(run), runCtx);
         if (run.gameStage === 'room') lifecycle.completeRoom();
         // 结局出口的兜底同口径：切战斗 / 换商店房（completeRoom 已把阶段翻过去）
         if (run.gameStage === 'battle') lifecycle.enterOutcomeBattle();

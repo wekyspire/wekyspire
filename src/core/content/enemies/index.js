@@ -9,7 +9,7 @@
 //     { base, floorMin, floorMax }——数值恒用 createUnit() 的授权面板（不按难度缩放），
 //     base 仅作生成选材与展示/调试的战力档位；楼层超出 [floorMin,floorMax] 不再生成
 //     （机制老旧 / 数值漂移超出设计包络的敌人自然退役）；elite 标志见生成器；
-//   * getIntention(unit, battleState) 返回 { kinds, hits?, damage?, shield?, note? }：
+//   * getIntention(unit, battleState, player?) 返回 { kinds, hits?, damage?, followUp?, shield?, note? }：
 //     kinds 是基础意图集合（最多两两组合，词表见 core/intentKinds.js）——
 //     攻击族四档 'attack'/'heavy'（重击）/'execute'（处决）/'fixedAttack'（固定伤害，
 //     附 hits×damage，hits=1 时前端省略次数）；'defend'（附 shield 数值）；
@@ -21,6 +21,8 @@ import './chapter1.js';
 import './chapter2.js';
 import './chapter3.js';
 import './chapter4.js';
+import './nightShift.js';
+import './reliefBosses.js';
 import './elites.js';
 import './bosses.js';
 import './finalTrials.js';

@@ -4,7 +4,7 @@ import { BODY_STARTER_DECK } from '../content/bodySkills.js';
 import { createNullPresenter } from '../presenter.js';
 import { canUseSkill } from '../skills/helpers.js';
 import {
-  startBattle, playerUseSkill, playerEndTurn, isBattleFinished, respondInput,
+  startBattle, playerUseSkill, playerEndTurn, playerDumpCards, isBattleFinished, respondInput,
 } from '../flow/battle.js';
 import {
   createRun, enterBattle, createRunBattle, finishBattle, completeRewards, completeRoom,
@@ -43,10 +43,11 @@ export class RunDriver {
     deck = [...BODY_STARTER_DECK], // 缺省=现行初始卡组（bodySkills 导出，随平衡改动同步）
     abilities = [],              // 初始不带能力
     player = {},                 // Player 构造参数覆盖
-    battlePolicy = null,         // (battle) => skillRuntime | null（缺省=打第一张可出的牌）
+    battlePolicy = null,         // (battle) => skillRuntime | { dump: uniqueIDs } | null（过回合）
+    onBattleStep = null,         // (battle) => void：开战与每次输入处理后检查现场，包括终局
     onInput = null,              // (request) => selection（缺省=取候选前 N 个，见 defaultInputAnswer）
   } = {}) {
-    this.opts = { seed, profile, totalFloors, deck, abilities, player, battlePolicy, onInput };
+    this.opts = { seed, profile, totalFloors, deck, abilities, player, battlePolicy, onBattleStep, onInput };
     this.run = null;
     this.lastBattle = null;
     this.history = [];           // [{ floor, encounter, room }] 供确定性对账
@@ -73,6 +74,11 @@ export class RunDriver {
   fightBattle({ maxSteps = 400 } = {}) {
     const battle = createRunBattle(this.run, { presenter: createNullPresenter() });
     startBattle(battle);
+    const { battlePolicy, onBattleStep } = this.opts;
+    onBattleStep?.(battle);
+    // 缺省策略同回合只打一次同一实例，避免两张零费过牌反复抽到彼此。
+    const used = new Set();
+    let turn;
     let steps = 0;
     while (!isBattleFinished(battle)) {
       if (++steps > maxSteps) throw new Error(`战斗超过 ${maxSteps} 步，疑似卡死（floor=${this.run.floor}）`);
@@ -84,12 +90,24 @@ export class RunDriver {
           ? this.opts.onInput(request)
           : defaultInputAnswer(request);
         respondInput(battle, selection);
+        onBattleStep?.(battle);
         continue;
       }
-      const pick = this.opts.battlePolicy?.(battle)
-        ?? battle.ctx.battleState.zones.hand.find(s => canUseSkill(battle.ctx, s));
-      if (pick) playerUseSkill(battle, pick.uniqueID);
-      else playerEndTurn(battle);
+      const bs = battle.battleState;
+      if (turn !== bs.turn.count) {
+        turn = bs.turn.count;
+        used.clear();
+      }
+      const pick = battlePolicy
+        ? battlePolicy(battle)
+        : bs.zones.hand.find(s => !used.has(s.uniqueID) && canUseSkill(battle.ctx, s));
+      if (pick?.dump) {
+        if (!playerDumpCards(battle, pick.dump)) throw new Error('战斗策略选择了不可弃的牌');
+      } else if (pick) {
+        if (!playerUseSkill(battle, pick.uniqueID)) throw new Error('战斗策略选择了不可用的牌');
+        used.add(pick.uniqueID);
+      } else if (!playerEndTurn(battle)) throw new Error('未处在可结束回合的状态');
+      onBattleStep?.(battle);
     }
     this.lastBattle = battle;
     finishBattle(this.run, battle.ctx.kernel.verdict, battle);
@@ -186,10 +204,10 @@ export class RunDriver {
       case 'event': {
         // 固定事件（挑战/购物/休息/神话）多选项按种子确定性轮换（fuzz 覆盖全支路）；
         // 普通事件池也是同口径（不固定首选项）。
-        const view = eventView(this.run);
-        const idx = view.choices.length > 1
-          ? deriveBattleSeed(this.run.seed, this.run.floor) % view.choices.length : 0;
-        playEvent(this.run, { choice: view.choices[idx]?.id ?? null });
+        const choices = eventView(this.run).choices.filter(ch => !ch.disabled && !ch.endsRun);
+        const idx = choices.length > 1
+          ? deriveBattleSeed(this.run.seed, this.run.floor) % choices.length : 0;
+        playEvent(this.run, { choice: choices[idx]?.id ?? null });
         break;
       }
       default:

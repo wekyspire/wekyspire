@@ -30,7 +30,7 @@ import { makeShieldDome, shieldDomeLevel } from '../fx/shieldDome.js';
 import { BLOOM_LAYER } from '../fx/bloomOffset.js';
 import { GpuResourceScope, pinGpuResource } from '../gpuResources.js';
 import { UI_FONT } from '../richtext/uiFont.js';
-import { isAttackKind } from '../../core/intentKinds.js';
+import { attackNumbers, isAttackKind } from '../../core/intentKinds.js';
 import { getNamedTerm } from '../../core/skills/namedTerms.js';
 
 const SIDE_COLORS = Object.freeze({
@@ -826,7 +826,7 @@ const INTENTION_LIFT = 0.9;      // 图标条底缘离头顶间隙（wu）：中
 // 各意图段的数字文本（attack 族按 hits×damage；defend 按 shield）与数字特征色
 function intentionSegText(intention, kind) {
   if (isAttackKind(kind) && intention.damage != null) {
-    return intention.hits > 1 ? `${intention.hits}×${intention.damage}` : `${intention.damage}`;
+    return attackNumbers(intention);
   }
   if (kind === 'defend' && intention.shield != null) return `${intention.shield}`;
   return null;
@@ -1073,6 +1073,21 @@ function drawIntentionGlyph(ctx, kind, x, y, s) {
       ctx.arc(cx, cy, s * 0.09, 0, Math.PI * 2);
       ctx.fillStyle = '#eafffb';
       ctx.fill();
+      break;
+    }
+    case 'idle': {
+      // 主动停手和被晕分开。两笔短竖，不为条件满足再加一行文字。
+      ctx.lineCap = 'round';
+      for (const [stroke, width] of [['#101d26', 0.22], ['#98dfca', 0.13]]) {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = s * width;
+        ctx.beginPath();
+        for (const dx of [0.34, 0.66]) {
+          ctx.moveTo(x + dx * s, y + s * 0.24);
+          ctx.lineTo(x + dx * s, y + s * 0.76);
+        }
+        ctx.stroke();
+      }
       break;
     }
     case 'stun': {

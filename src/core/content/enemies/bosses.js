@@ -13,6 +13,7 @@ import { PlayerTurnStartInstruction, PlayerTurnEndInstruction, TurnStartInstruct
 import { GainManaInstruction } from '../../instructions/resources.js';
 import { aliveEnemies, aliveAllies, allAliveUnits, enemySlotCap } from '../../state/battleState.js';
 import { lockedCardsSettleReact } from '../../skills/cardModifiers.js';
+import { heldForEnemy } from '../../skills/helpers.js';
 import { ESSENCE_STEAL_BLACKLIST } from './chapter1.js';
 
 // 【过热自保】受压计数挂载（无人战体 / 神兵躯壳共用）：
@@ -618,34 +619,40 @@ registerEnemy({
       actx.kernel.submitInstruction(new GainShieldInstruction({
         target: unit, amount: phase2 ? 16 : 12 }));
     }
-    // 鸣钟（外挂时钟）：行动后计数，达间隔清零并判定手牌阈值
-    unit._bellCount = (unit._bellCount ?? 0) + 1;
-    const interval = phase2 ? 3 : 4;
-    if (unit._bellCount >= interval) {
-      unit._bellCount = 0;
-      const threshold = phase2 ? 4 : 5;
-      if (bs.zones.hand.length >= threshold) {
-        actx.kernel.submitInstruction(new DealDamageInstruction({
-          source: unit, target: actx.player, amount: phase2 ? 16 : 12, tags: ['bell'] }));
-      }
+    const chime = nextChime(unit, bs, actx.player);
+    unit._bellCount = chime.left === 1 ? 0 : (unit._bellCount ?? 0) + 1;
+    if (chime.fx === 'toll') {
+      actx.kernel.submitInstruction(new DealDamageInstruction({
+        source: unit, target: actx.player, amount: chime.damage, tags: ['bell'] }));
     }
   },
-  getIntention: (unit) => {
+  getIntention: (unit, bs, player) => {
     const atk = unit.getStat('attack');
-    const phase2 = !!unit._phase2 || unit.hp * 2 <= unit.maxHp; // 预告同口径（转段拍即预告二阶段数值）
-    const interval = phase2 ? 3 : 4;
-    const threshold = phase2 ? 4 : 5;
-    const bellIn = interval - (unit._bellCount ?? 0); // 距下次鸣钟的行动数
-    const bell = `鸣钟：${bellIn} 次行动后，若你手牌≥${threshold} 则受 ${phase2 ? 16 : 12} 伤`;
+    const { phase2, left, threshold, damage, fx } = nextChime(unit, bs, player);
+    const when = left === 1 ? '本次行动' : `第${left}次行动`;
+    const bell = `${when}鸣钟，手牌至少${threshold}张时追加${damage}伤害` +
+      (left === 1 ? fx === 'toll' ? '（将命中）' : '（已避开）' : '');
+    const extra = fx === 'toll' ? { followUp: damage } : {};
     const beat = unit.actionIndex % 3;
     if (beat === 0) {
-      return { kinds: ['attack', 'debuff'], hits: 1, damage: 10 + atk,
+      return { fx, kinds: ['attack', 'debuff'], hits: 1, damage: 10 + atk, ...extra,
         note: `烛火：燃烧${phase2 ? 3 : 2}；${bell}` };
     }
-    if (beat === 1) return { kinds: ['attack'], hits: 1, damage: 14 + atk, note: bell };
-    return { kinds: ['defend'], shield: phase2 ? 16 : 12, note: `添烛：自身护盾+${phase2 ? 16 : 12}；${bell}` };
+    if (beat === 1) return { fx, kinds: ['attack'], hits: 1, damage: 14 + atk, ...extra, note: bell };
+    // 添烛和鸣钟能在同一拍发生，真正有伤害时才亮剑。
+    return { fx, ...(fx === 'toll' ? { kinds: ['defend', 'attack'], hits: 1, damage } : { kinds: ['defend'] }),
+      shield: phase2 ? 16 : 12, note: `添烛：自身护盾+${phase2 ? 16 : 12}；${bell}` };
   },
 });
+
+// 手牌数以实体张数计。半血时钟摆加速，一旦间隔缩短到当前计数，本次行动就会敲钟。
+function nextChime(unit, bs, player) {
+  const phase2 = !!unit._phase2 || unit.hp * 2 <= unit.maxHp;
+  const left = Math.max(1, (phase2 ? 3 : 4) - (unit._bellCount ?? 0));
+  const threshold = phase2 ? 4 : 5;
+  const danger = bs && heldForEnemy(bs, player).length >= threshold;
+  return { phase2, left, threshold, damage: phase2 ? 16 : 12, fx: left > 1 ? null : danger ? 'toll' : 'muted' };
+}
 
 // ②⁵ 22 层 Boss · 宴厅主教·马尔尚（章2 Boss 池三之一——debuff 管理/净化节奏考）
 // 三拍：**布道**（虚弱补到 4 层——只补不滚，无叠加滚雪球）→ 攻 15 → **祈祷**
@@ -842,6 +849,7 @@ registerEnemy({
       react: (instr, c) => {
         unit._phase = 2;
         unit._beat = 0;
+        c.presenter?.playScript?.({ script: 'bosses/unfurl', unit: unit.uniqueID, phase: 2 });
         for (const i of purgeEffectInstructions(unit)) c.kernel.submitInstruction(i, instr);
         c.kernel.submitInstruction(new AddEffectInstruction({
           target: unit, effectId: 'stasis', stacks: 1 }), instr);
@@ -877,7 +885,12 @@ registerEnemy({
     ctx.kernel.addSubscription({
       when: ApplyDamageInstruction, phase: 'post', owner,
       filter: (instr) => instr.target === unit && instr.tags?.includes('divineShellOverdrive'),
-      react: () => { unit._phase = 3; unit._beat = 0; unit.guard = null; },
+      react: (_, c) => {
+        unit._phase = 3;
+        unit._beat = 0;
+        unit.guard = null;
+        c.presenter?.playScript?.({ script: 'bosses/unfurl', unit: unit.uniqueID, phase: 3 });
+      },
     });
     // 锁定结算：【蓄能】锁的是**牌库顶三张**（你最先抽到的牌），所以标要活到那几张牌
     // 抽进手里为止——本轮只结算「已在手」的锁定卡（回合末仍在手则焚毁），牌库里的标
@@ -1028,11 +1041,11 @@ registerEnemy({
       return { kinds: ['buff'], note: '错误重启：力量+4' };
     }
     if (phase === 2) {
-      if (beat === 0) return { kinds: ['debuff'], note: '回忆：向你牌库洗入7张【躲闪】' };
-      if (beat === 1) return { ...scatterPreview(5, 10, '羽翼扫射：自身护盾+15', ['attack', 'defend']), shield: 15 };
-      if (beat === 2) return { kinds: ['defend', 'buff'], shield: 30, note: '腾空：闪避+3，自身护盾+30' };
-      if (beat === 3) return scatterPreview(8, 10, '羽翼风暴');
-      if (beat === 4) return { kinds: ['attack'], hits: 1, damage: 65 + atk, note: '轰落' };
+      if (beat === 0) return { fx: 'recall', kinds: ['debuff'], note: '回忆：向你牌库洗入7张【躲闪】' };
+      if (beat === 1) return { fx: 'feathers', ...scatterPreview(5, 10, '羽翼扫射：自身护盾+15', ['attack', 'defend']), shield: 15 };
+      if (beat === 2) return { fx: 'wings', kinds: ['defend', 'buff'], shield: 30, note: '腾空：闪避+3，自身护盾+30' };
+      if (beat === 3) return { fx: 'feathers', ...scatterPreview(8, 10, '羽翼风暴') };
+      if (beat === 4) return { fx: 'dive', kinds: ['attack'], hits: 1, damage: 65 + atk, note: '轰落' };
       if (beat === 5) return { kinds: ['buff'], note: '怜悯，净化自身并解除守势。之后只能靠过热打断处决' };
       if ((unit._pressure ?? 0) > SHELL_OVERHEAT) {
         return { kinds: ['defend'], shield: 50, note: `过热自保：本回合生命值伤害已超 ${SHELL_OVERHEAT}，取消扫射，自身护盾+50` };
@@ -1040,10 +1053,10 @@ registerEnemy({
       return scatterPreview(4, 14, `处决扫射：穿透伤害（本回合生命值伤害 >${SHELL_OVERHEAT} 则改为起盾 50）`, ['execute']);
     }
     if (beat === 0) return { kinds: ['buff'], note: '过载重启：回满生命值（此形态不再加盾）' };
-    if (beat === 1) return scatterPreview(4, 14, '高热：焚毁你的全部手牌', ['attack', 'debuff']);
-    if (beat === 2) return scatterPreview(3, 25, '自焚：全场燃烧+25', ['attack', 'debuff']);
+    if (beat === 1) return { fx: 'meltdown', ...scatterPreview(4, 14, '高热：焚毁你的全部手牌', ['attack', 'debuff']) };
+    if (beat === 2) return { fx: 'meltdown', ...scatterPreview(3, 25, '自焚：全场燃烧+25', ['attack', 'debuff']) };
     if (beat === 3) return { kinds: ['unknown'], note: '停顿：自身失去50生命' };
-    return { kinds: ['attack', 'debuff'], hits: 1, damage: 100 + atk, note: '爆发：全场燃烧+30' };
+    return { fx: 'meltdown', kinds: ['attack', 'debuff'], hits: 1, damage: 100 + atk, note: '爆发：全场燃烧+30' };
   },
 });
 
@@ -1362,7 +1375,18 @@ registerEnemy({
     : { kinds: ['debuff'], note: '鳞屑：中毒2' }),
 });
 
-// ⑦″ 33 层 Boss · 渊素食客（章3 Boss 池之四；自发角色。wiki 灵御
+// 渊素食客的阶段只进不退。预告与行动共用同一段判断，吸食回血不能让预告倒退。
+function essencePhase(unit) {
+  const ratio = unit.hp / unit.maxHp;
+  return Math.max(unit._phase ?? 1, ratio > 0.7 ? 1 : ratio > 0.4 ? 2 : 3);
+}
+function stealableEffects(player) {
+  return player.effects.filter(e => e.stacks > 0
+    && getEffectDefinition(e.effectId).type === 'buff'
+    && !ESSENCE_STEAL_BLACKLIST.has(e.effectId));
+}
+
+// 第三章守关 · 渊素食客（章3 Boss 池之四；自发角色。wiki 灵御
 // 页：渊素（砹晶石）1956 年被 UPW 认定为毒品、与降临神教关联；「1920 年后考核要求大师
 // 与持枪士兵看护」）。设定：昔日的灵御考核官，监守自盗庄园地窖的渊素窖藏，常年吸食致
 // 灵脉晶化——他曾是给人发证书的人，现在是塔要淘汰的东西。
@@ -1400,10 +1424,7 @@ registerEnemy({
   act(actx) {
     const { unit, player } = actx;
     const atk = unit.getStat('attack');
-    // 三段单向锁存（kardas _phase2 同款语义）：吸食/反噬的回血不许把阶段跌回去——
-    // 沦陷的清醒不会回来。实时血量只允许向前推进阶段。
-    const r = unit.hp / unit.maxHp;
-    const phase = Math.max(unit._phase ?? 1, r > 0.7 ? 1 : r > 0.4 ? 2 : 3);
+    const phase = essencePhase(unit);
     // 跨线宣言拍：不攻击，只嗑药
     if (phase !== (unit._phase ?? 1)) {
       unit._phase = phase;
@@ -1450,9 +1471,7 @@ registerEnemy({
     if (phase === 2) {
       if (beat === 0) {
         // 【灵脉虹吸】偷玩家一个增益的全部层数（黑名单外的非空 buff；无可偷则退化为攻6）
-        const buffs = player.effects.filter(e => e.stacks > 0
-          && getEffectDefinition(e.effectId).type === 'buff'
-          && !ESSENCE_STEAL_BLACKLIST.has(e.effectId));
+        const buffs = stealableEffects(player);
         if (buffs.length > 0) {
           const pick = buffs[actx.battleState.rng.int(0, buffs.length - 1)];
           actx.kernel.submitInstruction(new AddEffectInstruction({
@@ -1498,9 +1517,9 @@ registerEnemy({
       actx.kernel.submitInstruction(new ApplyHealInstruction({ target: unit, amount: 5 }));
     }
   },
-  getIntention: (unit) => {
+  getIntention: (unit, bs, player) => {
     const atk = unit.getStat('attack');
-    const phase = unit.hp / unit.maxHp > 0.7 ? 1 : unit.hp / unit.maxHp > 0.4 ? 2 : 3;
+    const phase = essencePhase(unit);
     if (phase !== (unit._phase ?? 1)) {
       return phase === 2
         ? { kinds: ['buff'], note: '吸食：自愈12、力量+1（渊素共鸣：每次获得负面效果力量+1）' }
@@ -1513,7 +1532,12 @@ registerEnemy({
       return { kinds: ['attack', 'debuff'], hits: 1, damage: 6 + atk, note: '虹吸：偷取2魏启' };
     }
     if (phase === 2) {
-      if (beat === 0) return { kinds: ['debuff'], note: '灵脉虹吸：偷取你的一个增益的全部层数' };
+      if (beat === 0) {
+        if (player && !stealableEffects(player).length) {
+          return { kinds: ['attack'], hits: 1, damage: 6 + atk, note: '灵脉虹吸：没有增益可偷，改为攻击' };
+        }
+        return { kinds: ['debuff'], fx: 'siphon', note: '灵脉虹吸：偷取你的一个增益的全部层数' };
+      }
       if (beat === 1) return { kinds: ['attack'], hits: 2, damage: 8 + atk, note: '谵妄突袭' };
       return { kinds: ['defend', 'buff'], shield: 12, note: '戒断：盾12、格挡2' };
     }

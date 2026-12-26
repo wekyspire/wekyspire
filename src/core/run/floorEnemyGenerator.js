@@ -189,6 +189,12 @@ const TEMPLATES = [
     slots: [{ fixed: 'motherNymph' }, { fixed: 'motherNymph' }, { fixed: 'nymphB' }, { fixed: 'nymphC' }] },
   { id: 'bewitch', name: '蛊惑', cost: 12, minFloor: 12, maxFloor: 21, once: true,
     slots: [{ oneOf: ['corpAssassin', 'corpGuard'] }, { fixed: 'soldier' }, { fixed: 'nymph' }, { fixed: 'motherNymph' }] },
+  formation('lightMeter', '路灯抄表', 10, 12, 19, ['lampClerk', 'wireGuard']),
+  formation('lastShift', '换班点名', 10, 12, 19, ['lateBugler', 'soldier', 'apprentice']),
+  formation('rainDrill', '雨里操练', 11, 12, 21, ['wireGuard', 'recruitGunnerB']),
+  formation('tollBooth', '亮灯费', 12, 13, 21, ['corpGuard', 'lampClerk', 'spy']),
+  formation('lightningLine', '屋脊检修', 13, 15, 21, ['lateBugler', 'wireGuard', 'apprenticeC']),
+  formation('nightCensus', '街口查票', 13, 15, 21, ['lampClerk', 'lateBugler', 'soldier']),
   { id: 'trio', name: '三人众', minFloor: 12, maxFloor: 21, slots: [{}, {}, {}] },
   // 庄园与图书馆。紧挨的考验优先抽不同编成。
   formation('drunkHall', '醉鬼客厅', 12, 23, 30, ['tippler', 'tippler']),
@@ -202,6 +208,20 @@ const TEMPLATES = [
   formation('nightPatrol', '庭院巡夜', 16, 23, 32, ['rockshell', 'windRaccoon', 'windRaccoon']),
   formation('gardenParty', '荒园夜宴', 16, 24, 30, ['rockshell', 'tippler', 'gargoyle']),
   formation('emptyHall', '空厅回响', 17, 28, 32, ['windRaccoon', 'gargoyle', 'windRaccoon']),
+  formation('wellAnswer', '井口有人', 13, 23, 29, ['wellBell', 'echoShade']),
+  formation('repairCrew', '补桥', 13, 23, 29, ['bridgeStatue', 'tabletMender']),
+  formation('nightCrossing', '石桥夜行', 14, 23, 30, ['bridgeStatue', 'echoShade']),
+  formation('wrongEcho', '多响一声', 14, 23, 30, ['wellBell', 'tippler', 'windRaccoon']),
+  formation('lostChisel', '失物招领', 15, 24, 32, ['tabletMender', 'windRaccoon', 'gargoyle']),
+  formation('crossToll', '过桥钱', 16, 25, 32, ['wellBell', 'bridgeStatue', 'tabletMender']),
+  formation('hollowParty', '空椅宴', 16, 26, 32, ['tippler', 'echoShade', 'windRaccoon']),
+  formation('sunkenGallery', '沉廊', 17, 28, 32, ['echoShade', 'bridgeStatue', 'wellBell']),
+  formation('meridianRoom', '日晷校准', 17, 34, 43, ['meridianEye', 'starReader']),
+  formation('lateEdition', '夜报加印', 17, 34, 43, ['nightPress', 'pageBinder']),
+  formation('wrongIndex', '错页', 17, 34, 43, ['pageBinder', 'bookWorm', 'tomeWarden']),
+  formation('starCatalog', '星图抄本', 18, 36, 43, ['starReader', 'nightPress']),
+  formation('doubleFocus', '折光实验', 18, 36, 43, ['meridianEye', 'dustkeeper', 'candleSpirit']),
+  formation('planetaryClock', '夜间观测', 18, 36, 43, ['tuningFork', 'starReader', 'pageBinder']),
   formation('archiveVault', '禁书库', 17, 34, 43, ['tomeWarden', 'bookWorm', 'bookWorm']),
   formation('dustRoom', '旧书除尘', 17, 34, 43, ['dustkeeper', 'bookWorm', 'tomeWarden']),
   formation('lostPages', '散页', 16, 34, 43, ['bookWorm', 'bookWorm', 'bookWorm', 'dustkeeper']),
@@ -224,6 +244,7 @@ const TEMPLATES = [
   { id: 'elitePair', name: '精英押队', minFloor: 12, maxFloor: 21, elite: true, slots: [{ elite: true }, {}] },
   { ...formation('manorBanquet', '庄园主设宴', 15, 23, 32, ['manorLord', 'windRaccoon']), elite: true },
   { ...formation('manorWatch', '门前石卫', 16, 23, 32, ['gargoyle', 'manorLord']), elite: true },
+  { ...formation('lastFerry', '末班船', 16, 23, 32, ['ferryKeeper', 'wellBell']), elite: true },
 ];
 
 // 前三章各抽一位首领。终章按章内楼层固定四场，遭遇预览与实战共用描述符。
@@ -235,11 +256,11 @@ const FINAL_TRIALS = {
 };
 const BOSS_POOL_OF_CHAPTER = Object.freeze([
   ['pyro', 'kardas', 'mefm1', 'pangolinKing', 'corruptSource'],
-  ['knightCommander', 'candleWarden', 'bishopMarchand'],
-  ['gluttonLord', 'intactDrone', 'greenhouseQueen', 'essenceEater'],
+  ['knightCommander', 'candleWarden', 'bishopMarchand', ['oracleYes', 'oracleNo']],
+  ['gluttonLord', 'intactDrone', 'greenhouseQueen', 'essenceEater', 'lastSentinel'],
   Object.values(FINAL_TRIALS).flat(),
 ]);
-const BOSS_IDS = new Set(Object.values(BOSS_POOL_OF_CHAPTER).flat());
+const BOSS_IDS = new Set(BOSS_POOL_OF_CHAPTER.flat(2));
 
 // 当层可用敌人（通配池 / 精英池）：band 区间命中 + 非 Boss + 精英标志匹配。
 // **按 id 排序**：取材池的顺序决定 rng.pick 的落点，排序后
@@ -341,7 +362,7 @@ function pickNearestByBase(pool, target, rng) {
 /**
  * 生成一层遭遇：返回**可序列化描述符**数组（run.encounter 落此，存档/回放安全）：
  *   { defId, maxHp, attack, difficulty }——maxHp/attack 为该敌固定数值，
- *   difficulty 仅为展示/调试（该敌 base）。除三将军外 Boss 层单体；精英层走精英模板
+ *   difficulty 仅为展示/调试（该敌 base）。合战首领按整队抽取；精英层走精英模板
  * （池空回落普通）；普通层走模板 + 漂移加权。
  * kind 缺省读 kind 表（塔层 → band 坐标，见文件头）；非战斗层显式炸（防误用）。
  */
@@ -360,6 +381,7 @@ export function generateEncounter(run, kind = null) {
       return ids.map(id => descriptorOf(id, BOSS_DIFFICULTY[ch] / ids.length));
     }
     const bossId = rng.pick(BOSS_POOL_OF_CHAPTER[ch]);
+    if (Array.isArray(bossId)) return bossId.map(id => descriptorOf(id, BOSS_DIFFICULTY[ch] / bossId.length));
     const bossDef = getEnemyDefinition(bossId);
     // 难度仅作展示/调试（取当章 Boss 难度，封顶 def.base 以兼容
     // 候选池里 base 不齐的旧定义；数值恒用授权面板）。

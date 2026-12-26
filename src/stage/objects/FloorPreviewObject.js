@@ -9,6 +9,7 @@
 // 入场 = 逐张上浮淡入（交错）；hover = 立牌抬升 + 名称提亮（拾取走 Picker
 // world 空间，kind 'row'；房间类符号不拾取）；宿主整体淡出经 setFade 乘进。
 import * as THREE from 'three';
+import { isBattleKind } from '../../core/run/towerLayout.js';
 import { TextBlockObject } from './TextBlockObject.js';
 import { KIND_SEMANTICS, kindGlyphTexture } from './kindGlyphs.js';
 import { GpuResourceScope, pinGpuResource } from '../gpuResources.js';
@@ -42,7 +43,6 @@ export function previewShadowTexture() {
   return _shadowTex;
 }
 
-const ROOM_KINDS = new Set(['rest', 'shop', 'event', 'challenge', 'market', 'restEvent', 'myth', 'gurpas']);
 const tintCss = (c) => `#${(c & 0xffffff).toString(16).padStart(6, '0')}`;
 
 export class FloorPreviewObject extends THREE.Group {
@@ -69,7 +69,7 @@ export class FloorPreviewObject extends THREE.Group {
    * @param boss     本层即 Boss（立牌放大一档吃敌人红）
    */
   setFloorContent({ kind = 'battle', encounter = [], boss = false } = {}) {
-    const room = ROOM_KINDS.has(kind);
+    const room = !!KIND_SEMANTICS[kind] && !isBattleKind(kind);
     const sig = kind + '|' + (room ? 'room' : (encounter ?? []).map(e => e.defId).join(','))
       + (boss && !room ? '|boss' : '');
     if (sig === this._sig) return;
@@ -101,8 +101,8 @@ export class FloorPreviewObject extends THREE.Group {
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(h, h), mat);
       g.add(mesh);
       const label = new TextBlockObject({
-        fontPx: boss ? 17 : 14,
-        tint: boss ? '#f08080' : (kind === 'elite' ? '#eda24e' : '#c2c2c2'),
+        fontPx: boss ? 23 : 21,
+        tint: boss ? '#ff9696' : (kind === 'elite' ? '#ffc078' : '#e6e8ef'),
       });
       label.setText(e.name ?? e.defId, { maxWidth: 120 });
       label.position.set(0, -h / 2 - NAME_GAP, 0.1);
@@ -146,7 +146,7 @@ export class FloorPreviewObject extends THREE.Group {
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_GLYPH_H, ROOM_GLYPH_H), mat);
     g.add(mesh);
     const label = new TextBlockObject({
-      fontPx: 16, tint: tintCss(sem.color),
+      fontPx: 23, tint: tintCss(sem.color),
     });
     label.setText(sem.label, { maxWidth: 140 });
     label.position.set(0, -ROOM_GLYPH_H / 2 - NAME_GAP, 0.1);

@@ -24,8 +24,8 @@ import { scheduleGpuDestroy } from '../gpuResources.js';
 const ICON = 3.9;            // 图标边长
 const PITCH = 4.55;          // 图标间距（列/行同距）
 const PAD = 0.7;             // 区内边距
-const LABEL_H = 1.7;         // 区标题行高
-const HINT_H = 1.7;          // 底部操作提示行高
+const LABEL_H = 2.45;        // 区标题行高
+const HINT_H = 2.25;         // 底部操作提示行高
 const NS_ICON = 2.9;         // 恒生效行小图标
 const NS_PITCH = 3.4;
 const Z = { content: 1, zone: 0.5, ghost: 40 };
@@ -87,15 +87,21 @@ function iconTexture(relic) {
  * 与 RelicLoadoutObject 内部布局同源（同一套常量推导），不会漂。
  */
 export function relicLoadoutSpec(relics, _slots, widthWu = 22.6) {
+  return { height: Math.round(loadoutLayout(relics ?? [], widthWu).height * 10) };
+}
+
+function loadoutLayout(relics, widthWu) {
   const perRow = Math.max(1, Math.floor((widthWu - PAD * 2) / PITCH));
-  const bag = (relics ?? []).filter(r => !r.nonSlot && !r.equipped).length;
-  const ns = (relics ?? []).filter(r => r.nonSlot).length;
-  const bagRows = Math.max(1, Math.ceil(bag / perRow));
-  const nsRows = Math.max(1, Math.ceil(ns / Math.max(1, Math.floor((widthWu - PAD * 2) / NS_PITCH))));
-  let h = LABEL_H + PAD + bagRows * PITCH + PAD;                 // 背囊区
-  if (ns) h += 0.8 + LABEL_H + nsRows * NS_PITCH;
-  h += 0.6 + HINT_H;
-  return { height: Math.round(h * 10) };
+  const nsPer = Math.max(1, Math.floor((widthWu - PAD * 2) / NS_PITCH));
+  const bag = relics.filter(r => !r.nonSlot && !r.equipped);
+  const ns = relics.filter(r => r.nonSlot);
+  // 已全部装备时保留卸下落点。只持有常驻遗物时不显示装卸提示。
+  const bagRows = relics.length === ns.length ? 0 : Math.max(1, Math.ceil(bag.length / perRow));
+  const nsRows = Math.ceil(ns.length / nsPer);
+  let height = bagRows ? LABEL_H + PAD * 2 + bagRows * PITCH : 0;
+  if (nsRows) height += (bagRows ? 0.8 : 0) + LABEL_H + nsRows * NS_PITCH;
+  if (bag.length) height += 0.6 + HINT_H;
+  return { bag, ns, bagRows, nsRows, perRow, nsPer, height };
 }
 
 let _seq = 0;
@@ -207,32 +213,21 @@ export class RelicLoadoutObject extends THREE.Group {
     this._zone = null;
 
     const W = this._widthWu;
-    const perRow = Math.max(1, Math.floor((W - PAD * 2) / PITCH));
-    const bag = (relics ?? []).filter(r => !r.nonSlot && !r.equipped);
-    const ns = (relics ?? []).filter(r => r.nonSlot);
-
-    // 总高（与 relicLoadoutSpec 同式）
-    const bagRows = Math.max(1, Math.ceil(bag.length / perRow));
-    const nsRows = Math.max(1, Math.ceil(ns.length / Math.max(1, Math.floor((W - PAD * 2) / NS_PITCH))));
-    let h = LABEL_H + PAD + bagRows * PITCH + PAD;
-    if (ns.length) h += 0.8 + LABEL_H + nsRows * NS_PITCH;
-    h += 0.6 + HINT_H;
-    const H = h;
+    const { bag, ns, bagRows, nsRows, perRow, nsPer, height: H } = loadoutLayout(relics ?? [], W);
     this._H = H;
 
     let y = H / 2;
 
     // —— 背囊区（装备源；卸下方向的 drop target）——
-    y = this._buildBagZone(y, bag, perRow, bagRows, W);
+    if (bag.length) y = this._buildBagZone(y, bag, perRow, bagRows, W);
 
     // —— 无需装备的遗物行（只读）——
     if (ns.length) {
-      y -= 0.8;
-      const label = this._label('无需装备的遗物', '#a8a8a8');
+      if (bag.length) y -= 0.8;
+      const label = this._label('常驻遗物', '#eee3ce');
       label.position.set(0, y - LABEL_H / 2, Z.content);
       this.add(label);
       y -= LABEL_H;
-      const nsPer = Math.max(1, Math.floor((W - PAD * 2) / NS_PITCH));
       ns.forEach((r, i) => {
         const g = this._makeIcon(r, 'ns', NS_ICON);
         const col = i % nsPer, row = Math.floor(i / nsPer);
@@ -243,8 +238,12 @@ export class RelicLoadoutObject extends THREE.Group {
     }
 
     // —— 操作提示行 ——
+    if (!bag.length) {
+      if (bagRows) this._buildBagZone(y, bag, perRow, bagRows, W);
+      return;
+    }
     y -= 0.6;
-    const hint = this._label('点击装备，或拖到顶部遗物行', '#787878');
+    const hint = this._label('点击或拖到顶栏装备', '#d9dce0');
     hint.position.set(0, y - HINT_H / 2, Z.content);
     this.add(hint);
   }
@@ -252,9 +251,11 @@ export class RelicLoadoutObject extends THREE.Group {
   /** 背囊区：边框（卸下落点亮边）+ 标题 + 图标网格。返回区底 y。 */
   _buildBagZone(topY, items, perRow, rows, W) {
     const zoneH = LABEL_H + PAD + rows * PITCH + PAD;
-    const label = this._label('背包', '#8f8f8f');
-    label.position.set(0, topY - LABEL_H / 2, Z.content);
-    this.add(label);
+    if (items.length) {
+      const label = this._label('背包', '#eee3ce');
+      label.position.set(0, topY - LABEL_H / 2, Z.content);
+      this.add(label);
+    }
     const zTop = topY - LABEL_H;
     const edgeTex = zoneEdgeTexture(W - 0.15, zoneH - LABEL_H - 0.15);
     const border = new THREE.Mesh(
@@ -270,12 +271,7 @@ export class RelicLoadoutObject extends THREE.Group {
       x0: -W / 2, x1: W / 2, y0: zTop - (zoneH - LABEL_H), y1: zTop,
       border, glow: 0, glowT: 0,
     };
-    // 空区提示字（读得出这是个「可放回来」的地方）
-    if (!items.length) {
-      const empty = this._label('（空）', '#646464');
-      empty.position.set(0, zTop - (zoneH - LABEL_H) / 2, Z.content);
-      this.add(empty);
-    }
+    // 空区由顶栏起拖时的落点框提示，无需常驻文字。
     items.forEach((r, i) => {
       const g = this._makeIcon(r, 'bag', ICON);
       const col = i % perRow, row = Math.floor(i / perRow);
@@ -288,7 +284,7 @@ export class RelicLoadoutObject extends THREE.Group {
   }
 
   _label(text, tint) {
-    const t = new TextBlockObject({ bakeText: this._bakeText, fontPx: 12, tint });
+    const t = new TextBlockObject({ bakeText: this._bakeText, fontPx: 17, tint });
     t.setText(text, { maxWidth: this._widthWu * 10 });
     return t;   // TextBlockObject 几何原点在中心：position 直接按中心摆
   }

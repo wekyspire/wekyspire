@@ -34,6 +34,7 @@ export class BubbleLayer extends THREE.Group {
   /** 在播泡泡的锚点 key 列表（宿主据此逐帧跟随锚点）。 */
   get keys() { return [...this._bubbles.keys()]; }
   has(key) { return this._bubbles.has(key); }
+  get(key) { return this._bubbles.get(key); }
 
   /**
    * 让某个角色冒一个泡泡（同 key 覆盖并重新计时）。

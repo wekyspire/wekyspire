@@ -58,6 +58,7 @@ export function prepSnapshot(run) {
     title: '战前准备',
     floor: run.floor,
     totalFloors: run.totalFloors,
+    storyMode: !!run.storyMode,
     // 楼层身份（towerLayout kind；事件层掷取后的真实 kind）：预告/主按钮据此分岔
     floorKind: roomOf(run, run.floor) ?? null,
     cardRemoval: cardRemovalSnapshot(run),

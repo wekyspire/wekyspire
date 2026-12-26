@@ -3,6 +3,7 @@
 // 后端状态即时变、显示状态随 ANIM_STATE_SYNC 节拍变，时序由 sync 指令位置表达。
 
 import * as THREE from 'three';
+import { unitPresence } from './unitPresence.js';
 import { UnitObject } from '../../objects/UnitObject.js';
 import { CardObject } from '../../objects/CardObject.js';
 import { CARD_WIDTH, CARD_HEIGHT } from '../../objects/cardMetrics.js';
@@ -59,7 +60,7 @@ export const syncBeats = {
    *  被单调守卫丢弃；同刻/更新的快照重放幂等无副作用。 */
   applyProjection(snapshot) {
     this._applySnapshot(snapshot);
-    // 直接应用 = 跳到"现在"：新入场单位没有立起拍可等，落站立稳态
+    // 普通开场直接站立。开场就换班的单位有独立的入场拍，须等上一任先倒下。
     this.settleSpawns();
   },
   reconcile() {
@@ -70,6 +71,7 @@ export const syncBeats = {
     if (overlayReq) this._openPick(overlayReq);   // 幂等（同一 request 不重建）
     else this._closePick();
     this._syncUnits(proj);
+    this._battleSigns?.sync(proj.enemies);
     this._syncCardZones(proj);
     this._syncCardContents(proj);
     this._syncButtons(proj);
@@ -196,52 +198,7 @@ export const syncBeats = {
     }
   },
 
-  /**
-   * 尸体稳态收殓：把「快照已判死、视图却仍站着」的单位直接落到死后稳态（隐藏）。
-   * 正常路径不受影响（死亡演出播毕已隐藏，本方法幂等跳过）。
-   * 用途：**中途接入/跳段的播放端**——死亡演出节拍不在队列里，只剩快照的 isDead，
-   * 不补的话尸体会带着 0/xx 血条一直站着（观战端重放/接入即此情形）。
-   * 与「动画不可序列化 → 读档/恢复落到稳态」同一口径，故实现在 Stage 而非某个页面。
-   * @returns 本次收殓的尸体数
-   */
-  settleCorpses() {
-    const snap = this._snapshot;
-    if (!snap) return 0;
-    this.settleSpawns(); // 同一稳态口径：观战接入端的新单位也没有立起拍
-    let n = 0;
-    const all = [...(snap.enemies ?? []), ...(snap.allies ?? [])];
-    for (const u of all) {
-      if (!u?.isDead) continue;
-      const view = this._units.get(u.uniqueID);
-      if (!view || view.visible === false) continue;
-      view.hideIntention();
-      view.hideStatus();
-      if (u.reviving) {
-        // 假死稳态：落到 82° 倒地留尸（跳段/中途接入端与实时端同一稳态语言）
-        view.billboard.rotation.x = -THREE.MathUtils.degToRad(82);
-        continue;
-      }
-      view.visible = false; // 稳态 = 焚毁演出终态（整体退场；reconcile 不重置 visible）
-      n++;
-    }
-    return n;
-  },
-  /**
-   * 入场稳态兜底：把「平躺等待立起拍」的新单位直接落到站立稳态。与 settleCorpses
-   * 同一用途——**中途接入/跳段的播放端**（幕间黑幕预载、观战重连）没有立起节拍，
-   * 不补的话新召单位会一直躺在地上。正常路径（立起拍随后就到）幂等无事发生。
-   * @returns 本次落稳态的单位数
-   */
-  settleSpawns() {
-    if (!this._spawnPending?.size) return 0;
-    let n = 0;
-    for (const id of this._spawnPending) {
-      const view = this._units.get(id);
-      if (view) { view.billboard.rotation.x = 0; n += 1; }
-    }
-    this._spawnPending.clear();
-    return n;
-  },
+  ...unitPresence,
   // 全 zone 对账（持久模型）：新卡建条目+建视图（各一次），zone 按快照刷新。
   // burnt zone 不参与——焚毁节拍销毁视图/出册后不再重生（未来"焚毁区捞回"机制
   // 到来时由其专属节拍重建）。快照各 zone 与 held 都没有的注册卡 = 上游丢节拍的

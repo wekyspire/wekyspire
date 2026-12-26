@@ -2,12 +2,16 @@
 //   浏览器读档（shell/runController）与 headless 工具（tools/session/engine）共用同一份，
 //   两边的读档语义不会漂移。
 //
-// 语义：存档 = 检查点。**真实档**落盘只在 prep，恢复后必处 prep；**调试档**（造档工具产出 /
-// 面板导出）要能从"房内 / 进阶中"接着跑，故额外恢复 gameStage/currentRoom/roomData/encounter。
+// 正式档只在层首和终局落盘。已结束的局只回看战绩。调试档还可从房间现场接着跑。
 import { advanceFloor, buildRoomTable, ensureEncounter } from './runFlow.js';
 import { cloneModifiers } from '../skills/cardModifiers.js';
 
 export function restoreRunFromSave(run, save) {
+  // 已经结束的局只供回看战绩。保留旧版通关时的塔高，避免误判成半途收剑。
+  const ended = save.gameStage === 'end' && ['victory', 'defeat'].includes(save.result);
+  if (ended && Number.isInteger(save.totalFloors) && save.totalFloors > 0) {
+    run.totalFloors = Math.min(run.totalFloors, save.totalFloors);
+  }
   // 首章旧档只记录了前 18 层。保留已掷出的房型，其余按同一派生流续上。
   run.roomTable = buildRoomTable(run.seed, run.totalFloors);
   if (save.roomTable) {
@@ -68,13 +72,16 @@ export function restoreRunFromSave(run, save) {
       ? { ...save.bank.pendingRoll, options: [...(save.bank.pendingRoll.options ?? [])] } : null,
   } : null;
   run.pendingDebuffs = (save.pendingDebuffs ?? []).map(d => ({ ...d }));
+  run.pendingManaBonus = save.pendingManaBonus ?? 0;
   // 战绩统计：旧档无此字段 → 保留 createRunState 的零值（runStats.ensureStats 兜底）
   if (save.stats) run.stats = { kills: { ...save.stats.kills }, goldEarned: save.stats.goldEarned ?? 0 };
-  // 调试档的现场恢复（**仅 debugMode 档**）：真实存档语义 = 检查点，恒在 prep 恢复；
-  // 调试档（造档工具产出 / 面板导出）要能从"房内 / 进阶中"直接接着跑，否则复现 bug
-  // 还得手动点进房间。非 prep 阶段一律按"落到本层 prep"归一 —— 战斗本身不入档
-  // （battle 由 floor+seed 可重导），故 battle 阶段也回退到 prep。
-  if (save.debugMode) {
+  // 战斗本身不入档。未结局的普通存档回到本层准备，调试档另支持房间现场。
+  if (ended) {
+    run.floor = floor;
+    run.gameStage = 'end';
+    run.result = save.result;
+    run.encounter = null;
+  } else if (save.debugMode) {
     run.floor = floor;
     run.encounter = save.encounter ? [...save.encounter] : run.encounter;
     if (save.gameStage === 'room' && save.currentRoom) {
@@ -84,7 +91,7 @@ export function restoreRunFromSave(run, save) {
       // 楼层表是 kind 语义（进房现场由表 + currentRoom 共同表达）；
       // 表不向房内现场对齐（currentRoom ≠ kind，覆写会写坏表）。
     } else {
-      run.gameStage = save.gameStage === 'end' ? 'end' : 'prep';
+      run.gameStage = 'prep';
       run.currentRoom = null;
       run.roomData = null;
       run.result = save.result ?? null;

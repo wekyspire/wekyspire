@@ -13,6 +13,7 @@ export function ensureStats(run) {
 export function recordKills(run, enemies) {
   const s = ensureStats(run);
   for (const u of enemies ?? []) {
+    if (u?.retired) continue; // 自行散架交班的守关者并非玩家击败
     const id = u?.defId;
     if (id) s.kills[id] = (s.kills[id] ?? 0) + 1;
   }

@@ -15,7 +15,7 @@
 import * as THREE from 'three';
 import gsap from 'gsap';
 import { chapterOf, chapterStart, chapterLength, kindStaticOf, TOWER_TOTAL_FLOORS } from '../../core/run/towerLayout.js';
-import { KIND_SEMANTICS, kindGlyphTexture, KIND_GLYPH_WU } from './kindGlyphs.js';
+import { KIND_SEMANTICS, kindGlyphTexture, KIND_GLYPH_WU, floorGlyphKind } from './kindGlyphs.js';
 import { UI_FONT, UI_FONT_BODY } from '../richtext/uiFont.js';
 import { lerp } from 'three/src/math/MathUtils.js';
 
@@ -63,6 +63,7 @@ export class TowerRulerObject extends THREE.Group {
     this._pickIds = [];
     this._floor = 1;
     this._total = TOWER_TOTAL_FLOORS;
+    this._storyMode = false;
     this._chapter = -1;           // 当前章（0 起；变章重建刻度）
     this._ticks = [];             // { mesh, hit, glyph, floor, baseLen, len, zoom, bright, brightT, op }
     this._chapterMark = null;     // 章号小标（mesh + mat；随滚动逐帧对位）
@@ -89,7 +90,15 @@ export class TowerRulerObject extends THREE.Group {
   }
 
   /** 该层 kind：恒读静态编排（事件层掷取结果不在路径图上显示）。 */
-  _kindOf(f) { return kindStaticOf(f); }
+  _kindOf(f) {
+    return floorGlyphKind(kindStaticOf(f), { floor: f, totalFloors: this._total, storyMode: this._storyMode });
+  }
+
+  setStoryMode(storyMode) {
+    if (this._storyMode === !!storyMode) return;
+    this._storyMode = !!storyMode;
+    if (this._ticks.length) this._build();
+  }
 
   /** 本章楼层区间 [lo, hi]（末章可能不满一章；章长由 towerLayout 定）。 */
   _chapterRange() {
@@ -210,9 +219,10 @@ export class TowerRulerObject extends THREE.Group {
    */
   setFloor(floor, totalFloors, { animate = false, defer = false } = {}) {
     floor = Math.max(1, floor ?? 1);
-    if (totalFloors && totalFloors !== this._total) this._total = totalFloors;
+    const resized = totalFloors && totalFloors !== this._total;
+    if (resized) this._total = totalFloors;
     const ch = chapterOf(floor);
-    if (ch !== this._chapter || !this._ticks.length) {
+    if (resized || ch !== this._chapter || !this._ticks.length) {
       this._chapter = ch;
       this._build();
       if (!defer) {

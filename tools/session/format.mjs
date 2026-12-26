@@ -4,6 +4,7 @@ import { canUseSkill, makeSkillCtx } from '../../src/core/skills/helpers.js';
 import { getSkillDefinition } from '../../src/core/skills/registry.js';
 import { getEffectDefinition } from '../../src/core/effects/registry.js';
 import { getRelicDefinition } from '../../src/core/relics/registry.js';
+import { attackNumbers } from '../../src/core/intentKinds.js';
 import { modsOf, getCardModifier, hasCardModifierDef } from '../../src/core/skills/cardModifiers.js';
 
 // 富文本 → 纯文本：/effect{x}|/named{x} 保留内文；/card{id} 解析为卡名（渲染层同款语义）
@@ -38,10 +39,11 @@ export const intentText = (u) => {
   const kind = (it.kinds ?? []).map(k => ({
     attack: '攻击', heavy: '重击', execute: '处决', fixedAttack: '固定伤害攻击',
     defend: '防御', buff: '强化', strongBuff: '强大强化', debuff: '削弱', strongDebuff: '强大削弱',
-    summon: '召唤', unknown: '未知', stun: '晕眩',
+    summon: '召唤', unknown: '未知', stun: '晕眩', idle: '停手',
   }[k] ?? k)).join('+');
   // 多段攻击附总额——「攻击 9×2」要自己心算 18 是血线误判源
-  const dmg = it.damage ? ` ${it.damage}${it.hits > 1 ? `×${it.hits}（共${it.damage * it.hits}）` : ''}` : '';
+  const total = it.damage * (it.hits ?? 1) + (it.followUp ?? 0);
+  const dmg = it.damage == null ? '' : ` ${attackNumbers(it)}${it.hits > 1 || it.followUp != null ? `（共${total}）` : ''}`;
   return kind + dmg + (it.note ? `（${it.note}）` : '');
 };
 
@@ -124,11 +126,15 @@ const EFFECT_TEXT = {
   manaBonus: (e) => `下场战斗开局魏启 +${e.amount}`,
   relic: (e) => `获得遗物 ${e.name ?? e.relicId}`,
   card: (e) => `获得卡牌 ${e.name ?? e.defId}`,
+  upgrade: (e) => `晋升 ${e.name}`,
+  cardMod: (e) => `卡牌修正 ${e.name}`,
 };
 
 export function eventResultText(r) {
   const bits = (r.effects ?? []).map(e => (EFFECT_TEXT[e.kind] ? EFFECT_TEXT[e.kind](e) : e.kind));
   if (r.outcome?.battle) bits.push('进入战斗');
+  else if (r.outcome?.event) bits.push('本层还有后续事件');
+  else if (r.outcome?.victory) bits.push('前三章胜利结算');
   else if (r.outcome?.room === 'shop') bits.push('本层变成商店');
   else if (r.outcome?.room === 'campRest') bits.push('本层变成篝火营地');
   else if (r.outcome?.room) bits.push(`本层变成${r.outcome.room}`);

@@ -147,6 +147,7 @@ registerEnemy({
           if (e.effectId !== 'examWall' || unit.examIndex === 2) effect(c, unit, e.effectId, -e.stacks, hit);
         }
         if (unit.examIndex === 2) counter(c, unit, hit);
+        c.presenter?.playScript?.({ script: 'bosses/exam', unit: unit.uniqueID, phase: unit.examIndex });
       },
     });
   },
@@ -164,6 +165,7 @@ registerEnemy({
     const exam = EXAMS[unit.examIndex ?? 0];
     const beat = currentBeat(unit);
     const note = beat.junk ? `洗入${beat.junk}张杂念，自身闪避1、力量2` : beat.note;
-    return forecast(unit, beat, `${exam.name}，${note}` + (unit.examCounter ? `（反制招式「${unit.examCounter}」）` : ''));
+    const intent = forecast(unit, beat, `${exam.name}，${note}` + (unit.examCounter ? `（反制招式「${unit.examCounter}」）` : ''));
+    return { ...intent, fx: ['mind', 'body', 'one'][unit.examIndex ?? 0] };
   },
 });

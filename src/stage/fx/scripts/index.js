@@ -31,6 +31,7 @@ import { registerCorruptSourceScripts } from './bosses/corruptSource.js';
 import { registerEnemyActScript } from './enemyAct.js';
 import { registerChapter1EnemyFx } from './enemies/chapter1.js';
 import { registerChapter2EnemyFx } from './enemies/chapter2.js';
+import { registerChapterActs } from './enemies/chapterActs.js';
 
 const REG = new Map();
 
@@ -51,3 +52,4 @@ registerCorruptSourceScripts(registerScript);
 registerEnemyActScript(registerScript);
 registerChapter1EnemyFx(); // 章1 小怪逐敌演出（act 起手/命中主题/死亡覆写注册）
 registerChapter2EnemyFx(); // 章2 小怪逐敌演出（南孚宫）
+registerChapterActs(registerScript);

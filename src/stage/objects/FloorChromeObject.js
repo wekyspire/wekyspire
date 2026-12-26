@@ -142,7 +142,7 @@ export class FloorChromeObject extends THREE.Group {
     const pass = (fill) => {
       g.font = `${unitPx}px ${UI_FONT}`;
       if (fill) g.fillStyle = unitInk; else { g.strokeStyle = outline; g.lineWidth = 5; }
-      fill ? g.fillText('第', pad, baseline) : g.strokeText('层', pad , baseline);
+      fill ? g.fillText('第', pad, baseline) : g.strokeText('第', pad, baseline);
       g.font = `${numPx}px ${UI_FONT}`;
       if (fill) g.fillStyle = ink; else { g.strokeStyle = outline; g.lineWidth = 7; }
       fill ? g.fillText(numeral, pad + unitW + gap, baseline) : g.strokeText(numeral, pad + unitW + gap, baseline);

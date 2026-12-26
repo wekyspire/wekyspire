@@ -374,7 +374,7 @@ function renderRoomGurpas(S, L) {
 function renderRoomEvent(S, L) {
   const v = eventView(S.run);
   L.push(`事件房「${v.name}」→ act choose <#> 选定选项 ｜ act play = 直接选 [1] ｜ act skip 不触发离开`);
-  v.choices.forEach((c, i) => L.push(`  [${i + 1}] ${c.label}${c.hint ? '——' + c.hint : ''} (id:${c.id})`));
+  v.choices.forEach((c, i) => L.push(`  [${i + 1}] ${c.disabled ? '（不可选）' : ''}${c.label}${c.hint ? '——' + c.hint : ''} (id:${c.id})`));
 }
 
 function renderAscension(S, L) {

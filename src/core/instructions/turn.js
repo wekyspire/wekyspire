@@ -101,7 +101,8 @@ export class PlayerTurnInstruction extends BattleInstruction {
         // 首回合不抽牌：起手牌由 PreBattle 的 initialDraw 发放
         if (ctx.battleState.turn.count > 1) {
           const d = ctx.battleState.debuffs;
-          const penalty = ctx.battleState.turn.count <= d.drawPenaltyTurns ? 1 : 0;
+          // 这是剩余次数，回合末已经递减。监察在敌方行动时施加，下一回合立即生效。
+          const penalty = d.drawPenaltyTurns > 0 ? 1 : 0;
           // 抽到**手牌容量**（加权口径，两级手牌制）：留手 = 放弃等额新牌，
           // 囤牌自动被课税。config.drawPerTurn 是"每回合抽牌数上限"调参旋钮——
           // 99 ≈ 必抽满，调小则每回合最多抽 N 张
@@ -119,6 +120,8 @@ export class PlayerTurnInstruction extends BattleInstruction {
         }
         return false;
       case 3:
+        // 起手补牌、弃牌和额外回合会改变按留牌或本回合出牌数计算的意图。
+        refreshIntentions(ctx);
         if (this._stunned) return false;   // 晕眩：跳过行动段（P5 咏唱/P7 盟友/P8 照常）
         if (this.endRequested) return false;
         return WAIT;
@@ -179,6 +182,8 @@ export class EnemyTurnInstruction extends BattleInstruction {
         ctx.kernel.submitInstruction(new EnemyTurnStartInstruction(), this);
         return false;
       case 1:
+        // 短暂牌、尾弃、复苏与回合初持续伤害都可能改招。起手演出也读这次刷新。
+        refreshIntentions(ctx);
         // 快照里的单位此刻可能已死（回合开始效果的极端情况）——行动前再验活
         for (const e of this._actors) {
           if (e.isDead()) continue;

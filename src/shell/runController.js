@@ -23,7 +23,7 @@ import { preloadBattleArt } from '../stage/art/preload.js';
 import { beginTraining, trainUpgradeStart, trainUpgrade, trainDrawChoices, trainUpgradeModes } from '../core/run/rooms/training.js';
 import { campRest, campRecoverRemi, campLocked as campGateLocked } from '../core/run/rooms/camp.js';
 import { createRunContext } from '../core/run/runContext.js';
-import { playMusic, stopMusic, duckWind, playRoomAmbience, stopAmbience, stopAmbienceLayer, duckAmbienceLayer } from './audio.js';
+import { playMusic, stopMusic, duckWind, mixTowerWind, playRoomAmbience, stopAmbience, stopAmbienceLayer, duckAmbienceLayer } from './audio.js';
 import { createRunPresenter } from './runPresenter.js';
 import { ascensionReady } from '../core/run/ascension.js';
 import { equipRelic, unequipRelic, prepUseRelic, refreshRunModifiers } from '../core/run/prep.js';
@@ -418,6 +418,7 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
       // 也走这里：升层可能发生在幕间内部（onChoice 同步结算），爬升的排期点统一放在
       // 各条「揭幕回塔楼」的节拍上（1 层事件房升 2 层没有爬升）。
       arriveMapFloor: () => arriveMapFloor(),
+      playReplyFlight: (kind) => mapStage?.playReplyFlight?.(kind),
       exitSceneAfterCutscene: (fn) => exitSceneAfterCutscene(fn),
       // 事件结局出口：挑战选打 → completeRoom（room→battle）在战斗切幕的
       // 黑幕中点落（beforeSwap），一拍直达战斗台不回塔楼；购物选店 → completeRoom
@@ -579,7 +580,7 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
         // 房间种子 = 战斗种子 + 层号派生：同层同种子恒定同布局，重打同层房间不变
         battleStage = new BattleStage({
           bridge, stageManager, displayModel, scene: sceneId, sceneSeed: `${seed}:room:${run.floor}`,
-          roomOverride,
+          roomOverride: { ...roomOverride, towerFloor: run.floor },
         });
         // 战后奖励面板落在战斗舞台上：意图出口与塔楼层同一套
         battleStage.setPanelIntentHandler(dispatchPanelIntent);
@@ -725,10 +726,16 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
       .map(([defId, count]) => ({ name: getEnemyDefinition(defId)?.name ?? defId, count }));
     kills.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh'));
     const victory = run.result === 'victory';
+    const stoppedAtClouds = victory && run.floor < run.totalFloors;
     return {
       result: run.result,
-      title: victory ? (run.totalFloors === FIRST_CHAPTER_FLOORS ? '第一章 完' : '登顶成功') : '倒在了塔中',
-      subtitle: victory ? `通关全塔 ${run.totalFloors} 层` : `止步于第 ${run.floor} 层（共 ${run.totalFloors} 层）`,
+      floor: Math.min(run.floor, run.totalFloors), totalFloors: run.totalFloors,
+      stoppedAtClouds, carriesLetter: !!run.eventFlags?.cloudLetter,
+      weatherEntry: run.eventFlags?.weatherEntry ?? null,
+      title: !victory ? '倒在了塔中' : stoppedAtClouds ? '越过云海'
+        : run.totalFloors === FIRST_CHAPTER_FLOORS ? '第一章 完' : '登顶成功',
+      subtitle: !victory ? `止步于第 ${run.floor} 层（共 ${run.totalFloors} 层）`
+        : stoppedAtClouds ? `前三章通关 · 第 ${run.floor} 层` : `通关全塔 ${run.totalFloors} 层`,
       kills,
       deckCount: run.player.deck.length,
       goldEarned: run.stats?.goldEarned ?? 0,
@@ -753,6 +760,7 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
       roomStage?.dispose(); roomStage = null;
       endStage = markRaw(new EndStage({
         view: endViewOf(),
+        onWeather: mixTowerWind,
         onAction: (action) => { if (action === 'restart') onRestart?.(); },
       }));
       endStage.attachInput({ stageManager, bus: animBus });
@@ -821,6 +829,7 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
       roomStage = markRaw(new RoomStage({
         recipe,
         seed: `${seed}:rest:${run.floor}`,
+        floor: run.floor,
         stageManager,
         bus: animBus,
         snap: panelSnapshot(run, panelExtras()),

@@ -44,30 +44,29 @@ const RT_SCALE = 0.25;          // 云 RT 1/4 分辨率（省性能 + blur 降�
 const CORNER_NDC = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
 const PI = 3.141592653589793;
 
-// ---- 分章观感预设（TOWER.md 四阶段）----
-// 云板几何对齐塔楼（章 1 Boss 17 层前恰在云外、19-54 层云中、55 层起云上）：
-// 层 f 相机锚 y = -58.5+(f-0.5)×7 → 17 层 57 / 19 层 71 / 53 层 309 / 55 层 323。
-// base 60 = 17 层上方 3 / 19 层下方 11；top 314 = 53 层上方 5 / 55 层下方 9。
-// ch1 = 一章塔外·云底仰视；ch2 = 二/三章·云中。towerWilderness.setStormLevel 按层
-// 在两套之间插值（爬升跨章连续渐变）；三/四章云观感待美术 pass 后在此追加。
-// haze 语义 = 云雾等效密度（march 侧与场景 FogExp2 同为平方指数 ramp）：ch1 取
-// 0.005 → 云堤在 t0≈350 全融、头顶（t0≈73）仅 ~13% 融——远处云与地面在全雾距离
-// 处同步抹平（远云/天暗成雾色消接缝）。
-// underShade = 相机在云板下时的云体压暗系数（一章云底仰视暗一点，云底背光）。
+// 云底在十七层头顶，五十四层就能探出云顶。从宫殿的急风到遗迹的厚雾，
+// 改变侵蚀、透射与速度，不改噪声格长，爬升时云团在同一处连续变化。
+const cloudBase = {
+  base: 60, top: 314, scale: 47, coverage: 0.81, density: 0.12,
+  stepSize: 8, steps: 28, haze: 0.002, underShade: 0.76, opacity: 0.48,
+  windX: -1.4, windZ: -0.55, sun: 0.33,
+  detailAmt: 0.53, detailFreq: 0.19, warpAmt: 11, warpFreq: 0.039,
+  gustBoost: 1.35, innerStep: 0.49, nearFadeStart: 6, nearFadeEnd: 45, nearFadeAmt: 0.22,
+};
 export const CLOUD_PRESETS = {
-  ch1: {
-    base: 60, top: 314, scale: 69, coverage: 0.83, density: 0.15,
-    stepSize: 7, steps: 32, haze: 0.005, underShade: 0.78,
-    windX: -2.5, windZ: 2.5, sun: 1.3,
-    detailAmt: 0.5, detailFreq: 0.2, warpAmt: 18, warpFreq: 0.032,
-    gustBoost: 2.3, innerStep: 0.55, nearFadeStart: 6, nearFadeEnd: 45, nearFadeAmt: 0.35,
-  },
+  ch1: cloudBase,
   ch2: {
-    base: 60, top: 314, scale: 82, coverage: 0.77, density: 0.15,
-    stepSize: 7, steps: 32, haze: 0.005, underShade: 1,
-    windX: -1.5, windZ: 0, sun: 1.3,
-    detailAmt: 0.85, detailFreq: 0.31, warpAmt: 18, warpFreq: 0.032,
-    gustBoost: 3.5, innerStep: 0.25, nearFadeStart: 0, nearFadeEnd: 35, nearFadeAmt: 0.1,
+    ...cloudBase, density: 0.082, coverage: 0.79, detailAmt: 0.65, warpAmt: 15, opacity: 0.62,
+    windX: -4.3, windZ: -2.7, gustBoost: 1.63, innerStep: 0.39, sun: 0.23,
+  },
+  ch3: {
+    ...cloudBase, density: 0.114, coverage: 0.84, detailAmt: 0.57, warpAmt: 12, opacity: 0.71,
+    windX: -1.4, windZ: -0.4, gustBoost: 1.47, innerStep: 0.31, sun: 0.30,
+    nearFadeStart: 2, nearFadeEnd: 40, nearFadeAmt: 0.18,
+  },
+  ch4: {
+    ...cloudBase, density: 0.082, coverage: 0.78, detailAmt: 0.59, warpAmt: 8, opacity: 0.57,
+    windX: -0.36, windZ: -0.19, sun: 0.44, haze: 0.00085, steps: 22,
   },
 };
 
@@ -83,34 +82,30 @@ const texA = (u, q, cell) => texture3D(u.uNoise, q.div(cell.mul(CLOUD_NOISE_CELL
 // 云密度场：2 倍频 worley（细层以 0.35 倍风速漂移 → 层间剪切=滚动感）+ 垂直剖面
 // （云底平齐、中段最厚、顶缘碎散）。返回 >0 的"过门槛密度"，0 = 空气。
 // 注意：调用方先把采样点经 warpOffset 域扭曲——本函数只管 base 形状。
-const tcCloudField = Fn(([u, p]) => {
-  const adv = vec3(u.uCloudWind.x, 0.0, u.uCloudWind.y).mul(u.uCloudTime);
-  const q = p.add(adv);
-  const w = texR(u, q, u.uCloudScale).mul(0.62)
-    .add(texR(u,
-      q.mul(2.6).add(vec3(31.7, 11.3, 7.7))
-        .add(vec3(u.uCloudWind.x, 0.0, u.uCloudWind.y).mul(u.uCloudTime).mul(-0.65)),
-      u.uCloudScale).mul(0.38));
+const cloudProfile = (u, p) => {
   const hr = clamp(p.y.sub(u.uCloudBase).div(max(1.0, u.uCloudTop.sub(u.uCloudBase))), 0.0, 1.0);
-  const profile = smoothstep(0.0, 0.16, hr).mul(oneMinus(smoothstep(0.68, 1.0, hr)));
-  return max(w.mul(profile).sub(oneMinus(u.uCoverage)), 0.0);
+  return smoothstep(0.0, 0.055, hr).mul(oneMinus(smoothstep(0.926, 1.0, hr)));
+};
+const tcCloudField = Fn(([u, p]) => {
+  const q = p.add(u.uDrift);
+  const w = texR(u, q, u.uCloudScale).mul(0.62)
+    .add(texR(u, q.mul(2.6).add(vec3(31.7, 11.3, 7.7)).sub(u.uDrift.mul(0.65)), u.uCloudScale).mul(0.38));
+  return max(w.mul(cloudProfile(u, p)).sub(oneMinus(u.uCoverage)), 0.0);
 });
 
 // 细节侵蚀场：**perlin(B) + worley(G)**，独立于主场的更快随风 advect——
 // 高频絮条以错速扫过云体 → 云内视角读作薄纱掠面。
 // gust = 云内阵风倍率（穿参）。
-const tcDetailField = Fn(([u, p, gust]) => {
-  const q = p.add(vec3(u.uCloudWind.x, 0.0, u.uCloudWind.y)
-    .mul(u.uCloudTime.mul(1.45).mul(gust))).mul(u.uDetailFreq);
+const tcDetailField = Fn(([u, p]) => {
+  const q = p.add(u.uTurbulence.mul(1.45)).mul(u.uDetailFreq);
   return texB(u, q).mul(0.62)
     .add(texG(u, q.add(vec3(11.3, 5.1, 8.7)), float(1.35)).mul(0.38));
 });
 
 // 独立随风 offset 场：**perlin(B) + worley(A)**——主场采样点被它水平推着走。
 // 云内视角 gust 加速 → 阵风脉冲 + 薄纱层掠过的大风感；warpOffset 的 y 分量为 0（风是水平的）。
-const tcWarpOffset = Fn(([u, p, gust]) => {
-  const q = p.add(vec3(u.uCloudWind.x, 0.0, u.uCloudWind.y)
-    .mul(u.uCloudTime.mul(0.85).mul(gust))).mul(u.uWarpFreq);
+const tcWarpOffset = Fn(([u, p]) => {
+  const q = p.add(u.uTurbulence.mul(0.85)).mul(u.uWarpFreq);
   const wx = texB(u, q).sub(0.5);
   const wz = texB(u, q.add(vec3(23.7, 11.9, 5.3))).sub(0.5);
   const gustPulse = texA(u, q.mul(0.73).add(vec3(3.1, 17.3, 9.7)), float(1.21)).sub(0.55); // 阵风脉冲通道
@@ -128,11 +123,8 @@ const tcHgPhase = Fn(([c, g]) => {
 // 光 march 用的密度场 lite 版：单倍频 worley + 剖面（烘焙后 = 1 次纹理采样）。
 // 完整场的 warp/detail 对遮蔽贡献是二阶的，不采。
 const tcCloudDensityLite = Fn(([u, p]) => {
-  const adv = vec3(u.uCloudWind.x, 0.0, u.uCloudWind.y).mul(u.uCloudTime);
-  const w = texR(u, p.add(adv), u.uCloudScale);
-  const hr = clamp(p.y.sub(u.uCloudBase).div(max(1.0, u.uCloudTop.sub(u.uCloudBase))), 0.0, 1.0);
-  const profile = smoothstep(0.0, 0.16, hr).mul(oneMinus(smoothstep(0.68, 1.0, hr)));
-  return max(w.mul(profile).sub(oneMinus(u.uCoverage)), 0.0);
+  const w = texR(u, p.add(u.uDrift), u.uCloudScale);
+  return max(w.mul(cloudProfile(u, p)).sub(oneMinus(u.uCoverage)), 0.0);
 });
 
 // 光 march（点光）：朝灯 4 步粗采样密度场，返回光学深度（未乘消光系数）。
@@ -195,7 +187,7 @@ const tcMarch = Fn(([u]) => {
     });
   });
 
-  If(hit, () => {
+  If(hit.and(t0v.lessThan(295)), () => {
     // 场景几何沿射线的距离：深度纹理线性化（three packing 同式）→ 视距 → 除以视线
     // 方向的 -z 分量得到欧氏 t。天空像素深度=1 → 距离=far（不截断）。
     // 深度 = 本后端渲出的 RT → 采样走 passUV（铁律⑦；vRay 插值是 NDC 朝向，保持 vUv）
@@ -213,7 +205,6 @@ const tcMarch = Fn(([u]) => {
       const inside = select(
         u.uCamPos.y.greaterThan(u.uCloudBase).and(u.uCamPos.y.lessThan(u.uCloudTop)),
         1.0, 0.0);
-      const gust = mix(1.0, u.uGustBoost, inside);
       // 云内步长收紧：近场细节更密；密度积分/抖动/截断同用有效步长
       const effStep = u.uStepSize.mul(mix(1.0, u.uInnerStepScale, inside));
       t1v.assign(min(t1v, t0v.add(effStep.mul(40.0 * 8.0)))); // 掠射射线距离截断（步数上限兜底）
@@ -231,12 +222,12 @@ const tcMarch = Fn(([u]) => {
           .or(t.greaterThanEqual(t1v))
           .or(T.lessThan(0.02)), () => { Break(); });
         const p = u.uCamPos.add(rd.mul(t));
-        const pw = p.add(tcWarpOffset(u, p, gust));    // 独立随风 offset 场推着主场走
+        const pw = p.add(tcWarpOffset(u, p));
         const df = tcCloudField(u, pw);
         If(df.greaterThan(0.001), () => {
           // 细节侵蚀：高频 perlin+worley 从云体上"啃"出絮条——边缘（d 小）啃得多、
           // 核心保留，薄纱即侵蚀殆尽的残絮（advect 错速独立扫动）
-          const det = tcDetailField(u, p, gust);
+          const det = tcDetailField(u, p);
           const eroded = max(df.sub(det.mul(u.uDetailAmt).mul(oneMinus(min(df.mul(2.4), 1.0)))), 0.0);
           If(eroded.greaterThan(0.001), () => {
             const depthT = clamp(p.y.sub(u.uCloudBase)
@@ -254,7 +245,8 @@ const tcMarch = Fn(([u]) => {
             const toL = u.uLanternPos.sub(p);
             const distL = length(toL);
             const atten = u.uLanternIntensity.div(float(1.0).add(distL.mul(distL).mul(0.02)));
-            If(atten.greaterThan(0.002), () => {
+            c.addAssign(u.uFlash.mul(lit));
+            If(atten.greaterThan(0.005).and(distL.lessThan(20)), () => {
               const L = toL.div(max(distL, 1e-3));
               const od = tcLightMarch(u, p, L, distL).mul(u.uDensity).mul(densityScale);
               c.addAssign(u.uLanternColor.mul(atten).mul(tcMultiscatter(od, dot(rd, L))));
@@ -280,7 +272,10 @@ const tcMarch = Fn(([u]) => {
       // 云下仰视压暗：跨云底 smooth 过渡（爬升穿板不瞬跳），只压云体散射、融雾色不动
       const under = mix(u.uUnderShade, 1.0,
         smoothstep(u.uCloudBase.sub(10.0), u.uCloudBase.add(4.0), u.uCamPos.y));
-      outc.assign(vec4(mix(acc.mul(under), u.uFogColor.mul(oneMinus(T)), farF), oneMinus(T)));
+      // 远景交给画出的云海，掠过云顶或云底时不把远裁切面显示成水平硬边。
+      const range = oneMinus(smoothstep(65, 295, t0v));
+      const veil = u.uOpacity.mul(range).mul(mix(0.61, 1, smoothstep(30, 74, tScene)));
+      outc.assign(vec4(mix(acc.mul(under), u.uFogColor.mul(oneMinus(T)), farF), oneMinus(T)).mul(veil));
     });
   });
   return outc;
@@ -328,7 +323,7 @@ export function buildTowerClouds({
 } = {}) {
   // ---- 调参位（gallery / knob 实时改；运行期直接改 uniforms 的 .value）----
   // 观感初值 = ch1 预设（一章塔外）；游戏内由 towerWilderness.setStormLevel 按层
-  // 在 ch1/ch2 之间插值覆写。测试点光默认熄灭（正式塔灯由 stage pass-in）。
+  // 对四章预设插值。测试点光默认熄灭，实机由塔上的挂灯照亮浮云。
   const params = {
     ...CLOUD_PRESETS.ch1,
     lanternDist: 24,      // 灯距相机（世界单位，沿视线前方）
@@ -347,12 +342,12 @@ export function buildTowerClouds({
     uniforms.uStepSize.value = params.stepSize;
     uniforms.uMaxSteps.value = params.steps;
     uniforms.uHaze.value = params.haze;
+    uniforms.uOpacity.value = params.opacity;
     uniforms.uSunAmt.value = params.sun;
     uniforms.uDetailAmt.value = params.detailAmt;
     uniforms.uDetailFreq.value = params.detailFreq;
     uniforms.uWarpAmt.value = params.warpAmt;
     uniforms.uWarpFreq.value = params.warpFreq;
-    uniforms.uGustBoost.value = params.gustBoost;
     uniforms.uInnerStepScale.value = params.innerStep;
     uniforms.uLanternColor.value.setHex(params.lanternColor);
     uniforms.uNearFadeStart.value = params.nearFadeStart;
@@ -373,6 +368,7 @@ export function buildTowerClouds({
   // 烘焙云噪声（cloudNoise.js）：先建空 3D 纹理（全 0 = 暂时无云），烘焙完成
   // 就地填数 + needsUpdate 重传（同实例换内容，链不重编）；烘焙在启动期完成，
   // 实践中无云窗口不可见。
+  let disposed = false;
   const noiseTex = new THREE.Data3DTexture(
     new Uint8Array(CLOUD_NOISE_SIZE ** 3 * 4), CLOUD_NOISE_SIZE, CLOUD_NOISE_SIZE, CLOUD_NOISE_SIZE);
   noiseTex.minFilter = THREE.LinearFilter;
@@ -383,6 +379,7 @@ export function buildTowerClouds({
     const ready = getCloudNoiseTexture();
     if (ready) noiseTex.image.data.set(ready.image.data);
     else getCloudNoiseTextureAsync().then((tex) => {
+      if (disposed) return;
       noiseTex.image.data.set(tex.image.data);
       noiseTex.needsUpdate = true;
     });
@@ -393,12 +390,15 @@ export function buildTowerClouds({
   // ---- uniforms（TSL uniform 节点，运行期直推 .value）----
   const uniforms = {
     uCamPos: uniform(new THREE.Vector3()),
-    uCloudTime: uniform(0),
+    uDrift: uniform(new THREE.Vector3()),
+    uTurbulence: uniform(new THREE.Vector3()),
+    uFlash: uniform(new THREE.Color(0)),
     uCloudWind: uniform(new THREE.Vector2(params.windX, params.windZ)), // 风场 (x,z) 世界单位/秒
     uCloudBase: uniform(params.base),      // 云板底 y
     uCloudTop: uniform(params.top),        // 云板顶 y
     uCloudScale: uniform(params.scale),    // worley 基准频率
     uCoverage: uniform(params.coverage),   // 覆盖度 0..1（门槛越低云越满）
+    uOpacity: uniform(params.opacity),
     uDensity: uniform(params.density),     // 消光峰值（每单位）
     uStepSize: uniform(params.stepSize),   // raymarch 步长（世界单位）
     uMaxSteps: uniform(params.steps),      // 步数上限（调参位）
@@ -416,7 +416,6 @@ export function buildTowerClouds({
     uDetailFreq: uniform(params.detailFreq), // 细节场空间频率
     uWarpAmt: uniform(params.warpAmt),       // offset 场域扭曲幅度（世界单位）
     uWarpFreq: uniform(params.warpFreq),     // offset 场频率
-    uGustBoost: uniform(params.gustBoost),   // 云内阵风倍率（相机在云内时 detail/warp advect 加速）
     uInnerStepScale: uniform(params.innerStep), // 云内步长收紧倍率（近场细节更密）
     // 场景深度（composeFrame 每帧接 rtScene 深度纹理与相机参数）
     uSceneDepth: tSceneDepth,
@@ -490,10 +489,10 @@ export function buildTowerClouds({
   }
 
   /** 三段管线（StageManager composeScene 钩子 / gallery 主循环调用）。 */
-  function composeFrame({ renderer, scene, camera }) {
+  function composeFrame({ renderer, scene, camera, lantern = null }) {
     ensureRTs(renderer);
     if (!rtScene) return;
-    // ① mesh pass：场景 → rtScene（linear + 深度；穹顶 renderOrder -10 作背景）
+    // ① mesh pass：场景 → rtScene（linear + 深度）
     renderer.setRenderTarget(rtScene);
     renderer.render(scene, camera);
     // ② 云 march：当前帧相机四角射线 + 场景深度 → rtCloud（1/4）
@@ -514,10 +513,17 @@ export function buildTowerClouds({
     const insideL = Math.min(1, Math.max(0, Math.min(
       (camera.position.y - (params.base - 8)) / 8,
       ((params.top + 8) - camera.position.y) / 8)));
-    uniforms.uLanternPos.value.copy(camera.position)
-      .addScaledVector(_fwd, params.lanternDist)
-      .addScaledVector(_UP, 2);
-    uniforms.uLanternIntensity.value = params.lanternIntensity * insideL;
+    if (lantern) {
+      uniforms.uLanternPos.value.copy(lantern.position);
+      uniforms.uLanternColor.value.copy(lantern.color);
+      uniforms.uLanternIntensity.value = 0.39 * lantern.intensity * insideL;
+    } else {
+      // 调参画廊没有实体挂灯。
+      uniforms.uLanternPos.value.copy(camera.position)
+        .addScaledVector(_fwd, params.lanternDist)
+        .addScaledVector(_UP, 2);
+      uniforms.uLanternIntensity.value = params.lanternIntensity * insideL;
+    }
     renderer.setRenderTarget(rtCloud);
     renderFullScreenPass(renderer, marchScene);
     // blur H：Cloud→Blur；blur V：Blur→Cloud（可分离两拍，半径 1.5 纹素 = 全屏 ~6px）
@@ -541,7 +547,17 @@ export function buildTowerClouds({
     params,
     uniforms,
     /** 时间步进（windy update 链）：噪音场 advect 的时钟。 */
-    update(dt) { uniforms.uCloudTime.value += dt; },
+    update(dt) {
+      // 积分位移。换章时风速变化不再乘上开局至今的整段时间。
+      const { x, y } = uniforms.uCloudWind.value;
+      const h = uniforms.uCamPos.value.y;
+      const inside = THREE.MathUtils.smoothstep(Math.min(h - params.base, params.top - h), -5, 8);
+      const gain = 1 + (params.gustBoost - 1) * inside;
+      const drift = uniforms.uDrift.value;
+      const turbulence = uniforms.uTurbulence.value;
+      drift.x += x * dt; drift.z += y * dt;
+      turbulence.x += x * dt * gain; turbulence.z += y * dt * gain;
+    },
     /** 云层光源方向（世界）。 */
     setSunDir(v) { uniforms.uSunDir.value.copy(v).normalize(); },
     /** 三段渲染管线（MapStage.composeScene / cloudGallery 主循环委托）。 */
@@ -553,6 +569,8 @@ export function buildTowerClouds({
       rtScene?.depthTexture?.dispose?.();
       rtScene?.dispose(); rtCloud?.dispose(); rtBlur?.dispose();
       rtScene = rtCloud = rtBlur = null;
+      disposed = true;
+      noiseTex.dispose();
       blackTex.dispose();
       disposeFullScreenPass(marchScene);
       disposeFullScreenPass(blurScene);

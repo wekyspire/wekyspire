@@ -15,7 +15,8 @@
 
 import '../../src/core/content/index.js'; // 触发登记（技能/敌人/遗物/效果/事件）
 import { RunDriver } from '../../src/core/run/runDriver.js';
-import { allSkills } from '../../src/core/skills/registry.js';
+import { allSkills, getSkillDefinition } from '../../src/core/skills/registry.js';
+import { canDumpCards } from '../../src/core/flow/battle.js';
 import { allEnemies } from '../../src/core/enemies/registry.js';
 import { canUseSkill } from '../../src/core/skills/helpers.js';
 
@@ -66,7 +67,7 @@ function randomDeck(rand) {
 // ---------- 不变量断言（每步结算后跑） ----------
 const ZONE_KEYS = ['hand', 'deck', 'burnt', 'pending'];
 
-function checkInvariants(battle, baseline, ctx) {
+function checkInvariants(battle, baseline) {
   const bs = battle.ctx.battleState;
   // ① zone 并集无重复 uniqueID（一张卡同时在两区 = 结构性 zone bug）
   const seen = new Set();
@@ -107,27 +108,29 @@ const cov = {
   turnsTotal: 0,
 };
 
-/** 战斗策略（每步被 RunDriver 调）：不变量夹断 + 简单 AI（贪心+怪招）。 */
+/** 战斗策略：攻击、随机牌、弃牌和攒牌过回合。 */
 function makePolicy(seed) {
   const rand = rng32(seed ^ 0xBEEF);
   return (battle) => {
     const bs = battle.ctx.battleState;
-    checkInvariants(battle, battle.__fuzzBaseline, { turn: bs.turn });
     const hand = bs.zones.hand;
     const usable = hand.filter(s => canUseSkill(battle.ctx, s));
     const r = rand();
-    if (usable.length === 0) return null;
-    if (r < 0.15) return null;                    // 怪招①：攒牌直接过（滚出长战斗）
+    if (!usable.length || r < 0.15) {
+      // 满手无法启动时也要能换牌；咏唱中的牌不能弃。
+      if (bs.zones.deck.length && (!usable.length || r < 0.04)) {
+        const dump = hand.filter(s => !s.isActivated).slice(0, 3).map(s => s.uniqueID);
+        if (canDumpCards(battle, dump)) return { dump };
+      }
+      return null;
+    }
     if (r < 0.45) {                               // 怪招②：随机打（含"坏牌"）
       const pick = usable[Math.floor(rand() * usable.length)];
       cov.cardsPlayed.set(pick.defId, (cov.cardsPlayed.get(pick.defId) ?? 0) + 1);
       return pick;
     }
     // 主策略：优先 AP/费用付得起的攻击牌（伤害推进局），否则任意可用
-    const attack = usable.find(s => {
-      const d = s.def ?? null;
-      return d?.damage != null || d?.id != null;
-    });
+    const attack = usable.find(s => getSkillDefinition(s.defId).targetMode === 'enemy');
     const pick = attack ?? usable[0];
     cov.cardsPlayed.set(pick.defId, (cov.cardsPlayed.get(pick.defId) ?? 0) + 1);
     return pick;
@@ -168,6 +171,19 @@ function scanEffects(battle) {
   }
 }
 
+function observer() {
+  let lastBattle, baseline;
+  return battle => {
+    if (battle !== lastBattle) {
+      lastBattle = battle;
+      baseline = countZones(battle);
+    }
+    checkInvariants(battle, baseline);
+    scanEffects(battle);
+    cov.turnsTotal = Math.max(cov.turnsTotal, battle.battleState.turn.count);
+  };
+}
+
 let failures = 0;
 const t0 = Date.now();
 for (let g = 0; g < GAMES; g++) {
@@ -178,23 +194,20 @@ for (let g = 0; g < GAMES; g++) {
       seed, totalFloors: FLOORS,
       deck: randomDeck(rand),
       battlePolicy: makePolicy(seed),
+      onBattleStep: observer(),
       onInput: randomInput(seed),
     });
     d.start();
-    // 基线在首场战斗开打后立一次（开局抽牌已完成）
-    let steps = 0;
-    while (!d.isFinished() && d.floor <= FLOORS && steps++ < 400) {
+    let steps = 0, previousBattle;
+    while (!d.isFinished() && d.floor <= FLOORS) {
+      if (++steps > 400) throw new Error(`流程超过 400 步（层 ${d.floor}，阶段 ${d.stage}）`);
       d.step();
-      if (d.lastBattle && d.lastBattle.__fuzzBaseline == null) {
-        d.lastBattle.__fuzzBaseline = countZones(d.lastBattle);
+      if (d.lastBattle && previousBattle !== d.lastBattle) {
+        previousBattle = d.lastBattle;
         // 每场战斗只记一次，按定义去重。遭遇描述符是逐层新对象，且可能已经指向下一层。
-        for (const { defId } of d.lastBattle.battleState.enemies) {
+        for (const defId of new Set(d.lastBattle.battleState.enemies.map(e => e.defId))) {
           cov.enemiesFought.set(defId, (cov.enemiesFought.get(defId) ?? 0) + 1);
         }
-      }
-      if (d.lastBattle) {
-        cov.turnsTotal = Math.max(cov.turnsTotal, d.lastBattle.ctx.battleState.turn.count);
-        if (d.run.gameStage !== 'battle') scanEffects(d.lastBattle);
       }
     }
   } catch (err) {

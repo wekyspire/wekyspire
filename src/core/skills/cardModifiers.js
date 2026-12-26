@@ -207,6 +207,14 @@ export function registerModifierHooks(ctx, sctx, inst) {
 
 // ---- 内建 modifier ----
 
+// 南孚宫的检票机只在这张牌上打孔。仍走「固有」词条和开局入手规则。
+registerCardModifier({
+  id: 'punched', name: '检票', icon: '◉', color: '#e3ae68',
+  patch: { keywords: { add: ['innate'] } },
+  describe: () => '这张牌获得固有，战斗开始时额外加入手牌。',
+  agent: () => '额外的起手牌，不占初始抽牌位。',
+});
+
 // 锁定（焚毁烙印）：回合结束时仍在手则被焚毁，
 // 打出/弃置即免除——**不拦出牌**。结算与清标由施加方（Boss/敌人的回合末订阅）负责。
 registerCardModifier({

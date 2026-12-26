@@ -1,11 +1,13 @@
-// 雪云陈列页（塔楼层大气渲染的浏览器视觉门）：
-// 完整 towerWilderness 环境（天空穹 + 雪云体积层 + 雪原 + 急迫斜雪）+ 自由相机，
-// 云下仰望 / 云内环视外望 / 云上俯瞰三预设（TOWER.md 四阶段相对关系）+ 调参 knob。
-// 纯 dev 工具，不进构建、不写测试。打开：npm run dev 后访问 /cloudGallery.html。
-
+// /cloudGallery.html?floor=47。复用实机的楼层外观、天气和射线步进，支持自由机位对照。
 import * as THREE from 'three';
 import { WebGPURenderer } from 'three/webgpu';
-import { buildTowerWilderness } from '../stage/scenes/towerWilderness.js';
+import { TOWER_TOTAL_FLOORS } from '../core/run/towerLayout.js';
+import { CAMERA_FOV } from '../stage/StageManager.js';
+import {
+  buildTowerWilderness, towerFacingY, towerCameraPose, towerStormLevel,
+  TOWER_X, TOWER_Z, TOWER_BASE_Y, TOWER_FLOOR_HEIGHT as GAP,
+} from '../stage/scenes/towerWilderness.js';
+import { buildTowerFacade } from '../stage/scenes/towerFacade.js';
 
 const params = new URLSearchParams(location.search);
 
@@ -20,7 +22,14 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 const scene = new THREE.Scene();
 window.__scene = scene; // 调试探针：隔离渲染诊断
 
-// 完整荒原环境（穹顶内嵌云层 RT pass，onBeforeRender 自动接本页相机/渲染器）
+const tower = new THREE.Group();
+tower.position.set(TOWER_X, TOWER_BASE_Y, TOWER_Z);
+tower.rotation.y = towerFacingY();
+scene.add(tower);
+const facade = buildTowerFacade(tower, GAP);
+const floorInput = document.getElementById('floor');
+floorInput.max = TOWER_TOTAL_FLOORS;
+let floor = 1;
 const wild = buildTowerWilderness();
 scene.add(wild.group);
 scene.fog = wild.fog;
@@ -28,7 +37,7 @@ window.__clouds = wild.clouds; // 控制台探针：clouds.params / syncParams()
 window.__wild = wild;          // 控制台探针：环境件（雾/雪盒/穹顶/灯）
 window.__renderer = renderer;  // 控制台探针：像素回读复渲染用
 
-const camera = new THREE.PerspectiveCamera(Number(params.get('fov')) || 40, 1, 0.1, 4000);
+const camera = new THREE.PerspectiveCamera(Number(params.get('fov')) || CAMERA_FOV, 1, 0.1, 2000);
 window.__camera = camera; // 控制台探针：像素回读复渲染用
 
 // ---- 自由轨道相机（roomGallery 同范式 + 高度自由：云层是"高度"的艺术）----
@@ -43,23 +52,25 @@ function applyCamera() {
   camera.lookAt(target);
   camera.updateProjectionMatrix();
 }
-const PRESETS = {
-  under:  { az: -0.59, el: -0.35, dist: 70,  target: [0, 4, 0] },   // 云下仰望（一阶段观感）
-  inside: { az: -0.4,  el: -0.05, dist: 40,  target: [0, 95, 0] },  // 云内环视（二三章，板 18..174）
-  above:  { az: -0.59, el: 0.55,  dist: 250, target: [0, 60, 0] },  // 云上俯瞰（四阶段）
-  tower:  { az: -0.59, el: -0.16, dist: 60,  target: [58, -30, -10] }, // 塔楼机位（取景参照）
-};
-function preset(name) {
-  const p = PRESETS[name];
-  if (!p) return;
-  orbit.az = p.az; orbit.el = p.el; orbit.dist = p.dist;
-  orbit.target.set(...p.target);
+function preset(value) {
+  floor = THREE.MathUtils.clamp(Math.round(value) || 1, 1, TOWER_TOTAL_FLOORS);
+  floorInput.value = floor;
+  document.getElementById('floor-value').textContent = String(floor);
+  const pose = towerCameraPose({ towerY: TOWER_BASE_Y + (floor - 0.5) * GAP });
+  const delta = pose.position.clone().sub(pose.lookAt);
+  orbit.target.copy(pose.lookAt);
+  orbit.dist = delta.length();
+  orbit.az = Math.atan2(delta.x, delta.z);
+  orbit.el = Math.asin(delta.y / orbit.dist);
+  wild.setStormLevel(towerStormLevel(floor), floor);
+  for (const refresh of controls) refresh();
   applyCamera();
 }
-document.getElementById('preset-under').onclick = () => preset('under');
-document.getElementById('preset-inside').onclick = () => preset('inside');
-document.getElementById('preset-above').onclick = () => preset('above');
-document.getElementById('preset-tower').onclick = () => preset('tower');
+floorInput.oninput = () => preset(Number(floorInput.value));
+for (const [key, f] of Object.entries({ under: 1, inside: 23, mist: 47, above: 65 })) {
+  document.getElementById('preset-' + key).onclick = () => preset(f);
+}
+document.getElementById('preset-tower').onclick = () => preset(floor);
 
 // ---- 拖拽/滚轮 ----
 let dragging = false;
@@ -83,7 +94,8 @@ canvas.addEventListener('wheel', (e) => {
 // ---- 调参 knob（直接落 clouds.params + syncParams / 雪花 uniforms）----
 const KNOBS = [
   ['coverage', '覆盖度', 0, 1, 0.01],
-  ['density', '消光密度', 0.1, 3, 0.05],
+  ['density', '消光密度', 0, 0.4, 0.001],
+  ['opacity', '云层不透明度', 0, 1, 0.01],
   ['scale', 'worley单元尺度', 20, 140, 1],
   ['stepSize', '步长', 2, 20, 0.5],
   ['steps', '步数上限', 8, 64, 1],
@@ -107,57 +119,36 @@ const KNOBS = [
 ];
 const knobs = document.getElementById('cloud-knobs');
 const state = { timeScale: 1 };
-for (const [key, label, min, max, step] of KNOBS) {
+const controls = [];
+function knob([key, label, min, max, step], get, set) {
   const row = document.createElement('label');
   const val = document.createElement('span');
   val.className = 'val';
-  row.append(`${label} `);
+  row.append(label + ' ');
   const input = document.createElement('input');
-  input.type = 'range';
-  input.min = min; input.max = max; input.step = step;
-  input.value = wild.clouds.params[key] ?? state[key] ?? 0;
-  val.textContent = ` ${input.value}`;
+  Object.assign(input, { type: 'range', min, max, step });
+  controls.push(() => { input.value = get(key); val.textContent = ' ' + input.value; });
   input.oninput = () => {
-    const v = Number(input.value);
-    val.textContent = ` ${v}`;
-    if (key === 'timeScale') state.timeScale = v;
-    else { wild.clouds.params[key] = v; wild.clouds.syncParams(); }
+    set(key, Number(input.value));
+    val.textContent = ' ' + input.value;
   };
   row.append(input, val);
   knobs.append(row);
 }
-// 雪花调参（速度感三件套）
-const SNOW_KNOBS = [
-  ['uStormAmt', '雪相配方(0平静/1风暴)', 0, 1, 0.05],
-  ['uFall', '雪下落基准(storm)', 2, 40, 1],
-  ['uStretch', '雪拉伸增益', 0, 2, 0.05],
-  ['uStormX', '雪斜风x', -20, 20, 0.5],
-];
-const snowU = (() => {
-  // 从场景取雪花 uniforms（名字约定 'snowfall'）
-  const mesh = wild.group.getObjectByName('snowfall');
-  return mesh ? mesh.material.uniforms : null;
-})();
-for (const [key, label, min, max, step] of SNOW_KNOBS) {
-  if (!snowU) break;
-  const row = document.createElement('label');
-  const val = document.createElement('span');
-  val.className = 'val';
-  row.append(`${label} `);
-  const input = document.createElement('input');
-  input.type = 'range';
-  input.min = min; input.max = max; input.step = step;
-  const uKey = key === 'uStormX' ? 'uStorm' : key;
-  input.value = key === 'uStormX' ? snowU.uStorm.value.x : snowU[uKey].value;
-  val.textContent = ` ${input.value}`;
-  input.oninput = () => {
-    const v = Number(input.value);
-    val.textContent = ` ${v}`;
-    if (key === 'uStormX') snowU.uStorm.value.x = v;
-    else snowU[uKey].value = v;
-  };
-  row.append(input, val);
-  knobs.append(row);
+for (const spec of KNOBS) {
+  knob(spec, key => wild.clouds.params[key] ?? state[key], (key, v) => {
+    if (key === 'timeScale') state.timeScale = v;
+    else { wild.clouds.params[key] = v; wild.clouds.syncParams(); }
+  });
+}
+for (const spec of [
+  ['uOpacity', '雨雪浓度', 0, 1, 0.01],
+  ['uFall', '下落速度', 0, 40, 0.1],
+  ['uSize', '雨雪宽度', 0, 0.24, 0.001],
+  ['uStormAmt', '雨雪拉伸', 0, 1, 0.05],
+]) {
+  knob(spec, key => wild.precipitation[key].value,
+    (key, v) => { wild.precipitation[key].value = v; });
 }
 
 // ---- 主循环 ----
@@ -167,10 +158,12 @@ const info = document.getElementById('cloud-info');
 function tick(now) {
   const dt = Math.min((now - last) / 1000, 0.1);
   last = now;
-  wild.setAnchorY(camera.position.y); // 雪盒跟相机高度（游戏内由 MapStage 按层驱动）
-  wild.update(dt * state.timeScale); // 云 advect + 雪 uTime（时间倍率=风的快慢）
-  wild.clouds.composeFrame({ renderer, scene, camera }); // mesh→云 march→合成（与游戏同管线）
-  // renderer.render(scene, camera); // 旧直渲路径（无云管线的对照位，排查时切回）
+  wild.setAnchorY(orbit.target.y, camera);
+  wild.update(dt * state.timeScale);
+  facade.update(dt * state.timeScale, floor, TOWER_TOTAL_FLOORS, wild.weather);
+  const lantern = wild.clouds.params.lanternIntensity > 0 ? null : facade.lantern;
+  wild.clouds.composeFrame({ renderer, scene, camera, lantern });
+  window.__ready = true;
   fpsAcc += dt; fpsN += 1; fpsTimer += dt;
   if (fpsTimer > 0.5) {
     info.textContent = `fps ${Math.round(fpsN / fpsAcc)} ｜ RT ${(renderer.getDrawingBufferSize(new THREE.Vector2()).x / 4) | 0}×${(renderer.getDrawingBufferSize(new THREE.Vector2()).y / 4) | 0}`;
@@ -186,5 +179,5 @@ function resize() {
 }
 window.addEventListener('resize', resize);
 resize();
-preset('under'); // 初始：云下仰望（一阶段观感）
+preset(Number(params.get('floor')) || 1);
 requestAnimationFrame(tick);

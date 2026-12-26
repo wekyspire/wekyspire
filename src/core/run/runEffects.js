@@ -130,7 +130,7 @@ export function upgradeCard(ctx, uniqueID, targetId = null, { source = '', myth 
  * 给 run 牌组的某张卡挂 modifier。同 modId 重挂 = 覆盖 data（存储序不变）。
  * modId 未注册会在 getCardModifier 处抛错（定义期错误就地暴露）。
  * @returns 挂上的实例；卡不在牌组 → null（内容自行叙述）
- * 表现意图暂不声明 showcase：首个事件内容接线时按 kind 'cardMod' 接（Shell 侧待接）。
+ * 与获得卡牌共用特写，标明修改了哪一张卡和实际效果。
  */
 export function attachCardModifier(ctx, uniqueID, modId, data = {}, { source = 'event' } = {}) {
   const card = ctx.run.player.deck.find(s => s.uniqueID === uniqueID);
@@ -138,6 +138,8 @@ export function attachCardModifier(ctx, uniqueID, modId, data = {}, { source = '
   const { inst } = attachModifierInstance(card, { modId, data, source });
   const def = getCardModifier(modId);
   recordEffect(ctx, { kind: 'cardMod', modId, uniqueID, name: def.name, source });
+  ctx.presenter.showcase({ kind: 'card', defId: card.defId,
+    title: getSkillDefinition(card.defId).name, desc: def.describe?.(card, inst) ?? def.name });
   return inst;
 }
 

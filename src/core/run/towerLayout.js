@@ -75,8 +75,17 @@ export const roomOfKind = (kind) => ({
 }[kind] ?? kind);
 
 /** 固定事件层的事件 id（普通 event 层走加权池，见 rooms/event.js）。 */
-export const fixedEventOfKind = (kind) =>
-  ({ challenge: 'challenge', market: 'market', restEvent: 'restEvent', myth: 'myth' })[kind] ?? null;
+export function fixedEventOfKind(kind, run = null) {
+  if (run && !run.storyMode) {
+    const ch = chapterOf(run.floor);
+    const rel = floorInChapter(run.floor);
+    if (ch === 1 && kind === 'market') return 'nightPost';
+    if (ch === 2 && kind === 'restEvent') return 'lastBoat';
+    if (ch === 2 && kind === 'myth' && run.totalFloors > run.floor) return 'cloudGate';
+    if (ch === 3 && kind === 'myth') return rel === 1 ? 'cloudReply' : 'lastFolio';
+  }
+  return ({ challenge: 'challenge', market: 'market', restEvent: 'restEvent', myth: 'myth' })[kind] ?? null;
+}
 
 /** ≥ floor 的最近 Boss 层（无则塔顶）。 */
 export function nextBossFloor(floor) {

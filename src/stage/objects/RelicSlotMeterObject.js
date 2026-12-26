@@ -29,10 +29,10 @@ export class RelicSlotMeterObject extends THREE.Group {
     this._pop = 0;
 
     // 标签 + 读数（文本烘焙）
-    this._label = new TextBlockObject({ fontPx: 12, tint: '#8f8f8f' });
+    this._label = new TextBlockObject({ fontPx: 16, tint: '#d5d9e0' });
     this._label.setText('遗物槽');
     this.add(this._label);
-    this._count = new TextBlockObject({ fontPx: 12, tint: '#c2c2c2' });
+    this._count = new TextBlockObject({ fontPx: 16, tint: '#efece4' });
     this.add(this._count);
 
     // 轨道（含分隔刻线，setSlots 重烘）

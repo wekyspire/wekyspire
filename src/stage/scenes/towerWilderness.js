@@ -1,24 +1,8 @@
-// 塔楼层场景：
-// 一片大雪的荒原之中，一座孤独伫立的塔楼——billboard 纸片塔（层块归 MapStage 的
-// setFloor/arriveFloor 舞台接口，本件只管环境）。
-//
-// 大气（TOWER.md 四阶段氛围）：
-//   · FogExp2 指数大气透视——雾色 = 低空色（**暗雾**），远端雪原、
-//     远处云堤、云下穹面三处融成同一条暗雾带（无缝的关键 = 三处同色同距离 ramp）；
-//   · HemisphereLight 两半球环境光模拟——上方灰蓝（阴雪天空）、下方偏白（雪地反光），
-//     外加一盏弱冷平行光给雪丘做体积（调参位）；
-//   · 渐变天空穹（上灰蓝 → 下暗雾色，BackSide 球壳，不吃雾不写深度；TSL 版，
-//     fx/unitBodyFx.js 范式）+ **雪云体积层**
-//     （towerClouds.js：Worley 噪音场 raymarch，1/4 分辨率 + 小域 blur，穹顶合成；
-//     云下仰望/云内环视/云上俯瞰同一条路径，塔身穿云 = 二三阶段）。
-// 雪花：GPU 常驻**实例化四边形**粒子（TSL 版）——急迫斜风 + 湍流扭曲 + 沿飞行方向
-// 拉伸（速度感，风源与云层同向）；CPU 每帧只推进 uTime，零属性回写；近场体积盒罩住
-// 视锥中段。
-// node/headless 可安全构造（NodeMaterial/RT/几何不依赖 document；RT pass 只在
-// 浏览器渲染期的穹顶 onBeforeRender 里跑）。
+// 塔楼层外景。近处的雨雪用 GPU 常驻实例，远处的月、云带和星河交给 towerSky，
+// 中景由 towerClouds 按场景深度做体积合成。只有地面是固定的，镜头沿塔上升。
 
 import * as THREE from 'three';
-import { MeshBasicNodeMaterial } from 'three/webgpu';
+import { MeshBasicNodeMaterial, MeshLambertNodeMaterial } from 'three/webgpu';
 import { CAMERA_AZIMUTH } from '../StageManager.js';
 import {
   Fn, uniform, varying, uv, positionLocal, cameraPosition, cameraViewMatrix,
@@ -28,29 +12,32 @@ import {
   smoothstep as tslSmoothstep,
 } from 'three/tsl';
 import { buildTowerClouds, CLOUD_PRESETS } from './towerClouds.js';
+import { buildTowerSky } from './towerSky.js';
+import { GpuResourceScope } from '../gpuResources.js';
 
-// ---- 调参位 ----
-export const SKY_TOP = 0x82909e;       // 天顶：灰（阴雪天空，留一丝蓝）
-export const SKY_BOTTOM = 0x5c6169;    // 低空/雾色：暗板岩灰（远地/远云/穹面三处同源
-                                       // 融成一条暗雾带——雾就要暗，不要亮辉光）
-const FOG_DENSITY = 0.015;            // 指数雾密度：~50 单位能见度（50 处融 ~47%，
-                                       // 120 处 ~98%）——塔身约半透雾感、雪原远端全融天
-const GROUND_BASE_Y = -58;            // 雪原高度（固定：塔世界固定，相机随层爬升）
-const DOME_RADIUS = 900;
-// 雪花风暴配方斜风（二三章 storm 配方专用；一章平静雪不用它）。云层 advect 风是
-// towerClouds.js 独立调定的观感值，两者不同源——风暴云的风
-// 待二三章美术 pass 时与 STORM_WIND 重新对齐。
-const STORM_WIND = { x: 7, z: 2.5 };
+// 布景色来自雪夜、紫灰的雷雨、雾中的青灰石壁和上空冷蓝的云海。
+// 云层亮面、远景、雾和照向墙面的冷光分别调色，避免一层雾抹成单色。
+export const SKY_TOP = 0x1e2a43;
+export const SKY_BOTTOM = 0x647488;
+const FOG_DENSITY = 0.012;
+const GROUND_BASE_Y = -58;
+const STORM_WIND = { x: 9.5, z: 3.7 };
+const PALETTES = [
+  [SKY_TOP, SKY_BOTTOM, 0xb2c2da, 0x65758b, 0x25293e, 0xc5d6ef],
+  [0x1d2136, 0x423953, 0xada8cc, 0x504c66, 0x201d35, 0xd9d4ef],
+  [0x273843, 0x566970, 0xc1ced0, 0x6b858b, 0x263a45, 0xdaede3],
+  [0x131b33, 0x344269, 0x94abdb, 0x5b74a0, 0x17203a, 0xb5d0fc],
+].map(row => row.map(hex => new THREE.Color(hex)));
 
-// 雪相/云观感的分章混合系数（TOWER.md 四阶段，按章边界锚定）：
-// 章 1 Boss（17 层）前恰在云外（ch1 平静雪）、章 2（19-36 层）风暴入云、
-// 章 3（37-54 层）云中、章 4（55 层起）太虚回静。混合跨 5 层（17→22 入、53→58 出）——
-// 雪速渐变摊到多次攀爬里，不挤在一次爬升中造成"短暂明显加快"。云板几何由
-// CLOUD_PRESETS.base/top 对齐塔层（60..314），与本地曲线配套。
+// 结算留在抵达的天色里。给静态章节一份独立的颜色，避免与爬升期间的插值互写。
+export function chapterSkyColors(chapter) {
+  const [top, bottom, cloud] = PALETTES[chapter];
+  return { top: top.clone(), bottom: bottom.clone(), cloud: cloud.clone() };
+}
+
+// 只有南孚宫是雷雨。三章收声，四章完全越过雪线。
 export function towerStormLevel(floor) {
-  const rise = smoothstep(17, 22, floor);
-  const fall = 1 - smoothstep(53, 58, floor);
-  return Math.min(1, Math.max(0, rise * fall));
+  return smoothstep(17, 19, floor) * (1 - smoothstep(35.5, 37.5, floor));
 }
 
 // 塔世界位（塔环境与塔身的共享锚点：MapStage 塔组、专属机位缺省、雪原贴地都取它）。
@@ -58,6 +45,7 @@ export function towerStormLevel(floor) {
 // 的 Vite 专属依赖（import.meta.glob 等）拖进 node/headless，破坏本件的可安全构造。
 export const TOWER_X = 58;             // 塔楼横向位置（右侧）
 export const TOWER_Z = -10;
+export const TOWER_FLOOR_HEIGHT = 7;
 // 塔基轻吻雪面 0.5 单位（防贴地浮空的发丝缝）；层 f 模块中心 = 塔基 + (f-0.5)×层高，
 // 即层 1 直接坐在塔基线上、只埋 0.5——公式若差半层，塔身大部分入土。
 export const TOWER_BASE_Y = GROUND_BASE_Y - 0.5;
@@ -116,7 +104,7 @@ const modPos = Fn(([x, y]) => x.sub(y.mul(floor(x.div(y)))));
 // 结构性口径：顶点合成在**局部系**做——模型矩阵仅平移（setAnchorY 抬盒），
 // 世界系的 billboard 偏移量在局部系逐分量相等，positionNode（局部）+ modelWorldMatrix
 // 取世界位两路并行。
-function buildSnowfall({ count = 4800 } = {}) {
+function buildSnowfall({ count = 6200 } = {}) {
   // 近场体积盒贴视锥走廊：相机在 (≈37, 锚点y, 11) 向塔 (58, -10) 及远处雪原看——
   // 盒子罩住「相机→塔→塔后远处」这条走廊即可。全盒均匀撒点，盒体远大于视锥时粒子
   // 都撒到画外。盒随 setAnchorY 平移（相机爬升跟随）。
@@ -139,10 +127,10 @@ function buildSnowfall({ count = 4800 } = {}) {
 
   // ---- uniforms：TSL uniform() 节点（经 `.value` 推值）----
   const uTime = uniform(0);
-  const uSize = uniform(0.12);     // 雪片截面直径（世界单位）
-  const uStretch = uniform(0.4);   // 拉伸增益（速度单位）
-  const uFall = uniform(14);       // 下落速度基准（storm 配方；calm 配方在 shader 内 mix 到 2.5）
-  const uStorm = uniform(new THREE.Vector2(STORM_WIND.x, STORM_WIND.z));
+  const uSize = uniform(0.105);
+  const uFall = uniform(1.4);
+  const uStorm = uniform(new THREE.Vector2());
+  const uTravel = uniform(new THREE.Vector3());
   const uStormAmt = uniform(0);    // 配方混合（MapStage 按层驱动；0=一章平静雪）
   const uVolMin = uniform(VOL_MIN);
   const uVolSpan = uniform(span);
@@ -156,27 +144,24 @@ function buildSnowfall({ count = 4800 } = {}) {
   // 逐粒出生点（实例无位置属性，从 seed 派生——否则全体挤在原点靠位移扩散）
   const origin = uVolMin.add(uVolSpan.mul(vec3(
     fract(sA.mul(0.731)), fract(sB.mul(0.517)), fract(sC.mul(0.913)))));
-  // 湍流参数（逐粒 x/z 正弦；storm 全幅，calm 收敛到原始配方的慢摆）
-  const ampX = float(2.2).add(fract(sB.mul(7.7)).mul(2.0)).mul(mix(0.6, 1.0, uStormAmt));
-  const wX = float(1.9).add(fract(sA.mul(3.1)).mul(1.3)).mul(mix(0.35, 1.0, uStormAmt));
+  // 同一粒子的振幅和频率不随天气突变。速度积分由宿主推进，越过雪线没有位移跳切。
+  const ampX = float(0.78).add(fract(sB.mul(7.7)).mul(1.1));
+  const wX = float(0.65).add(fract(sA.mul(3.1)).mul(0.51));
   const pX = sA.mul(41.0);
-  const ampZ = float(1.4).add(fract(sC.mul(5.9)).mul(1.2)).mul(mix(0.6, 1.0, uStormAmt));
-  const wZ = float(1.4).add(fract(sB.mul(5.3)).mul(1.1)).mul(mix(0.35, 1.0, uStormAmt));
+  const ampZ = float(0.5).add(fract(sC.mul(5.9)).mul(0.86));
+  const wZ = float(0.49).add(fract(sB.mul(5.3)).mul(0.43));
   const pZ = sB.mul(23.0);
-  // 正值下落速率
-  const fall = mix(0.5, uFall, uStormAmt).mul(fract(sA.mul(17.31)).mul(0.9).add(0.7));
-  // 速度场（斜风 + 湍流）；位移积分与其**同号一致**（base = origin + disp）。
-  // ⚠ 三处符号必须一致：vel.y = -fall（向下）、disp.y = -fall·t。fall 与 disp
-  // 任一处塞错负号 → 速度与位移反号，雪片朝右下落、长轴朝右上（视觉即"向左下拉伸"）。
-  const wind = uStorm.mul(uStormAmt); // vec2 × float：斜风
+  const weight = fract(sA.mul(17.31)).mul(0.9).add(0.7);
+  const fall = uFall.mul(weight);
+  const wind = uStorm;
   const vel = vec3(
     wind.x.add(ampX.mul(sin(wX.mul(uTime).add(pX)))),
     fall.negate(),
     wind.y.add(ampZ.mul(sin(wZ.mul(uTime).add(pZ)))));
   const disp = vec3(
-    wind.x.mul(uTime).add(ampX.div(wX).mul(float(1.0).sub(cos(wX.mul(uTime).add(pX))))),
-    fall.mul(uTime).negate(),
-    wind.y.mul(uTime).add(ampZ.div(wZ).mul(float(1.0).sub(cos(wZ.mul(uTime).add(pZ))))));
+    uTravel.x.add(ampX.div(wX).mul(float(1.0).sub(cos(wX.mul(uTime).add(pX))))),
+    uTravel.y.mul(weight).negate(),
+    uTravel.z.add(ampZ.div(wZ).mul(float(1.0).sub(cos(wZ.mul(uTime).add(pZ))))));
   // 盒内回绕（出生点 + 位移后取模；斜风下三轴都回绕；非负取模见 modPos 注）
   const unwrapped = origin.add(disp);
   const base = vec3(
@@ -195,8 +180,7 @@ function buildSnowfall({ count = 4800 } = {}) {
   const side = select(sideLen.lessThan(1e-4), vec3(0.0, 1.0, 0.0), sideRaw.normalize());
   const r = fract(sC.mul(11.3)).mul(0.9).add(0.6);
   const halfW = uSize.mul(r).mul(0.5);
-  const stretch = mix(1.0, clamp(uStretch.mul(speed).mul(0.14).add(1.0), 1.0, 3.5), uStormAmt);
-  const vStretch = varying(stretch, 'vStretch');
+  const stretch = mix(1.0, clamp(speed.mul(0.84), 1.0, 22.0), uStormAmt);
   const vDepth = varying(cameraViewMatrix.mul(vec4(wp, 1.0)).z.negate(), 'vDepth'); // 视深（片元雾衰减）
   const vWorldY = varying(wp.y, 'vWorldY');   // 世界高度（片元近地面衰减：雪片落近雪原变暗变透明）
 
@@ -216,7 +200,7 @@ function buildSnowfall({ count = 4800 } = {}) {
   {
     // vUv（0..1，y 沿飞行方向）还原截面圆——拉伸只体现在形状上
     const p = uv().sub(0.5);
-    const d = length(vec2(p.x, p.y.div(max(vStretch, 1.0))));
+    const d = length(p);
     // WGSL 正向边改写：GLSL smoothstep(0.5, 0.12, x) ≡ 1 - smoothstep(0.12, 0.5, x)
     let a = tslSmoothstep(0.12, 0.5, d).oneMinus().mul(uOpacity);
     // uFogDensity 与场景 FogExp2 同值同公式（squared exp）——远处雪片自然融雾淡出
@@ -238,7 +222,7 @@ function buildSnowfall({ count = 4800 } = {}) {
   return {
     object,
     uniforms: {
-      uTime, uSize, uStretch, uFall, uStorm, uStormAmt,
+      uTime, uSize, uTravel, uFall, uStorm, uStormAmt,
       uVolMin, uVolSpan, uOpacity, uFogDensity,
     },
   };
@@ -253,47 +237,17 @@ function buildSnowfall({ count = 4800 } = {}) {
 export function buildTowerWilderness({ towerX = TOWER_X, towerZ = TOWER_Z } = {}) {
   const group = new THREE.Group();
   group.name = 'towerWilderness';
-  const disposables = []; // { dispose() }——几何/材质统一释放
-
-  // 场景雾（FogExp2）：雪原大气。密度由 setStormLevel 按层驱动（四章太虚衰减）；
-  // 色 = SKY_BOTTOM（暗雾）——Color 实例同时共享给穹顶（uBottom 本就同色）与云管线
-  // 远云融雾（uFogColor）：三处永远同色，地平线整圈连成一条无缝暗雾带。
+  const scope = new GpuResourceScope('towerWilderness');
   const fog = new THREE.FogExp2(SKY_BOTTOM, FOG_DENSITY);
-
-  // ---- 天空穹：渐变（地平线雾色 → 天顶灰蓝），不吃引擎雾不写深度、最先画 ----
-  // 归一化半径与 DOME_RADIUS = 900 同值（改半径时两处一起动）。
-  // 调参位：smoothstep 两端（0.56=雾带顶、0.92=天顶渐入）与 uTop/uBottom
-  //（头部 SKY_TOP/SKY_BOTTOM 注入，uBottom 与 FogExp2 雾色同源）。
-  // toneMapped:false——r185 雾在 tone map/sRGB 编码**之后**混入、雾色 uniform 直转
-  // 输出色空间（全雾像素屏色 = 色号本值，不过 tone map）。穹顶要与被雾融的雪原
-  // 无缝相接就必须同语义：编码但不受 tone map（与 three 对 background 色的处理
-  // 一致）；否则 tone map 把穹顶压暗一截 → 地平线接缝。NodeMaterial
-  // 的内建输出链自动按渲染目标判定（进 RT 线性管线时跳过输出变换，整帧只在
-  // towerClouds 合成段统一走）。
-  // 云层不在穹顶里合成（穹顶 UV 合成会被不透明几何盖掉，云内俯视出横向分界）——
-  // 由 towerClouds.js 三段管线的末段 transmittance composite 合成。
-  const domeGeo = new THREE.SphereGeometry(DOME_RADIUS, 32, 16);
-  const domeMat = new MeshBasicNodeMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false,
-    toneMapped: false,
-  });
-  {
-    const uTop = uniform(new THREE.Color(SKY_TOP));    // 天顶：灰蓝（阴雪天空）
-    const uBottom = uniform(new THREE.Color(SKY_BOTTOM)); // 低空/雾色：暗板岩灰
-    const h = clamp(positionLocal.y.div(900.0).mul(0.5).add(0.5), 0.0, 1.0);
-    // 地平线雾带压平：浓雾天观感——下半球到略高于地平线整段都是雾色
-    // （与 FogExp2 融掉的远端雪原无缝相接），往上才 smoothstep 渐入天顶灰蓝
-    const t = tslSmoothstep(0.56, 0.92, h);
-    domeMat.colorNode = vec4(mix(uBottom, uTop, t), 1.0);
-  }
-  const dome = new THREE.Mesh(domeGeo, domeMat);
-  dome.position.set(0, 20, 40); // 罩住相机（距中心 ~157）与整片雪原
-  dome.renderOrder = -10;
-  dome.frustumCulled = false;
-  group.add(dome);
-  disposables.push(domeGeo, domeMat);
+  const weather = {
+    floor: 1, snow: 1, storm: 0, mist: 0, stars: 0,
+    flash: 0, gust: 0, meteor: 0, boltColor: new THREE.Color(0xc4dfff),
+  };
+  const colors = { top: new THREE.Color(), bottom: fog.color, cloud: new THREE.Color() };
+  // 无头验算不触碰 canvas，地形和云层仍可独立构造。
+  const sky = typeof document !== 'undefined'
+    ? buildTowerSky(towerCameraPose({ towerX, towerZ }), weather) : null;
+  if (sky) group.add(sky.group);
 
   // ---- 雪云体积层（towerClouds.js）：mesh pass → 云 march（读场景深度）→ 合成。
   // 接入 = StageManager 的 composeScene 钩子（本件产出 clouds，MapStage 委托
@@ -306,35 +260,27 @@ export function buildTowerWilderness({ towerX = TOWER_X, towerZ = TOWER_Z } = {}
   clouds.uniforms.uFogColor.value = fog.color;   // 共享 Color 实例：远云融雾 = 地平线暗雾带
 
   // ---- 光照：雪夜，两半球环境光（上灰蓝天空 / 下偏白雪地反光）+ 弱冷平行光做雪丘体积 ----
-  // 败塔氛围：全场景压暗、只留天空相对亮——雪原与塔身进光量很低
-  // （反照率不动），悬空白字层号在暗底上自然醒目。
-  const hemi = new THREE.HemisphereLight(0x848b96, 0x9aa0a8, 0.045);
+  const hemi = new THREE.HemisphereLight(0x848b96, 0x9aa0a8, 1.08);
   group.add(hemi);
   const rim = new THREE.DirectionalLight(0xc7cad0, 0.09);
-  rim.position.set(-60, 90, -40); // 塔后上方逆光侧（只给雪原造型，贴图塔不受光）
+  rim.position.set(-60, 90, -40);
   group.add(rim);
 
   // 中心静态光（central）：一层/塔基专属——固定不打光到高层，塔底的「门厅灯」。
   // 位置与强度是调参位，别在 setAnchorY 里动它。
   const central = new THREE.PointLight(0xe9ebed, 0.8, 300, 0.5);
   central.name = 'centralLight';
-  central.position.set(TOWER_X-9, TOWER_BASE_Y+5, TOWER_Z+7);
+  central.position.set(towerX - 9, TOWER_BASE_Y + 5, towerZ + 7);
   group.add(central);
 
-  // 层跟随光（track）：随相机锚点爬升的独立光源——塔是世界固定的，decay 2 的点光
-  // 钉死塔基在高层衰减殆尽，当前层的塔身/雪面要它来补（setAnchorY 抬到锚点上方 5，
-  // 与 central 同偏移同色温，跨层光照观感一致）。全场景压暗口径下强度取 13。
-  const track = new THREE.PointLight(0xe9ebed, 13, 300, 2);
+  // 当前层补光随镜头上移，雷光掠过时朝塔身反照。
+  const track = new THREE.PointLight(0xe9ebed, 42, 300, 2);
   track.name = 'floorTrackLight';
-  track.position.set(TOWER_X-2, TOWER_BASE_Y+3, TOWER_Z+3);
+  track.position.set(towerX - 2, TOWER_BASE_Y + 3, towerZ + 3);
   group.add(track);
 
   // ---- 雪原：起伏地面（三组错频正弦缓丘 + 塔基周围压平），受半球光与指数雾 ----
-  // 幅员 3600 见方：远缘 ~1800 在任何雾密度下都被完全抹成雾色
-  // （平方指数雾最小 ρ=0.004 时 (ρd)²≈52），任何机位的视线都终结在「已是雾色的
-  // 地面」而不是雪原边缘/穹面下半球——地平线地面接缝的根治。近场细节由正弦波长
-  // （100~300）对 14 单位网格的采样保证（每波长 7+ 采样），无须渐进细分。
-  const fieldGeo = new THREE.PlaneGeometry(3600, 3600, 256, 256);
+  const fieldGeo = new THREE.PlaneGeometry(56, 56, 36, 36);
   fieldGeo.rotateX(-Math.PI / 2);
   {
     const pos = fieldGeo.attributes.position;
@@ -344,65 +290,93 @@ export function buildTowerWilderness({ towerX = TOWER_X, towerZ = TOWER_Z } = {}
       let h = Math.sin(x * 0.021 + z * 0.013) * 2.2
         + Math.sin(x * 0.043 - z * 0.031 + 1.7) * 1.4
         + Math.sin(z * 0.061 + x * 0.052 + 4.1) * 0.8;
-      h *= smoothstep(8, 30, Math.hypot(x - towerX, z - towerZ)); // 塔基周围压平
+      h *= 0.27 * smoothstep(4, 21, Math.hypot(x, z));
       pos.setY(i, h);
     }
     fieldGeo.computeVertexNormals();
   }
-  const fieldMat = new THREE.MeshStandardMaterial({ color: 0xe3e5e7, roughness: 0.92, metalness: 0 });
+  // 只在塔脚铺一圈受光实地，往远处融进画出的雪丘。
+  const fieldMat = new MeshLambertNodeMaterial({ color: 0x8794b1, transparent: true, alphaTest: 0.015 });
+  fieldMat.opacityNode = tslSmoothstep(3, 22, length(positionLocal.xz)).oneMinus();
   const field = new THREE.Mesh(fieldGeo, fieldMat);
   field.name = 'snowfield';
-  field.position.y = GROUND_BASE_Y;
+  field.position.set(towerX, GROUND_BASE_Y, towerZ);
+  field.renderOrder = -5;
   group.add(field);
-  disposables.push(fieldGeo, fieldMat);
+  scope.own(fieldGeo);
+  scope.own(fieldMat);
 
   // ---- 雪花 ----
   const snow = buildSnowfall();
   group.add(snow.object);
-  disposables.push(snow.object.geometry, snow.object.material);
+  scope.own(snow.object.geometry);
+  scope.own(snow.object.material);
+
+  const palette = [colors.top, colors.bottom, colors.cloud, clouds.uniforms.uSkyTop.value,
+    clouds.uniforms.uSkyBottom.value, new THREE.Color()];
+  const { ch1, ch2, ch3, ch4 } = CLOUD_PRESETS;
+  const u = snow.uniforms;
+  function setStormLevel(v, floor = null) {
+    const rain = Math.min(1, Math.max(0, v));
+    const clear = floor == null ? 0 : smoothstep(53, 55, floor);
+    const white = floor == null ? 1 - rain : 1 - smoothstep(17, 19, floor);
+    const mist = Math.max(0, 1 - white - rain - clear);
+    Object.assign(weather, { floor: floor ?? 1, snow: white, storm: rain, mist, stars: clear });
+    for (const k in ch1) {
+      clouds.params[k] = ch1[k] * white + ch2[k] * rain + ch3[k] * mist + ch4[k] * clear;
+    }
+    for (let i = 0; i < palette.length; i++) {
+      const a = PALETTES[0][i], b = PALETTES[1][i], c = PALETTES[2][i], d = PALETTES[3][i];
+      palette[i].setRGB(
+        a.r * white + b.r * rain + c.r * mist + d.r * clear,
+        a.g * white + b.g * rain + c.g * mist + d.g * clear,
+        a.b * white + b.b * rain + c.b * mist + d.b * clear,
+      );
+    }
+    fog.density = FOG_DENSITY * white + 0.009 * rain + 0.016 * mist + 0.003 * clear;
+    u.uFogDensity.value = fog.density;
+    u.uStormAmt.value = rain;
+    u.uSize.value = 0.105 * white + 0.029 * rain + 0.068 * mist;
+    u.uFall.value = 1.40 * white + 17.5 * rain + 0.73 * mist;
+    u.uOpacity.value = 0.82 * white + 0.48 * rain + 0.33 * mist;
+    snow.object.visible = u.uOpacity.value > 0.001;
+    field.visible = floor == null || floor < 3;
+    clouds.syncParams();
+  }
+  function update(dt) {
+    sky?.update(dt, colors);
+    const { storm, mist, gust, flash, boltColor } = weather;
+    const wind = storm * (1 + gust * 0.3);
+    u.uStorm.value.set(STORM_WIND.x * wind, STORM_WIND.z * wind);
+    u.uTravel.value.x += u.uStorm.value.x * dt;
+    u.uTravel.value.y += u.uFall.value * dt;
+    u.uTravel.value.z += u.uStorm.value.y * dt;
+    u.uTime.value += dt;
+    track.color.copy(palette[5]).lerp(boltColor, flash * 0.8);
+    track.intensity = 42 + mist * 8 + flash * 41;
+    hemi.intensity = 1.08 + flash * 0.40;
+    clouds.uniforms.uFlash.value.copy(boltColor).multiplyScalar(flash * 0.23);
+    clouds.update(dt);
+  }
+  setStormLevel(0, 1);
+  update(0);
 
   return {
-    group,
-    fog,
-    clouds,   // 雪云系统（gallery 调参入口：params/syncParams/update/dispose）
-    /** 环境件随层锚点爬升：雪盒平移（回绕在局部空间，整体平移即跟随相机）+
-     *  层跟随光抬到锚点上方 2。塔与雪原本体、云板、一层静态光 central 固定不动。 */
-    setAnchorY(y) {
+    group, fog, clouds, weather,
+    precipitation: u,
+    setAnchorY(y, camera = null) {
       snow.object.position.y = y;
-      track.position.y = y + 2;
+      track.position.y = y + 1.75;
+      sky?.setAnchorY(y, camera);
     },
-    /** 雪相配方混合（0=一章平静雪 1=雪云急迫；towerStormLevel 按层求值）。
-     *  同一个系数驱动**云层分章预设插值**（CLOUD_PRESETS ch1↔ch2）——爬升跨章时
-     *  雪、云观感一起连续渐变，不在揭幕瞬间跳变。
-     *  @param floor 可选：当前（或插值中）层号——驱动四章太虚的雾衰减（离开三章
-     *  后场景雾密度才变小，一二三章恒定）。 */
-    setStormLevel(v, floor = null) {
-      const t = Math.min(1, Math.max(0, v));
-      snow.uniforms.uStormAmt.value = t;
-      const a = CLOUD_PRESETS.ch1;
-      const b = CLOUD_PRESETS.ch2;
-      for (const k in a) clouds.params[k] = a[k] + (b[k] - a[k]) * t;
-      let density = FOG_DENSITY;
-      if (floor != null) {
-        const clear = smoothstep(53, 58, floor);   // 四章太虚：雾密度 0.015 → 0.004
-        density = FOG_DENSITY + (0.004 - FOG_DENSITY) * clear;
-        fog.density = density;
-      }
-      // 远云融雾与地面雾同一密度标尺（march 侧同为平方指数）——四章雾变薄时远云
-      // 同步少融，暗雾带不悬空；一二三章 density=FOG_DENSITY，系数 1 无扰动。
-      clouds.params.haze *= density / FOG_DENSITY;
-      clouds.syncParams();
-    },
-    get stormLevel() { return snow.uniforms.uStormAmt.value; },
-    update(dt) {
-      snow.uniforms.uTime.value += dt;
-      clouds.update(dt);   // 云层 advect 时钟（风中滚动）
-    },
+    setStormLevel,
+    get stormLevel() { return weather.storm; },
+    update,
     dispose() {
+      sky?.dispose();
       clouds.dispose();
-      for (const d of disposables) d.dispose();
-      disposables.length = 0;
       group.removeFromParent();
+      scope.dispose();
     },
   };
 }

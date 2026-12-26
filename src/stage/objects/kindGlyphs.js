@@ -7,6 +7,7 @@
 //   shop ■ 货箱 / event ? 问号 / challenge ⚑ 旗 / market ○ 金币 / myth ◆ 宝石 / gurpas ★
 // 色：战斗类除 Boss 外全灰——普通/精英只靠符号与刻度长短区分。
 import * as THREE from 'three';
+import { fixedEventOfKind } from '../../core/run/towerLayout.js';
 import { UI_FONT } from '../richtext/uiFont.js';
 import { pinGpuResource } from '../gpuResources.js';
 
@@ -26,7 +27,18 @@ export const KIND_SEMANTICS = Object.freeze({
   restEvent: { draw: 'question', len: 2.2, color: 0xa8c6e8, label: '休息事件',          hint: '篝火休整或领取其它补给' },
   myth:      { draw: 'gem',      len: 2.4, color: 0xc9a6e8, label: '断剑神龛',          hint: '肉鸽模式可选遗物、重铸符合条件的 A 阶卡或疗伤' },
   gurpas:    { draw: 'star',     len: 2.3, color: 0xa8c6e8, label: '古尔帕斯之店',      hint: null },
+  nightPost: { draw: 'letter',   len: 2.3, color: 0xe8c86a, label: '夜班邮局',          hint: '捎信、逛商店或替铁卫值班' },
+  lastBoat:  { draw: 'boat',     len: 2.3, color: 0xa8c6e8, label: '末班渡船',          hint: '休整、捞云或帮船家缠缆绳' },
+  cloudGate: { draw: 'gate',     len: 3.0, color: 0xe8d9b6, label: '云上的门',          hint: '以胜利结算，或领取神龛奖励后挑战第四章' },
+  cloudReply: { draw: 'book',    len: 2.4, color: 0xc9a6e8, label: '云的背面',          hint: '在书里留下你对云的注解' },
+  lastFolio: { draw: 'scope',    len: 2.4, color: 0xc9a6e8, label: '倒着装的望远镜',    hint: '透过镜筒往下看，领取最后的神龛奖励' },
 });
+
+// 预告与刻度用同一份固定事件映射。kind 仍来自宿主，绝不推算未知事件的掷取结果。
+export function floorGlyphKind(kind, { floor, totalFloors, storyMode }) {
+  const fixed = fixedEventOfKind(kind, { floor, totalFloors, storyMode });
+  return KIND_SEMANTICS[fixed] ? fixed : kind;
+}
 
 const GLYPH_WU = 2.25; // 符号面片边长（wu；刻度间距内不打架——统一单尺寸，形状即身份）
 
@@ -107,6 +119,38 @@ export function kindGlyphTexture(kind) {
     case 'coin': { // 购物：金币（环——着色走金色）
       g.lineWidth = S * 0.13;
       g.beginPath(); g.arc(m, m, r * 0.82, 0, Math.PI * 2); g.stroke(); break;
+    }
+    case 'letter': {
+      g.fillRect(10, 17, 44, 30);
+      g.globalCompositeOperation = 'destination-out';
+      g.shadowColor = 'transparent';
+      g.lineWidth = 5;
+      g.beginPath(); g.moveTo(9, 20); g.lineTo(m, 35); g.lineTo(55, 20); g.stroke();
+      break;
+    }
+    case 'boat': {
+      g.beginPath(); g.moveTo(8, 36); g.lineTo(56, 36); g.lineTo(45, 49); g.lineTo(18, 49);
+      g.moveTo(28, 9); g.lineTo(28, 31); g.lineTo(11, 31);
+      g.moveTo(34, 9); g.lineTo(51, 31); g.lineTo(34, 31); g.fill();
+      break;
+    }
+    case 'gate': {
+      g.lineWidth = 7;
+      g.beginPath(); g.moveTo(16, 51); g.arc(m, 29, 16, Math.PI, 2 * Math.PI); g.lineTo(48, 51); g.stroke();
+      g.beginPath(); g.moveTo(25, 30); g.lineTo(39, 24); g.lineTo(39, 51); g.lineTo(25, 45); g.fill();
+      break;
+    }
+    case 'book': {
+      g.beginPath(); g.moveTo(9, 16); g.lineTo(29, 21); g.lineTo(29, 50); g.lineTo(9, 45);
+      g.moveTo(55, 16); g.lineTo(35, 21); g.lineTo(35, 50); g.lineTo(55, 45); g.fill();
+      break;
+    }
+    case 'scope': {
+      g.lineWidth = 5;
+      g.beginPath(); g.moveTo(22, 52); g.lineTo(32, 32); g.lineTo(44, 52); g.stroke();
+      g.translate(m, m); g.rotate(0.44);
+      g.fillRect(-22, -7, 16, 9); g.fillRect(-7, -11, 26, 17); g.fillRect(17, -15, 6, 25);
+      break;
     }
     case 'gem': { // 神话：宝石菱形
       g.beginPath();

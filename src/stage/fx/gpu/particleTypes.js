@@ -40,16 +40,17 @@
 /** 全局类型上限（每池行表 64，全局登记同为 64）。 */
 export const PARTICLE_MAX_TYPES = 64;
 
-const TYPES = [];
-let liveTypes = 0;   // 活登记数（上限判据；墓碑不计——回收后额度还池）
+// id 单调递增，登记表只存活项，长局释放的每一种参数组合都不会留下描述符。
+const TYPES = new Map();
+let nextTypeId = 0;
 
 /**
  * 登记一个粒子类型，返回全局 typeId（喂给各池的 burst/setTypeActive/useType）。
  * 纯登记，不分配任何 GPU 资源。
  */
 export function defineParticleType(desc = {}) {
-  if (liveTypes >= PARTICLE_MAX_TYPES) {
-    throw new Error(`粒子类型登记超限（${PARTICLE_MAX_TYPES}，活 ${liveTypes}）`);
+  if (TYPES.size >= PARTICLE_MAX_TYPES) {
+    throw new Error(`粒子类型登记超限（${PARTICLE_MAX_TYPES}，活 ${TYPES.size}）`);
   }
   const render = {
     size: 0.5, sizeEndK: 0.4, color: [1, 1, 1], colorEnd: null, alpha: 1, heat: 1,
@@ -64,7 +65,7 @@ export function defineParticleType(desc = {}) {
   };
   if (!render.colorEnd) render.colorEnd = [...render.color];
   const d = {
-    name: desc.name ?? `type${TYPES.length}`,
+    name: desc.name ?? `type${nextTypeId}`,
     space: desc.space ?? 'world',
     cap: Math.max(1, desc.cap ?? 1024),
     kind: desc.kind ?? 'uber',
@@ -89,28 +90,21 @@ export function defineParticleType(desc = {}) {
   if (d.kind === 'custom' && typeof d.custom?.build !== 'function') {
     throw new Error(`粒子类型 ${d.name}：kind=custom 必须提供 custom.build(ctx)`);
   }
-  TYPES.push(d);
-  liveTypes += 1;
-  return TYPES.length - 1;
+  const id = nextTypeId++;
+  TYPES.set(id, d);
+  return id;
 }
 
 /**
- * 回收类型登记：打墓碑、活计数减一（上限按活计数判——回收后可再登记）。
- * **id 单调永不复用**：在飞引用（发射器句柄/池行）零别名风险，墓碑只占数组槽
- * （纯 JS 描述符，无显存）。模块级常量类型不回收（与进程同寿命）；动态登记
- * （ambientMotes 每发射器一行）由属主在停/拆时释放。
+ * id 永不复用，旧句柄不会命中新登记。常驻类型不回收，动态登记由属主释放。
  */
 export function releaseParticleType(typeId) {
-  const e = TYPES[typeId];
-  if (!e || e.dead) return;
-  e.dead = true;
-  liveTypes -= 1;
+  TYPES.delete(typeId);
 }
 
 /** 反查类型描述符（池分配时读静态参数；已回收的返回 null——懒分配即报未登记）。 */
 export function getParticleType(typeId) {
-  const e = TYPES[typeId];
-  return e && !e.dead ? e : null;
+  return TYPES.get(typeId) ?? null;
 }
 
 /**
@@ -120,9 +114,8 @@ export function getParticleType(typeId) {
  */
 export function releaseIdleParticleTypes(maxIdleMs = 8000) {
   const now = performance.now();
-  for (let i = 0; i < TYPES.length; i++) {
-    const e = TYPES[i];
-    if (!e || e.dead || !e.recyclable) continue;
+  for (const [i, e] of TYPES) {
+    if (!e.recyclable) continue;
     if (now - e.lastUsedAt >= maxIdleMs) releaseParticleType(i);
   }
 }

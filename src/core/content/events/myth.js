@@ -31,6 +31,28 @@ function offerings(run) {
   return options;
 }
 
+export function shrineChoices(run) {
+  return [
+    ...offerings(run).map(({ id, label, hint }) => ({ id, label, hint })),
+    { id: 'leave', label: '放下断剑', hint: run.storyMode ? '' : '恢复20点生命' },
+  ];
+}
+
+export function takeOffering(run, choiceId, ctx) {
+  const source = '断剑神龛';
+  if (choiceId === 'leave') {
+    if (!run.storyMode) healPlayer(ctx, 20, { source });
+    return { pages: [{ speaker: '旁白', text: '你合拢石掌。剑上的凉意一直流到手腕。' }] };
+  }
+  const pick = offerings(run).find(x => x.id === choiceId);
+  if (!pick) throw new Error('神龛中没有这件供品');
+  if (pick.target) upgradeCard(ctx, pick.uniqueID, pick.target, { source, myth: true });
+  else gainRelic(ctx, pick.id, { source });
+  return { pages: [{ speaker: '旁白', text: pick.target
+    ? `剑身合拢了一瞬。你领悟了「${getSkillDefinition(pick.target).name}」。`
+    : `石掌轻轻一振。「${pick.label}」落入手中，无需装备便能生效。` }] };
+}
+
 registerEvent({
   id: 'myth',
   name: '断剑神龛',
@@ -38,22 +60,6 @@ registerEvent({
   fixed: true,
   pages: run => [{ speaker: '旁白', text: run.storyMode ? '石掌托着一截断剑。剑身早已冰凉。'
     : '断剑浮在石掌之间。你弯腰拾起一块碎片，掌心随之浮现几条细小的刻痕。只能沿着其中一条刻下去。' }],
-  choices: run => [
-    ...offerings(run).map(({ id, label, hint }) => ({ id, label, hint })),
-    { id: 'leave', label: '放下断剑', hint: run.storyMode ? '' : '恢复20点生命' },
-  ],
-  resolve(run, choiceId, ctx) {
-    const source = '断剑神龛';
-    if (choiceId === 'leave') {
-      if (!run.storyMode) healPlayer(ctx, 20, { source });
-      return { pages: [{ speaker: '旁白', text: '你合拢石掌。剑上的凉意一直流到手腕。' }] };
-    }
-    const pick = offerings(run).find(x => x.id === choiceId);
-    if (!pick) throw new Error('神龛中没有这件供品');
-    if (pick.target) upgradeCard(ctx, pick.uniqueID, pick.target, { source, myth: true });
-    else gainRelic(ctx, pick.id, { source });
-    return { pages: [{ speaker: '旁白', text: pick.target
-      ? `剑身合拢了一瞬。你领悟了「${getSkillDefinition(pick.target).name}」。`
-      : `石掌轻轻一振。「${pick.label}」落入手中，无需装备便能生效。` }] };
-  },
+  choices: shrineChoices,
+  resolve: takeOffering,
 });

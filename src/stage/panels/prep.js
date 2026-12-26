@@ -10,7 +10,14 @@ const BATTLE_KINDS = new Set(['battle', 'elite', 'boss']);
 /** 战前准备（塔楼层）。 */
 export function buildPrepPanel(snap) {
   const w = [];
-  w.push({ kind: 'title', text: snap.title ?? '战前准备' });
+  const toBattle = BATTLE_KINDS.has(snap.floorKind) || (!snap.floorKind && snap.encounter?.length);
+  // 主按钮不随装卸、道具数量移动。空背囊只保留拖回时会亮起的落点。
+  w.push({
+    kind: 'button', id: 'prep:start', label: toBattle ? '进入战斗' : '进入房间', size: 'main',
+    action: { action: toBattle ? 'startBattle' : 'enterRoom' },
+  });
+  if (!snap.relics?.length) return w;
+  w.push({ kind: 'gap' });
 
   // —— 背囊遗物栏（custom widget）：点击装备 / 拖到顶栏装备；顶栏点击卸下 ——
   w.push({
@@ -23,11 +30,5 @@ export function buildPrepPanel(snap) {
     }),
   });
 
-  w.push({ kind: 'gap' });
-  const toBattle = BATTLE_KINDS.has(snap.floorKind) || (!snap.floorKind && snap.encounter?.length);
-  w.push({
-    kind: 'button', id: 'prep:start', label: toBattle ? '进入战斗' : '进入房间', size: 'main',
-    action: { action: toBattle ? 'startBattle' : 'enterRoom' },
-  });
   return w;
 }

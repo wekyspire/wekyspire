@@ -154,6 +154,23 @@ const UNIT_ART_FILES = Object.freeze({
   jadeGeneral: 'unit_jadeGeneral.webp',
   frostGeneral: 'unit_frostGeneral.webp',
   masterEcho: 'unit_masterEcho.webp',
+  // 同族不同值勤岗位。使用原有立绘，交给招式和场景演出区分。
+  wireGuard: 'unit_ironGuard.webp',
+  lateBugler: 'unit_bugler.webp',
+  lampClerk: 'unit_tallySpirit.webp',
+  echoShade: 'unit_wraith.webp',
+  wellBell: 'unit_tuningFork.webp',
+  tabletMender: 'unit_footmanImp.webp',
+  bridgeStatue: 'unit_wardStatue.webp',
+  ferryKeeper: 'unit_dustkeeper.webp',
+  meridianEye: 'unit_oracleOrb.webp',
+  starReader: 'unit_acadMonitor.webp',
+  pageBinder: 'unit_ledgerImp.webp',
+  nightPress: 'unit_repeaterBallista.webp',
+  oracleYes: 'unit_channeler.webp',
+  oracleNo: 'unit_apprentice.webp',
+  lastSentinel: 'unit_gargoyle.webp',
+  understudy: 'unit_archiveColossus.webp',
 });
 
 // 形态变体（`${defId}:${variant}` → 立牌文件）：Boss 转阶段换立绘（剧本 setArtVariant 触发）。
@@ -284,6 +301,22 @@ const UNIT_HEIGHT_FACTOR = Object.freeze({
   jadeGeneral: 1.01,
   frostGeneral: 0.94,
   masterEcho: 1.34,
+  wireGuard: 1.03,
+  lateBugler: 0.88,
+  lampClerk: 0.81,
+  echoShade: 0.93,
+  wellBell: 0.75,
+  tabletMender: 0.63,
+  bridgeStatue: 0.98,
+  ferryKeeper: 1.1,
+  meridianEye: 0.95,
+  starReader: 0.93,
+  pageBinder: 0.67,
+  nightPress: 0.89,
+  oracleYes: 1.03,
+  oracleNo: 0.97,
+  lastSentinel: 1.2,
+  understudy: 1.2,
 });
 
 export const STANDEE_BASE_HEIGHT = 26; // 世界单位（scale=1 时）

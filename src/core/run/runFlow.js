@@ -205,6 +205,8 @@ export function enterRoomFromPrep(run) {
 // 事件结局出口（pendingOutcome，由事件 resolve 挂起、事件过场播完才执行）：
 //   battle = 挑战事件选打——切战斗（战后奖励走 completeRewards 推进楼层）；
 //   room   = 购物事件选店——房内换房（不推进楼层，商店义务门接管）。
+//   event  = 接续同层的另一件事（独立选择与结算，不再掷事件池）。
+//   victory = 在云海结算，保留实际到达层数。
 export function completeRoom(run) {
   expectStage(run, 'room');
   const room = run.currentRoom;
@@ -225,6 +227,15 @@ export function completeRoom(run) {
   }
   if (outcome?.room) {
     return enterRoomEffects(run, outcome.room);
+  }
+  if (outcome?.event) {
+    run.roomData = { eventId: outcome.event };
+    return enterRoomEffects(run, 'event');
+  }
+  if (outcome?.victory) {
+    run.gameStage = 'end';
+    run.result = 'victory';
+    return run;
   }
   if (room === 'campTraining' && ascensionReady(run)) {
     run.gameStage = 'ascension';

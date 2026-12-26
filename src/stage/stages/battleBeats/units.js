@@ -12,6 +12,7 @@ import { enemyDeathBeatOf, enemySpawnGarnishOf } from '../../fx/enemyLifeFx.js';
 import { trackedGate, ownedGate } from '../../fx/spells/projectileTrack.js';
 import { runScript } from '../../fx/script.js';
 import { unitH } from '../../fx/scripts/enemies/fxPieces.js';
+import { splitGuard } from '../../fx/battleSigns.js';
 import { scheduleGpuDestroy } from '../../gpuResources.js';
 
 export const unitBeats = {
@@ -229,7 +230,9 @@ export const unitBeats = {
       }
 
       if (payload.guardBreak) {
+        this.notify('guardBreak');
         // 命中时用碎光，血条同步时菱形裂开，给伤害数字和晕眩意图留出位置。
+        this._fxRunScript(ctx => splitGuard(ctx, this.scene, unit));
         this.shake.impulse(2.4);
         this.particles.spawn(unit.position.x, unit.position.y + unitH(unit) * 0.48, {
           count: 38, color: 0x9bf2ff, speed: 28, ttl: 0.55, size: 2.1, z: unit.position.z,
@@ -438,6 +441,7 @@ export const unitBeats = {
     const startRad = Math.abs(billboard.rotation.x) > 0.1
       ? Math.abs(billboard.rotation.x)
       : THREE.MathUtils.degToRad(78);
+    billboard.rotation.x = -startRad;
 
     // ① 立起（~0.38s，power3.out：起得急、临直立减速——「挣起来」的发力感）
     this.animator.animateCustom(unit.uniqueID, {
@@ -482,6 +486,7 @@ export const unitBeats = {
   // 绕原点转即天然「栽倒」而非「缩没」。
   _unitDeathBeat(unit, payload, finish) {
     const id = unit.uniqueID;
+    this._bubbles?.hide(id);
     // 假死分支（将复苏：春风/复苏系，补前端假死/复活语义）——
     // 倒地留尸不焚毁：复苏时 ANIM_UNIT_SPAWN 从倒地姿态重新立起。判据读 **payload
     // 里 core unit 的复活倒计时**（结算内同步挂上，实时）；不能用本舞台快照——

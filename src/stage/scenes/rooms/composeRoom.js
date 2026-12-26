@@ -20,6 +20,7 @@ import {
 import { buildFloor } from './floor.js';
 import { generateTerrain, buildTerrain } from './terrain.js';
 import { createLighting } from './lighting.js';
+import { createChapterInterior } from './chapterInterior.js';
 import { getRecipe, mergeRecipeOverride } from './presets.js';
 import { createPropPhysics } from '../../fx/phys/propPhysics.js';
 import { createCombustion } from '../../fx/phys/combustion.js';
@@ -933,6 +934,11 @@ export function composeRoom(recipeId, seed, override = null) {
   if (recipe.dim !== undefined) lighting.mood.dim = recipe.dim;
   if (recipe.fireGain !== undefined) lighting.mood.fireGain = recipe.fireGain;
   group.add(lighting.group);
+  const interior = recipe.towerFloor ? createChapterInterior({ recipe, lighting, seed }) : null;
+  if (interior) {
+    group.add(interior.group);
+    pushNotifiable('chapterInterior', interior.group, [interior]);
+  }
   const skydome = buildSkydome({ moonDir: new THREE.Vector3(-0.55, 0.5, -0.45), flat: true });
   group.add(skydome);
   let moonDust = null;
@@ -963,6 +969,7 @@ export function composeRoom(recipeId, seed, override = null) {
   const scratch = new THREE.Color();
   function update(dt, particles = null, camPos = null) {
     lighting.update(dt, particles, camPos);
+    interior?.update(dt, particles);
     if (camPos) skydome.updateSkydome(camPos);
     if (moonDust) moonDust.update(dt, lighting.moonlight);
     // 场景交互世界步进（物理刚体 + 燃烧状态机/材质 uniform）
@@ -1011,6 +1018,7 @@ export function composeRoom(recipeId, seed, override = null) {
     grading: recipe.grading ?? null,
     update,
     sampleStandeeTint,
+    interior,
     moonlight: lighting.moonlight,
     // 布光句柄（休息房交互层用）：setFocus(target|null) 做 zoomin 追光（压暗外围、打亮机器）
     lighting,
