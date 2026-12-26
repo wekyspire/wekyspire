@@ -20,7 +20,7 @@ import { BurnCardInstruction, TransformCardInstruction } from '../instructions/c
 import { GainManaInstruction } from '../instructions/resources.js';
 import { applyBattleModifier } from '../run/prep.js';
 import { getEffectDefinition } from '../effects/registry.js';
-import { enemyTarget, dealDamage, attackDamage, addEffect, gainShield, addCard, drawCards, aoeAttack, resolvedDamageText, requestPoolSelection, selected } from './cardKit.js';
+import { enemyTarget, dealDamage, attackDamage, addEffect, gainShield, addCard, drawCards, aoeAttack, resolvedDamageText, previewBurnStacks, requestPoolSelection, selected } from './cardKit.js';
 
 // ==== 点火系列（基石：点火 C/B/A）=============================================
 // 点火 C 已在 skills.js 定义；此处补 B/A 两阶。
@@ -141,7 +141,7 @@ function heatSurgeCard({ id, tier, ap, exhaust, promotesTo }) {
     },
     describe: () => '触发一次目标/effect{燃烧}结算',
     battleDescribe: (sctx) => {
-      const stacks = enemyTarget(sctx)?.getEffectStacks('burn') ?? 0;
+      const stacks = previewBurnStacks(sctx);
       return `触发一次/effect{燃烧}结算（当前${stacks}层）`;
     },
   });
@@ -220,10 +220,10 @@ registerFireControlPair('fireControlBurnC', '控火术：燃', 'C', 2, 'enemy', 
     return true;
   },
   describe: () => '12伤害；目标每层/effect{燃烧}，+1',
-  battleDescribe: (sctx) => {
-    const bonus = enemyTarget(sctx)?.getEffectStacks('burn') ?? 0;
-    return `${resolvedDamageText(sctx, 12 + bonus)}；目标每层/effect{燃烧}，+1（当前${bonus}层）`;
-  },
+    battleDescribe: (sctx) => {
+      const bonus = previewBurnStacks(sctx);
+      return `${resolvedDamageText(sctx, 12 + bonus)}；目标每层/effect{燃烧}，+1（当前${bonus}层）`;
+    },
 });
 
 // 控火术：灼 B —— 下次你发动的攻击：每造成 2 伤害，赋予目标燃烧 1。
@@ -289,10 +289,10 @@ registerFireControlPair('fireControlHarvestB', '控火术：收', 'B', 2, 'enemy
     return true;
   },
   describe: () => '消耗目标全部/effect{燃烧}，每3层获得1魏启',
-  battleDescribe: (sctx) => {
-    const stacks = enemyTarget(sctx)?.getEffectStacks('burn') ?? 0;
-    return `消耗目标全部/effect{燃烧}（当前${stacks}层），获得${Math.floor(stacks / 3)}魏启`;
-  },
+    battleDescribe: (sctx) => {
+      const stacks = previewBurnStacks(sctx);
+      return `消耗目标全部/effect{燃烧}（当前${stacks}层），获得${Math.floor(stacks / 3)}魏启`;
+    },
 });
 
 // 控火术：扰 C —— 消耗自身所有燃烧，每层获得 3 护盾。

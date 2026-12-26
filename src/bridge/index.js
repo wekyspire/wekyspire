@@ -3,7 +3,7 @@ import { createBattle, startBattle, isBattleFinished } from '../core/flow/battle
 import AnimationSequencer from '../core/anim/sequencer.js';
 import { createBridgePresenter } from './presenter.js';
 import { createStateSync } from './stateSync.js';
-import { projectBattle, projectCardFull } from './projection.js';
+import { projectBattle, projectCardFull, projectHandCard } from './projection.js';
 import { createIntents } from './intents.js';
 import { createInteractionHandler } from './interactionHandler.js';
 import { EventNames } from './events.js';
@@ -128,6 +128,17 @@ export function createBridge({
     isFinished: () => isBattleFinished(battle),
 
     getProjection,
+
+    // 单张手牌按指定目标重投影（瞄准/拖牌掠过敌人时的卡面预览）：只读干跑，
+    // 不改战斗状态、不标脏。卡不在手牌或目标不在场 → null
+    previewCard: (uniqueID, targetUniqueID = null) => {
+      const { zones, enemies, allies } = battle.battleState;
+      const rt = zones.hand.find(c => c.uniqueID === uniqueID);
+      if (!rt) return null;
+      const target = targetUniqueID == null ? null
+        : [...enemies, ...allies].find(u => u.uniqueID === targetUniqueID) ?? null;
+      return projectHandCard(battle, rt, target);
+    },
   };
 }
 

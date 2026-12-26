@@ -319,6 +319,7 @@ export const syncBeats = {
   },
   // 在场卡（手牌）内容同步：显形 + 惰性烘面 + 拾取注册 + 激活流光 + 威力脉冲 + 冷却盖纱
   _syncCardContents(proj) {
+    proj = this._withCardPreview(proj);
     const present = new Map();
     for (const c of proj.hand) present.set(c.uniqueID, { card: c, zone: 'hand' });
     const glowCtx = this._handGlowContext();
@@ -374,11 +375,12 @@ export const syncBeats = {
    *  'discard' 弃牌语境（弃牌模式 ∨ 手牌选卡请求带 flavor:'discard'——花刀/刀法
    *            咏唱的选弃、发起方在 cardKit.buildCardSelectionRequest 声明）——
    *            灵活卡（flexible，碎铁类弃了不亏的卡）亮、condMet 熄；
-   *  'select' 其它选卡语境（万变拳/焚毁目标等）——全熄（此时「可用性」不是有效信息）。 */
+   *  'select' 其它选卡语境（万变拳/焚毁目标等）——全熄（此时「可用性」不是有效信息）。
+   *  选卡请求不分单选多选：手牌来源单选（原地点牌应答）请求上没有 picker 字段，同样是选卡语境。 */
   _handGlowContext() {
     if (this._dumpMode) return 'discard';
     const req = this._snapshot?.pendingInput?.request;
-    if (req && (req.picker === 'overlay' || req.count != null)) {
+    if (req?.kind === 'selectCards') {
       return req.flavor === 'discard' ? 'discard' : 'select';
     }
     return 'play';
@@ -393,6 +395,22 @@ export const syncBeats = {
     for (const c of this._snapshot?.hand ?? []) {
       this._views.get(c.uniqueID)?.setCondGlow(this._glowOn(ctx, c));
     }
+  },
+  // 卡面预览目标（拖牌/瞄准掠过敌人期间，入口在 input.js 的 _setDragTarget）：这一张卡的
+  // 投影换成按该目标算的版本，卡面数字随目标变；不看任何敌人时回到快照口径
+  // （core 侧卡面预览缺省取敌人里的最小值）。预览的卡离手即失效。
+  _setCardPreviewTarget(cardId, targetId) {
+    const cur = this._cardPreview;
+    if (cur?.cardId === cardId && cur?.targetId === targetId) return;
+    this._cardPreview = cardId ? { cardId, targetId } : null;
+    if ((cur || cardId) && this._snapshot) this._syncCardContents(this._snapshot);
+  },
+  _withCardPreview(proj) {
+    const pv = this._cardPreview;
+    if (!pv) return proj;
+    if (!proj.hand.some(c => c.uniqueID === pv.cardId)) { this._cardPreview = null; return proj; }
+    const card = this.bridge.previewCard(pv.cardId, pv.targetId);
+    return card ? { ...proj, hand: proj.hand.map(c => (c.uniqueID === pv.cardId ? card : c)) } : proj;
   },
   _syncButtons(proj) {
     const pending = proj.pendingInput?.request ?? null;

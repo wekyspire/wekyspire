@@ -178,6 +178,7 @@ export const inputBeats = {
       const targetId = this._targetableAimId(hit, this._aiming.mode);
       this._cancelAiming();
       if (targetId && !this._endTurnRequested && this._views.get(id)?.visualState !== 'disabled') {
+        this._setCardPreviewTarget(id, targetId); // 打出瞬间卡面保持按该目标算的数字
         this.bridge.intents.playCard(id, targetId);
       }
       return;
@@ -198,8 +199,9 @@ export const inputBeats = {
       const targetId = droppedOn ?? soloTarget ?? null;
       const displayPlayable = this._views.get(id)?.visualState !== 'disabled';
       // 回合过渡锁：拖拽发起后若锁落下（如锁内显示态尚未重刷的兜底），提交一并关闭
-      const played = displayPlayable && !this._endTurnRequested && (droppedOn || pastLine)
-        && this.bridge.intents.playCard(id, targetId);
+      const canPlay = displayPlayable && !this._endTurnRequested && (droppedOn || pastLine);
+      if (canPlay && targetId) this._setCardPreviewTarget(id, targetId); // 打出瞬间卡面保持按该目标算的数字
+      const played = canPlay && this.bridge.intents.playCard(id, targetId);
       if (!played) this.animator.enterIdle(id); // 弹簧收养：从松手位平滑滑回锚点
       return;
     }
@@ -300,11 +302,13 @@ export const inputBeats = {
     const pool = this._targetPool(mode);
     return pool.length === 1 ? pool[0].uniqueID : null;
   },
-  // 目标标注：最多一个单位高亮，随拖拽移动切换/清除
+  // 目标标注：最多一个单位高亮，随拖拽移动切换/清除；掠过敌人的同时把该卡的
+  // 卡面预览切到这个目标（移开即恢复）
   _setDragTarget(uniqueID) {
     if (this._dragTargetId === uniqueID) return;
     this._dragTargetId = uniqueID;
     for (const [id, unit] of this._units) unit.setHighlight(id === uniqueID);
+    this._setCardPreviewTarget(this._aiming?.id ?? this._dragging?.id ?? null, uniqueID);
   },
   _setHoveredCard(uniqueID) {
     if (this._viewer.hasCard(uniqueID)) return; // 查看器卡悬浮由画廊自管，不进手牌撑开/资源点链路

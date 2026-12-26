@@ -15,7 +15,7 @@ import { AddEffectInstruction } from '../instructions/effects.js';
 import { GainManaInstruction } from '../instructions/resources.js';
 import {
   enemyTarget, dealDamage, attackDamage, addEffect, addCard, drawCards, resolvedDamageText,
-  randomAliveEnemy, reactFx,
+  previewBurnStacks, randomAliveEnemy, reactFx,
 } from './cardKit.js';
 
 // ==== 多段链（火花 C/B/A + 终极火花 S）：每段独立结算，随机目标 ====
@@ -139,7 +139,7 @@ function burnSnapCard({ id, tier, exhaust, promotesTo }) {
     },
     describe: () => '消耗目标一半/effect{燃烧}，每层造成2固定伤害',
     battleDescribe: (sctx) => {
-      const stacks = enemyTarget(sctx)?.getEffectStacks('burn') ?? 0;
+      const stacks = previewBurnStacks(sctx);
       return `消耗目标一半/effect{燃烧}：${Math.floor(stacks / 2) * 2}固定伤害`;
     },
   });

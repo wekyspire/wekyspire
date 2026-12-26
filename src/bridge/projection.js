@@ -80,9 +80,12 @@ export const KEYWORD_LABELS = Object.freeze({
   locked: '锁定', // 焚毁烙印 modifier（词条经 patch 进视图——挂上即随卡面重烘见页脚）
 });
 
-export function projectCardFull(battle, rt) {
+// 全量卡投影。previewTarget = 卡面预览目标（瞄准/拖牌掠过敌人时由表现层指定）：
+// 设了就按该目标算卡面数字；不设由内容侧的预览口径取敌人里的最小值。
+export function projectCardFull(battle, rt, previewTarget = null) {
   const def = getSkillDefinition(rt.defId);
   const sctx = makeSkillCtx(battle.ctx, rt);
+  if (previewTarget) sctx.target = previewTarget;
   return {
     ...projectSkill(rt),
     name: def.name ?? rt.defId,
@@ -117,6 +120,30 @@ export function projectCardFull(battle, rt) {
     // 未应用描述（机制详情）：仅双轨卡提供（战斗卡面按住 Shift 临时切换），
     // 纯机制卡（无 battleDescribe）本身就是未应用口径，无切换意义 → null
     textAlt: def.battleDescribe && def.describe ? def.describe(sctx) : null,
+  };
+}
+
+/** 手牌卡投影（projectBattle 的手牌逐张口径）。previewTarget 见 projectCardFull。 */
+export function projectHandCard(battle, rt, previewTarget = null) {
+  const ctx = battle.ctx;
+  const usable = canUseSkill(ctx, rt);
+  // 不可用原因（首期只标「咏唱发动会被手牌压力挡下」——这类灰卡玩家看不出原因，
+  // 需要 UI 给出提示；资源/冷却不足肉眼可读，不在此列）
+  const def = getSkillDefinition(rt.defId);
+  const blocked = (!usable && def?.cardMode === 'chant' && !rt.isActivated
+    && !chantActivationLegal(ctx, rt, def)) ? 'chantPressure' : null;
+  // locked（无人战体「解除威胁」）：被锁定的卡——回合结束时仍在手则被焚毁，
+  // 离手即免除；不影响任何操作（BattleStage 据此挂四角锁定标记）。
+  // 锁定已迁移为内建 `locked` modifier，此处投影派生布尔（stage 零改动）
+  // 条件满足金光：def.condition 声明的条件加成此刻成立（蓄满一击手牌数/火墙
+  // 有燃烧等）；仅在卡可用时点亮（冷却中亮 = 噪音）。flexible = 灵活卡标记
+  //（弃牌选卡期间前端给这类卡打金光——弃它 = 触发其灵活效果）。
+  const condMet = usable && !!def?.condition && (() => {
+    try { return !!def.condition(makeSkillCtx(ctx, rt)); } catch { return false; }
+  })();
+  return {
+    ...projectCardFull(battle, rt, previewTarget), usable, blocked,
+    locked: hasCardModifier(rt, 'locked'), condMet, flexible: !!def?.flexible,
   };
 }
 
@@ -160,24 +187,7 @@ export function projectBattle(battle) {
     // 手牌额外带 usable：可用性判定本体在 core（canUseSkill），本地渲染直接调 core；
     // 但直播观战端没有 core，只能吃投影——故随投影下发，远端 bridge 据此回答
     // intents.canPlayCard（BattleStage.js:811 用它定手牌亮度）
-    hand: battleState.zones.hand.map(rt => {
-      const usable = canUseSkill(ctx, rt);
-      // 不可用原因（首期只标「咏唱发动会被手牌压力挡下」——这类灰卡玩家看不出原因，
-      // 需要 UI 给出提示；资源/冷却不足肉眼可读，不在此列）
-      const def = getSkillDefinition(rt.defId);
-      const blocked = (!usable && def?.cardMode === 'chant' && !rt.isActivated
-        && !chantActivationLegal(ctx, rt, def)) ? 'chantPressure' : null;
-      // locked（无人战体「解除威胁」）：被锁定的卡——回合结束时仍在手则被焚毁，
-      // 离手即免除；不影响任何操作（BattleStage 据此挂四角锁定标记）。
-      // 锁定已迁移为内建 `locked` modifier，此处投影派生布尔（stage 零改动）
-      // 条件满足金光：def.condition 声明的条件加成此刻成立（蓄满一击手牌数/火墙
-      // 有燃烧等）；仅在卡可用时点亮（冷却中亮 = 噪音）。flexible = 灵活卡标记
-      //（弃牌选卡期间前端给这类卡打金光——弃它 = 触发其灵活效果）。
-      const condMet = usable && !!def?.condition && (() => {
-        try { return !!def.condition(makeSkillCtx(ctx, rt)); } catch { return false; }
-      })();
-      return { ...projectCardFull(battle, rt), usable, blocked, locked: hasCardModifier(rt, 'locked'), condMet, flexible: !!def?.flexible };
-    }),
+    hand: battleState.zones.hand.map(rt => projectHandCard(battle, rt)),
     // 结算区（发动/被跨节拍处理的卡）：仅 id 列表——手牌来源的卡视图已在离手前
     // 的 hand 投影中建好；牌库来源（如斩进阶的宾语转化）无既有卡面，由 presenter
     // 的 cardShowcased/cardTransformed 载荷代投影 cardView（cardAdded 同款协议）。

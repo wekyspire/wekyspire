@@ -445,6 +445,7 @@ export class BattleStage {
     // 诅咒/状态卡的卡手设计靠这条流程重新生效）
     this._dumpMode = false;
     this._dumpSel = new Set();
+    this._cardPreview = null; // 卡面预览目标 { cardId, targetId }（拖牌/瞄准掠过敌人，见 sync.js）
     // ---- 战后奖励面板宿主----
     // 战斗结束后**不换舞台**：奖励 overlay 直接画在战斗舞台的 uiScene 上，背景仍是战斗房间；
     // 领取/跳过之后由 runController 在**切幕中点**把舞台换成塔楼层——这样"战斗房 → 塔楼"的

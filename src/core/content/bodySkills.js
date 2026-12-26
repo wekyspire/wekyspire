@@ -13,11 +13,11 @@ import { zoneOf } from '../state/battleState.js';
 import { UseSkillInstruction, SkillCooldownInstruction } from '../instructions/skill.js';
 import { GainActionPointsInstruction } from '../instructions/resources.js';
 import { DrawCardsInstruction, DiscardCardInstruction, TransformCardInstruction } from '../instructions/cards.js';
-import { DealDamageInstruction, previewDamage } from '../instructions/combat.js';
+import { DealDamageInstruction } from '../instructions/combat.js';
 import { ChantTriggerInstruction } from '../instructions/turn.js';
 import { TIER_RANK, packOf } from '../run/rewards.js';
 import {
-  attackAmount, attackDamage, resolvedDamageText, enemyTarget,
+  attackAmount, attackDamage, resolvedDamageText, previewDamageAmount,
   dealDamage, drawCards, addCard, randomAliveEnemy,
   isLastHandCardAtPlay, aoeAttack, gainShield, addEffect,
   requestHandSelection, selected, reactFx,
@@ -347,14 +347,8 @@ const ELBOW_STRIKE_IDS = Object.freeze([
 
 // 肘击伤害预览文本（带 elbow 标记）：牢大的翻倍只认 tags 含 elbow 的伤害，
 // 预估必须带同一标记走真实 PRE 管线，才能「所见即所算」（battle.md A5）。
-// resolvedDamageText（cardKit）不带 tags，此处本地补一版带标记的干跑。
 function elbowDamageText(sctx, base) {
-  const amount = attackAmount(sctx, base);
-  const target = enemyTarget(sctx);
-  const { damage } = target
-    ? previewDamage(sctx, { source: sctx.player, target, amount, tags: ['elbow'] })
-    : { damage: amount };
-  return `${damage}伤害`;
+  return `${previewDamageAmount(sctx, attackAmount(sctx, base), ['elbow'])}伤害`;
 }
 
 // 肘击打击位（D→C→B→A）：咏唱1（轻压力），每次咏唱触发（每回合 P5）随机敌人

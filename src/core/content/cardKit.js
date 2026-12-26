@@ -19,10 +19,11 @@ import {
 } from '../instructions/cards.js';
 import { PlayerTurnEndInstruction, ChantTriggerInstruction } from '../instructions/turn.js';
 import AwaitPlayerInputInstruction from '../instructions/input.js';
-import { enemyTarget, resolvedDamageText } from './skills.js';
+import { enemyTarget, resolvedDamageText, previewDamageAmount, previewBurnStacks } from './skills.js';
 
-// 选靶与文本：复用 skills.js 的统一口径（玩家指定优先 → 首个存活敌人）
-export { enemyTarget, resolvedDamageText };
+// 选靶与文本：复用 skills.js 的统一口径（选靶 = 玩家指定优先 → 首个存活敌人；
+// 卡面预览 = 玩家指定优先 → 敌人里的最小值）
+export { enemyTarget, resolvedDamageText, previewDamageAmount, previewBurnStacks };
 
 // ---- 攻击算式 ----
 
