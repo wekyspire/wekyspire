@@ -224,6 +224,9 @@ export default defineConfig(({mode}) => {
     server: {
       host: 'localhost',
       port: 5177,
+      // Windows 打包试玩档时会独占新建的 ZIP，监听它会触发 EBUSY 并中断开发服。
+      // 仅忽略 tmp 里的压缩包，试玩页和存档仍然可读。
+      watch: { ignored: ['**/tmp/**/*.zip'] },
       // 公网远程验收口：wekyspire-dev.hineven.site 经服务器 Apache 反代 + SSH 反向
       // 隧道打进本机，Host 头非 localhost 会被 vite ≥4.5 的 DNS rebinding 防护 403。
       // 白名单只放这一个域（不开 true——dev 服务器暴露面越小越好）。
