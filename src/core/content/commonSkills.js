@@ -30,7 +30,7 @@ const tactics = {
   type: 'normal', pack: 'common', endlessOnly: true, openingChoice: true, cardMode: 'normal',
   cost: { mana: 0, actionPoint: 1 }, charges: { max: 1, cooldownTurns: 2 },
 };
-const edgeText = n => `${n}/named{穿透}伤害，抽1张牌`;
+const edgeText = n => `${n}/named{穿透}伤害，抽1`;
 registerSkill({
   ...tactics, id: 'testEdgeC', series: 'testEdge', image: 'testEdge', name: '试锋', tier: 'C', targetMode: 'enemy',
   use(sctx) {
@@ -79,7 +79,7 @@ registerSkill({
     addEffect(sctx, 'bankedAction', 1);
     return true;
   },
-  describe: () => '4护盾，/effect{待发}1（下回合+1行动力）',
+  describe: () => '4护盾，/effect{待发}1',
 });
 
 // ---- 状态卡（敌方塞入，非奖励池）----

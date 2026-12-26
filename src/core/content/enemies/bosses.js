@@ -508,7 +508,7 @@ registerEnemy({
     if (unit.actionIndex === 0) {
       for (let i = 0; i < 2; i++) {
         actx.kernel.submitInstruction(new UnitSpawnInstruction({
-          unit: getEnemyDefinition('courtSquire').createUnit(), source: unit }));
+          unit: getEnemyDefinition('courtSquire').createUnit(), source: unit, formationSize: 3 }));
       }
       return;
     }
@@ -542,7 +542,7 @@ registerEnemy({
     const twoSlots = aliveEnemies(bs).length <= enemySlotCap(bs) - 2;
     if (unit._recall && squires < 2 && twoSlots) {
       actx.kernel.submitInstruction(new UnitSpawnInstruction({
-        unit: getEnemyDefinition('courtSquire').createUnit(), source: unit }));
+        unit: getEnemyDefinition('courtSquire').createUnit(), source: unit, formationSize: 3 }));
     }
   },
   getIntention: (unit, battleState) => {
@@ -1286,7 +1286,7 @@ registerEnemy({
     ctx.kernel.submitInstruction(new AddEffectInstruction({ target: unit, effectId: 'dodge', stacks: 1 }));
     for (let i = 0; i < 2; i++) {
       ctx.kernel.submitInstruction(new UnitSpawnInstruction({
-        unit: getEnemyDefinition('butterflyLarva').createUnit(), source: unit }));
+        unit: getEnemyDefinition('butterflyLarva').createUnit(), source: unit, formationSize: 3 }));
     }
   },
   act(actx) {
@@ -1323,7 +1323,7 @@ registerEnemy({
     } else if (larvae.length < 2) {
       // 【孕卵】补位
       actx.kernel.submitInstruction(new UnitSpawnInstruction({
-        unit: getEnemyDefinition('butterflyLarva').createUnit(), source: unit }));
+        unit: getEnemyDefinition('butterflyLarva').createUnit(), source: unit, formationSize: 3 }));
     } else if (unit._soloRage) {
       // 孤蝶狂化：孕卵拍永久改为蝶针
       actx.kernel.submitInstruction(new DealDamageInstruction({

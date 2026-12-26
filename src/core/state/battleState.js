@@ -140,7 +140,7 @@ export function allAliveUnits(battleState, player) {
 // slot = 敌人在敌排的固定站位号（0 起，标量随单位可序列化），位置换算在舞台槽位表
 // （stage/scenes：slotTransform 敌排分支）。分配规则：
 //   · 初始编成按「对称集合」占槽——1 只居中（Boss 单挑位）、3 只满幅；
-//   · 战斗中召唤取最低空槽，先 inner 后两翼自然外扩；
+//   · 战斗中召唤默认取最低空槽，成队的随从优先填该编成里的空位；
 //   · 占用口径 = 活体或假死（将复苏的尸体还躺着，别让新怪叠上去）；真死单位的槽位可被
 //     复用（尸体隐藏，同槽无视觉冲突），召唤型 Boss 杀完仆从还能再召。
 // 上限 = DEFAULT_MAX_ENEMIES（唯一全局常量，禁止各处写死）：召唤守卫的缺省值，
@@ -171,12 +171,15 @@ export function assignInitialEnemySlots(battleState) {
   });
 }
 
-// 最低空槽（召唤用）；满员返回 null
-export function lowestFreeEnemySlot(battleState) {
+// 成队召唤复用初始编成的对称站位。例如居中的首领带两名随从，先补左翼，再补右翼。
+// 只选新来者的位置。预期位置已满时照常取最低空槽，满员才返回 null。
+export function lowestFreeEnemySlot(battleState, formationSize = 0) {
   const occupied = new Set();
   for (const e of battleState.enemies) {
     if (!e.isDead() || (e._reviveCountdown ?? 0) > 0) occupied.add(e.slot);
   }
+  const preferred = ENEMY_INITIAL_SLOTS[formationSize - 1]?.find(s => !occupied.has(s));
+  if (preferred != null) return preferred;
   for (let s = 0; s < ENEMY_SLOT_COUNT; s++) {
     if (!occupied.has(s)) return s;
   }

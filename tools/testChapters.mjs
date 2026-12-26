@@ -13,6 +13,9 @@ import { restoreRunFromSave } from '../src/core/run/saveRestore.js';
 import { generateEncounter, spawnEnemy } from '../src/core/run/floorEnemyGenerator.js';
 import { isBattleKind } from '../src/core/run/towerLayout.js';
 import { createSkillRuntime } from '../src/core/state/skillRuntime.js';
+import { getSkillDefinition } from '../src/core/skills/registry.js';
+import { getEffectDefinition } from '../src/core/effects/registry.js';
+import { ENEMY_INITIAL_SLOTS, lowestFreeEnemySlot } from '../src/core/state/battleState.js';
 import { activeRelics } from '../src/core/run/prep.js';
 import { promoteCard } from '../src/core/run/promotion.js';
 import { keywordsOf } from '../src/core/skills/cardModifiers.js';
@@ -27,6 +30,36 @@ function battle(enemies, relics = [], deck = punches) {
 }
 function hit(d, target, amount) {
   d.dispatch(new DealDamageInstruction({ source: d.player, target, amount }));
+}
+
+// 「待发」保持为可悬停的效果词条，说明只随词条走。下回合兑现时不受上限裁切。
+{
+  const effect = getEffectDefinition('bankedAction');
+  const face = getSkillDefinition('gatherForceC').describe();
+  assert.ok(face.includes(`/effect{${effect.name}}1`));
+  assert.ok(!face.includes('下回合') && effect.description.includes('下回合'));
+  const d = battle(['knightCommander'], [], Array(10).fill('gatherForceC'));
+  const ap = d.player.actionPoints;
+  d.play('gatherForceC');
+  assert.equal(d.player.getEffectStacks('bankedAction'), 1);
+  d.endTurn();
+  assert.equal(d.player.actionPoints, ap + 1);
+  assert.equal(d.player.getEffectStacks('bankedAction'), 0);
+  assert.deepEqual(d.state.enemies.map(e => e.slot).sort(), ENEMY_INITIAL_SLOTS[2]);
+}
+// 幼虫出生在花瓣两侧。击倒右边的一只，第三拍要补回原空位，不挪动仍在场的单位。
+{
+  const d = battle(['greenhouseQueen']);
+  const [queen, left, right] = d.state.enemies;
+  assert.deepEqual([left.slot, queen.slot, right.slot], ENEMY_INITIAL_SLOTS[2]);
+  assert.equal(lowestFreeEnemySlot(d.state, 3), lowestFreeEnemySlot(d.state));
+  hit(d, right, 500);
+  assert.ok(right.isDead());
+  for (let i = 0; i < 3; i++) d.endTurn();
+  const next = d.state.enemies.at(-1);
+  assert.notEqual(next, right);
+  assert.equal(next.defId, 'butterflyLarva');
+  assert.deepEqual([left.slot, queen.slot, next.slot], ENEMY_INITIAL_SLOTS[2]);
 }
 
 {
