@@ -575,7 +575,8 @@ function execRoom(S, t) {
   const merged = room === 'campTraining';
   const campUsed = merged ? !!run.roomData?.campUsed : !!S.roomDone;
   // 合并房按**动作名**分流（营地动作 / 训练动作各一套），避免落到对方的报错分支
-  const goCamp = room === 'camp' || (merged && ['rest', 'remi', 'upgrade'].includes(a));
+  const goCamp = room === 'camp' || room === 'campRest'
+    || (merged && ['rest', 'remi', 'upgrade'].includes(a));
   const goTraining = room === 'training' || (merged && ['train', 'up', 'upmode', 'draw', 'take', 'skipdraw'].includes(a));
   if (S.roomDone && !merged) throw new Error('本房间动作已完成，用 next 离开');
   if (goCamp) return execRoomCamp(S, t, campUsed);
@@ -1201,6 +1202,9 @@ function execNext(S) {
   } else if (run.currentRoom === 'shop') {
     S.roomDone = false;
     S.lastOutcome = '🛒 本层切换为商店房：act shop buy <#> ｜ act spin 拉杆 ｜ act bank 存取 ｜ next 离开';
+  } else if (run.currentRoom === 'campRest') {
+    S.roomDone = false;
+    S.lastOutcome = '🔥 本层切换为篝火营地：act rest 休整（恢复 35% 生命）｜next 直接离开（不能训练）';
   } else {
     S.lastOutcome = '离开房间';
   }

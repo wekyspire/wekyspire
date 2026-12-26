@@ -11,6 +11,7 @@ import { TowerRulerObject } from '../objects/TowerRulerObject.js';
 import { FloorPreviewObject } from '../objects/FloorPreviewObject.js';
 import { FloorChromeObject } from '../objects/FloorChromeObject.js';
 import { createParticlePool } from '../fx/gpu/particlePool.js';
+import { releaseGpuResource, scheduleGpuDestroy } from '../gpuResources.js';
 import { ZoneFrameObject } from '../objects/ZoneFrameObject.js';
 import { UI_CAMERA_LOOK_AT_Y } from '../StageManager.js';
 import { PanelObject, PANEL_ABOVE_Z } from '../objects/PanelObject.js';
@@ -355,7 +356,7 @@ export class MapStage {
   _disposeRelicGhost(g, onDone) {
     this._relicFlights.delete(g);
     this.uiScene.remove(g);
-    g.geometry.dispose();
+    scheduleGpuDestroy(g.geometry);
     g.material.dispose();   // map 归槽位/图标缓存共享，只弃材质
     onDone?.();
   }
@@ -901,18 +902,20 @@ export class MapStage {
       g.userData.tw?.kill();
       gsap.killTweensOf(g.scale);
       this.uiScene.remove(g);
-      g.geometry.dispose();
-      g.material.dispose();
+      releaseGpuResource(g.geometry);
+      releaseGpuResource(g.material);
     }
     this._relicFlights.clear();
     this._slotMeter.dispose();      // 槽位条（grit 纹理/轨道烘焙）
     this._ruler.dispose();          // 刻度尺（刻度材质/层号文本）
     this._floorChrome.dispose();    // 层链 chrome（层号烘焙/引出线/敌人预告一并释放）
     for (const child of [...this._tower.children]) { // 塔身层块（与 setFloor 重建同律）
-      child.geometry?.dispose?.();
-      child.material?.dispose?.();
+      releaseGpuResource(child.geometry);
+      releaseGpuResource(child.material);
       this._tower.remove(child);
     }
+    releaseGpuResource(this._towerTexture);
+    this._towerTexture = null;
     this._wilderness?.dispose(); // 荒原环境（天空穹/雪原/雪花/灯光，几何材质统一释放）
     this._wilderness = null;
     this._fxPool?.dispose();   // 世界 GPU 池（灰烬段/present 件）
@@ -920,6 +923,9 @@ export class MapStage {
     this.scene.fog = null;
     this._statusBar.dispose();
     this._topBar.dispose();
+    // 兜底清扫：两棵场景树里残留的几何/材质/贴图统一延迟回收（云噪声等共享纹理已 pin）。
+    disposeObject3DResources(this.uiScene, { detach: false, label: 'mapUi' });
+    disposeObject3DResources(this.scene, { detach: false, label: 'mapScene' });
   }
 
   /** 模块贴图同步取：命中 → THREE 纹理（propArt 同款 sRGB/各向异性）；未命中 null。 */
@@ -939,16 +945,11 @@ export class MapStage {
   // 其余白（贴图原色）。当前层金 tint 已移除（「到层」改由相机
   // 爬升表达，等美术资源到位后再做更多动画）。贴图缺席（headless/首拍加载中）为
   // 纯色块层。受光材质（Lambert）吃荒原灯组，与雪原同一套光照。
-  /** 房间表推入（run.roomTable 静态整局）——标尺花纹与 hover 房型的数据源；建局时推一次。 */
-  setRoomTable(table) {
-    this._ruler.setRoomTable(table);
-  }
-
   setFloor(floor, totalFloors) {
     this._floorState = { floor, totalFloors };
     if (this._cameraFloor == null) this._cameraFloor = floor; // 首次落位初始化，之后只由 arriveFloor 推进
     for (const child of [...this._tower.children]) {
-      child.geometry?.dispose?.();
+      scheduleGpuDestroy(child.geometry);
       child.material?.dispose?.();
       this._tower.remove(child);
     }

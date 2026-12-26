@@ -337,7 +337,7 @@ export function playRoomAmbience(roomType) {
     void play('powerOn');   // 机区通电一次性（走 TRACKS 默认电平）
     return playAmbience(['roomIndoor', 'roomCrtHum']);
   }
-  if (roomType === 'campTraining') return playAmbience(['roomIndoorTorch', 'roomCampfire']);
+  if (roomType === 'campTraining' || roomType === 'campRest') return playAmbience(['roomIndoorTorch', 'roomCampfire']);
   return null;
 }
 

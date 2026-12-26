@@ -39,6 +39,7 @@ import {
 import { additiveLight } from '../../post/passes.js';
 import { windField } from './wind.js';
 import { bloomPassFlag, setBloomWriter } from '../bloomOffset.js';
+import { GpuResourceScope } from '../../gpuResources.js';
 import { getParticleType, releaseIdleParticleTypes } from './particleTypes.js';
 
 const POOL_N = 16384; // 粒子上限（Σ 类型 cap 超此值 = 分配时报错，容量账摆明处）
@@ -114,29 +115,30 @@ function anchorPoint(anchorsS, aIdx, u, v, domainMode) {
  */
 export function createParticlePool(renderer, { space = 'world', name = 'particlePoolV2' } = {}) {
   if (renderer?.backend?.isWebGPUBackend !== true) return null;
+  const gpu = new GpuResourceScope(`particles:${space}`);
 
   // ---- 状态 buffer（每粒子 2×vec4；初始 age01 = -1 死槽）----
   const stateArr = new Float32Array(POOL_N * 2 * 4);
   for (let i = 0; i < POOL_N; i++) { stateArr[i * 8 + 3] = -1; stateArr[i * 8 + 7] = -1; }
-  const stateAttr = new StorageBufferAttribute(stateArr, 4);
+  const stateAttr = gpu.create(() => new StorageBufferAttribute(stateArr, 4), 'state');
 
   // ---- payload buffer（每粒子 2×vec4：P0 = anchorIdx+domainU+domainV+dist0，
   //      P1 = progress+arrived+ttlActual+speed0；出生帧盖定，域内参数永不重抽）----
   const payloadArr = new Float32Array(POOL_N * 2 * 4);
   for (let i = 0; i < POOL_N; i++) payloadArr[i * 8] = -1; // anchorIdx 缺省关
-  const payloadAttr = new StorageBufferAttribute(payloadArr, 4);
+  const payloadAttr = gpu.create(() => new StorageBufferAttribute(payloadArr, 4), 'payload');
 
   // ---- 类型表 / 锚点表 / alive 计数 ----
   const tArr = new Float32Array(MAX_T * T_STRIDE * 4);
-  const tAttr = new StorageBufferAttribute(tArr, 4);
+  const tAttr = gpu.create(() => new StorageBufferAttribute(tArr, 4), 'typeRows');
   const anchorArr = new Float32Array(MAX_ANCHOR * A_STRIDE * 4);
-  const anchorAttr = new StorageBufferAttribute(anchorArr, 4);
+  const anchorAttr = gpu.create(() => new StorageBufferAttribute(anchorArr, 4), 'anchors');
   const aliveArr = new Uint32Array(MAX_T);
-  const aliveAttr = new StorageBufferAttribute(aliveArr, 1);
+  const aliveAttr = gpu.create(() => new StorageBufferAttribute(aliveArr, 1), 'alive');
 
   // ---- 渲染 attribute（present pass 写、顶点/片元读，STORAGE|VERTEX 双用途）----
-  const renderColorAttr = new THREE.InstancedBufferAttribute(new Float32Array(POOL_N * 4), 4);
-  const renderMiscAttr = new THREE.InstancedBufferAttribute(new Float32Array(POOL_N * 4), 4);
+  const renderColorAttr = gpu.create(() => new THREE.InstancedBufferAttribute(new Float32Array(POOL_N * 4), 4), 'renderColor');
+  const renderMiscAttr = gpu.create(() => new THREE.InstancedBufferAttribute(new Float32Array(POOL_N * 4), 4), 'renderMisc');
 
   const stateS = storage(stateAttr, 'vec4', POOL_N * 2);
   const payloadS = storage(payloadAttr, 'vec4', POOL_N * 2);
@@ -327,7 +329,7 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
           // 积分 + 寿命
           posV.addAssign(velV.mul(uDt));
           ageV.addAssign(uDt.div(ttlA));
-          If(ageV.greaterThanEqual(1.0), () => killV.assign(int(1))); // ttl 保险丝
+          If(ageV.greaterThanEqual(1.0), () => { killV.assign(int(1)); }); // ttl 保险丝
           // 进度：mode 0 = ageProgress；mode 1 = distanceProgress（1 - dist/dist0）
           const ageProg = clamp(ageV, 0.0, 1.0);
           const distProg = oneMinus(clamp(distV.div(max(P0.w, 0.001)), 0.0, 1.0));
@@ -404,8 +406,8 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
   const stateV = storage(stateAttr, 'vec4', POOL_N * 2);
   const uProj11 = uniform(1.8);
 
-  const quad = new THREE.PlaneGeometry(1, 1);
-  const geo = new THREE.InstancedBufferGeometry();
+  const quad = gpu.create(() => new THREE.PlaneGeometry(1, 1), 'quad');
+  const geo = gpu.create(() => new THREE.InstancedBufferGeometry(), 'geo');
   geo.index = quad.index;
   geo.setAttribute('position', quad.attributes.position);
   geo.setAttribute('uv', quad.attributes.uv);
@@ -417,7 +419,7 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
   const aliveV = pA.w.greaterThanEqual(0.0).and(pA.w.lessThan(1.0));
   const aMiscV = instancedBufferAttribute(geo.attributes.aMisc, 'vec4');
 
-  const pointsMat = new PointsNodeMaterial({
+  const pointsMat = gpu.create(() => new PointsNodeMaterial({
     transparent: true,
     depthWrite: false,
     // UI 池关深度测试：粒子 z 取自卡牌锚点（与卡面同平面），深度相等被卡面
@@ -425,7 +427,7 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
     // 屏幕空间件，关深度由 renderOrder 定序即可；世界池保留（要被场景正确遮挡）。
     depthTest: space !== 'ui',
     fog: false,
-  });
+  }), 'material');
   pointsMat.positionNode = select(aliveV, pA.xyz, vec3(0.0, -100000.0, 0.0));
   pointsMat.sizeNode = select(aliveV, aMiscV.x.mul(uProj11), float(0.0));
   const d = length(uv().sub(0.5));
@@ -828,14 +830,7 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
 
   function dispose() {
     for (const r of rows) r.api?.dispose?.();
-    stateAttr.dispose();
-    payloadAttr.dispose();
-    tAttr.dispose();
-    anchorAttr.dispose();
-    aliveAttr.dispose();
-    geo.dispose();
-    quad.dispose();
-    pointsMat.dispose();
+    gpu.dispose();
     points.parent?.remove(points);
   }
 

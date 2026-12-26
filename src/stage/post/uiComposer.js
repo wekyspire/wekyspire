@@ -17,6 +17,7 @@ import {
 import { uSceneGrade } from '../fx/sceneMood.js';
 import { createBloomChain } from './bloomChain.js';
 import { renderBloomOffsetPass } from '../fx/bloomOffset.js';
+import { releaseGpuResource } from '../gpuResources.js';
 
 /**
  * 建 uiScene composer。
@@ -105,10 +106,10 @@ export function createUiComposer() {
   }
 
   function dispose() {
-    rt.dispose();
-    rtBloomOff.dispose();
+    releaseGpuResource(rt);
+    releaseGpuResource(rtBloomOff);
+    releaseGpuResource(blackTex);
     bloom.dispose();
-    blackTex.dispose();
     disposeFullScreenPass(finalScene);
   }
 

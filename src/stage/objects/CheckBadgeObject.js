@@ -9,6 +9,7 @@
 // 仅浏览器可烘焙（需真实 canvas）；node 退化为占位纹理（契约测试前提）。
 
 import * as THREE from 'three';
+import { scheduleGpuDestroy } from '../gpuResources.js';
 
 const PX_PER_WU = 10;
 
@@ -31,7 +32,7 @@ export class CheckBadgeObject extends THREE.Mesh {
   }
 
   dispose() {
-    this.geometry.dispose();
+    scheduleGpuDestroy(this.geometry);
     this.material.map?.dispose?.();
     this.material.dispose();
   }

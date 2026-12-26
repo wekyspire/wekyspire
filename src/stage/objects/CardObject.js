@@ -17,7 +17,7 @@ import { additiveLight } from '../post/passes.js';
 import { CardFxLayer } from './CardFxLayer.js';
 import { hitTestRegions } from '../richtext/layout.js';
 import { costBadgeUvs } from '../richtext/cardFace.js';
-import { deferDisposeTexture } from '../deferredDispose.js';
+import { GpuResourceScope } from '../gpuResources.js';
 
 // 余烬色板（加色混合，r/g/b 0~1）：火线喷出的火星从深橙到亮黄
 const EMBER_COLORS = [
@@ -73,9 +73,13 @@ export class CardObject extends THREE.Group {
     this.cardHeight = cardHeight;
     this._bakeFace = bakeFace || defaultBakeFace;
 
-    this._material = new MeshBasicNodeMaterial({ transparent: true });
-    this._face = new THREE.Mesh(new THREE.PlaneGeometry(cardWidth, cardHeight), this._material);
-    this._face.name = 'face';
+    this._gpu = new GpuResourceScope('card');
+    this._material = this._gpu.create(() => new MeshBasicNodeMaterial({ transparent: true }));
+    this._face = this._gpu.create(() => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(cardWidth, cardHeight), this._material);
+      m.name = 'face';
+      return m;
+    });
     this.add(this._face);
 
     // 卡面特效层：C0 补丁 + C1~C3 叠加件统一在此（z 分层约定见 CardFxLayer 头注释）；
@@ -139,13 +143,14 @@ export class CardObject extends THREE.Group {
   // 纹理与 hit map 成对替换的唯一落点（§4.6 铁律）
   _setBakedFace({ texture, hitRegions, width, height }) {
     const old = this._material.map;
+    this._gpu.own(texture, 'face');
     this._material.map = texture;
     this._material.needsUpdate = true;
     // 费用徽章位置随卡面数据刷新（C0 徽章辉光 mask 的唯一数据源——绘制规则的
     // 单一事实源在 cardFace.costBadgeUvs，换脸/晋升/变换全经此落点故不会漂移）
     if (this.fx?.body) this.fx.body.costBadges = costBadgeUvs(this._cardData?.cost);
     this.fx?.body?.rebind?.(); // C0 着色链随新脸重建（同构图命中 program 缓存，只换纹理绑定）
-    deferDisposeTexture(old);
+    if (old && old !== texture) this._gpu.release(old);
     this._hitRegions = hitRegions || [];
     // hit map 用烘焙布局坐标（与牌面世界尺寸无关），uv 反算时按此尺寸还原
     this._layoutSize = { width: width || this.cardWidth, height: height || this.cardHeight };
@@ -260,16 +265,18 @@ export class CardObject extends THREE.Group {
   _ensureEmbers() {
     if (this._embers) return;
     const n = 48;
-    const positions = new Float32Array(n * 3);
-    const colors = new Float32Array(n * 3);
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    const material = additiveLight(new THREE.PointsMaterial({
-      size: 1.5, vertexColors: true,
-      transparent: true, depthWrite: false, fog: false,
-    }));
-    this._embers = new THREE.Points(geometry, material);
+    this._embers = this._gpu.create(() => {
+      const positions = new Float32Array(n * 3);
+      const colors = new Float32Array(n * 3);
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      const material = additiveLight(new THREE.PointsMaterial({
+        size: 1.5, vertexColors: true,
+        transparent: true, depthWrite: false, fog: false,
+      }));
+      return new THREE.Points(geometry, material);
+    }, 'embers');
     this._embers.frustumCulled = false;
     this._embers.position.z = 1.2;   // 牌面前方
     this._embers.renderOrder = 5;
@@ -340,13 +347,10 @@ export class CardObject extends THREE.Group {
     this.fx.dispose();
     if (this._embers) {
       this.remove(this._embers);
-      this._embers.geometry.dispose();
-      this._embers.material.dispose();
       this._embers = null;
     }
-    this._material.map?.dispose?.();
-    this._material.dispose();
-    this._face.geometry.dispose();
+    this.removeFromParent();
+    this._gpu.dispose();
   }
 }
 

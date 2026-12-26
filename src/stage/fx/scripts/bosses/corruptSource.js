@@ -23,6 +23,7 @@
 //   受击（它挨打）：木屑崩落 + 树汁 + 菌网一缩 + 独眼一眨
 //   死亡：眼熄 → 根网回收 → 树体灰塌（孢子一次性释放）
 import * as THREE from 'three';
+import { pinGpuResource } from '../../../gpuResources.js';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
   Fn, uniform, uv as uvOf, mix, attribute, positionLocal,
@@ -132,6 +133,7 @@ function eyeTexture() {
   g.fillRect(6, 60, 116, 8);
   _eyeTex = new THREE.CanvasTexture(c);
   _eyeTex.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(_eyeTex, 'boss:corruptSource:eye');
   return _eyeTex;
 }
 
@@ -157,6 +159,7 @@ function splinterTexture() {
   g.beginPath(); g.moveTo(14, 28); g.lineTo(52, 14); g.stroke();
   _splinterTex = new THREE.CanvasTexture(c);
   _splinterTex.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(_splinterTex, 'boss:corruptSource:splinter');
   return _splinterTex;
 }
 

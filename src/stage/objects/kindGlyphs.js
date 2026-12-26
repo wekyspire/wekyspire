@@ -8,6 +8,7 @@
 // 色：战斗类除 Boss 外全灰（2026-10-26 用户定）——普通/精英只靠符号与刻度长短区分。
 import * as THREE from 'three';
 import { UI_FONT } from '../richtext/uiFont.js';
+import { pinGpuResource } from '../gpuResources.js';
 
 // 楼层语义表（小标尺刻度长短/配色 + 预告文案共用）：
 // len = 刻度长档（wu；current 档由标尺自身 HDR 通道接管，不在此表）；
@@ -22,6 +23,7 @@ export const KIND_SEMANTICS = Object.freeze({
   event:     { draw: 'question', len: 2.0, color: 0xa8c6e8, label: '事件',              hint: null },
   challenge: { draw: 'flag',     len: 2.4, color: 0xeda24e, label: '挑战事件',          hint: '挑战精英、遭遇敌人或走安全小路' },
   market:    { draw: 'coin',     len: 2.0, color: 0xe8c86a, label: '购物事件',          hint: '光顾商店或领取金币' },
+  restEvent: { draw: 'question', len: 2.2, color: 0xa8c6e8, label: '休息事件',          hint: '篝火休整或领取其它补给' },
   myth:      { draw: 'gem',      len: 2.4, color: 0xc9a6e8, label: '神话事件',          hint: '建设中，暂无事发生' },
   gurpas:    { draw: 'star',     len: 2.3, color: 0xa8c6e8, label: '古尔帕斯之店',      hint: null },
 });
@@ -125,6 +127,7 @@ export function kindGlyphTexture(kind) {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
+  pinGpuResource(tex, `kindGlyph:${kind}`);
   _texCache.set(kind, tex);
   return tex;
 }

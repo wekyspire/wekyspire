@@ -20,15 +20,23 @@ import { createRng } from '../state/rng.js';
 import { allEnemies, getEnemyDefinition } from '../enemies/registry.js';
 import { deriveBattleSeed, bandFloor, chapterOf, kindStaticOf, TOWER_TOTAL_FLOORS } from './towerLayout.js';
 
-// ---- 楼层难度曲线（调平衡只动这里；自变量 = band 坐标）----
-// 章1 表驱动（陡升后收平等 Boss），章 2 表驱动（ENEMIES_2.md 阶梯 10→15，
-// F17/F20 精英位为占位值 D=12/13——精英 base 12 落两窗），章 3–4 每 2 层 +1；
+// ---- 楼层难度（调平衡只动这里）----
+// 章1 采用**固定战斗序列**口径（ENEMIES_1.md：第 1/2/3/4/5 场战斗 = 2/3/5/7/10，其后恒 10）：
+// 序号只数静态编排里的固定战斗层；**事件层掷出的战斗不占序号**，预算走所在层的 band
+// 曲线（2026-10-29 用户定——事件战斗是额外随机性，不推动主线难度）。精英层不占序号，
+// 预算走 band 表；挑战支线不占序号（可选支线，见 generateSideBattle）。
+// band 等价曲线 [2,3,5,6,7,8,9,10,10,10] 使五场固定战斗（band 1/2/5/5/9）的序列预算
+// 与固定序号一致。章 2 表驱动（ENEMIES_2.md 阶梯 10→15），章 3–4 每 2 层 +1；
 // Boss 层难度按章取值。D 是一层战斗的总预算，与编成难度对齐（漂移 ±2）。
 const BAND_CHAPTER_START = [1, 12, 23, 34];       // band 坐标各章起点（= towerLayout.BAND_START）
 const CHAPTER_BASE = [2, 9, 13, 17];              // 章1/章3/章4 起始难度（章2 表驱动，[1] 槽不再消费）
-const CHAPTER1_CURVE = [2, 3, 5, 6, 7, 10, 10, 10, 10, 11]; // 章1 表驱动（精英/Boss 消费带内对应位；新编排精英位 rel10 → band6.6 → D=10 正好落精英占位档）。前段放缓（L2/L3 是 build 零成长窗口）+ 中段压平
+const CHAPTER1_BATTLE_CURVE = [2, 3, 5, 7, 10];   // 第 N 场**固定**战斗（事件层掷出的战斗不计入）
+const CHAPTER1_CURVE = [2, 3, 5, 6, 7, 8, 9, 10, 10, 10]; // band 等价曲线（精英层/挑战支线消费）
 const CHAPTER2_CURVE = [10, 11, 11, 12, 12, 12, 13, 13, 13, 15]; // 章2 表驱动（ENEMIES_2.md 阶梯；F21=15 是 Boss 前冲刺层）
 const BOSS_DIFFICULTY = [8, 11, 14, 18];
+// 前 3 场战斗：玩家构筑尚未起步，编成难度硬上限 5（ENEMIES_1.md 特殊难度规则）。
+const EARLY_BATTLE_COUNT = 3;
+const EARLY_BATTLE_MAX_COST = 5;
 
 /** 楼层难度（自变量 = band 坐标；Boss 位返回 Boss 难度；越界钳到 1..44）。 */
 export function floorDifficulty(band) {
@@ -39,6 +47,25 @@ export function floorDifficulty(band) {
   const ch = BAND_CHAPTER_START.findIndex((s, i) =>
     f >= s && (i === BAND_CHAPTER_START.length - 1 || f < BAND_CHAPTER_START[i + 1]));
   return CHAPTER_BASE[ch] + Math.floor((f - BAND_CHAPTER_START[ch]) / 2);
+}
+
+// 章1 固定战斗序号（只数静态编排的 battle 层；事件层掷出的战斗、精英层都不占序号）。
+// 静态表整局不变，历史重放与真实生成自然同源。
+function chapter1BattleOrdinal(floor) {
+  let n = 0;
+  for (let f = 1; f <= floor; f++) {
+    if (kindStaticOf(f) === 'battle') n++;
+  }
+  return n;
+}
+
+/** 章1 某场**固定**战斗的预算：曲线外恒 10；前 3 场叠加编成难度硬上限 5。 */
+function chapter1BattleOpts(floor) {
+  const n = Math.max(1, chapter1BattleOrdinal(floor));
+  return {
+    difficulty: CHAPTER1_BATTLE_CURVE[Math.min(n, CHAPTER1_BATTLE_CURVE.length) - 1],
+    maxCost: n <= EARLY_BATTLE_COUNT ? EARLY_BATTLE_MAX_COST : Infinity,
+  };
 }
 
 // ---- 战斗模板（主题编成）----
@@ -57,35 +84,43 @@ const TEMPLATES = [
   // —— 第一章主题战（ENEMIES_1.md；cost=设计卡标定遭遇难度）——
   { id: 'wraithBurst', name: '怨灵爆发', cost: 6, minFloor: 4, maxFloor: 6, once: true,
     slots: [{ fixed: 'wraithA' }, { fixed: 'wraithB' }] },
-  { id: 'slimeNest', name: '黏巢', cost: 3, minFloor: 2, maxFloor: 3, once: true,
+  { id: 'slimeNest', name: '黏巢', cost: 3, minFloor: 1, maxFloor: 2, once: true,
     slots: [{ fixed: 'slime' }, { fixed: 'slimeletA' }] },
-  { id: 'hazardCargo', name: '危险货运', cost: 4, minFloor: 2, maxFloor: 4, once: true,
+  { id: 'hazardCargo', name: '危险货运', cost: 4, minFloor: 2, maxFloor: 3, once: true,
     slots: [{ fixed: 'blastPod' }, { fixed: 'slimeletA' }, { fixed: 'slimeletB' }] },
   { id: 'thornPath', name: '荆棘小径', cost: 5, minFloor: 3, maxFloor: 5, once: true,
     slots: [{ fixed: 'hedgehog' }, { fixed: 'thornWeed' }, { fixed: 'slimeletA' }] },
-  { id: 'slimeletBurst', name: '小史莱姆爆发', cost: 4, minFloor: 2, maxFloor: 5, once: true,
+  { id: 'slimeletBurst', name: '小史莱姆爆发', cost: 4, minFloor: 3, maxFloor: 4, once: true,
     slots: [{ fixed: 'slimeletA' }, { fixed: 'slimeletA' }, { fixed: 'slimeletB' }, { fixed: 'slimeletB' }] },
   { id: 'slimeBurst', name: '史莱姆爆发', cost: 6, minFloor: 3, maxFloor: 5, once: true, excl: ['slimeletBurst'],
     slots: [{ fixed: 'slimeletA' }, { fixed: 'slimeletA' }, { fixed: 'slimeletB' }, { fixed: 'slimeletB' }, { fixed: 'slimeB' }] },
-  { id: 'mudFlat', name: '沼泽泥地', cost: 6, minFloor: 5, maxFloor: 9, once: true, excl: ['rotEye'],
+  { id: 'mudFlat', name: '沼泽泥地', cost: 6, minFloor: 3, maxFloor: 10, once: true, excl: ['rotEye', 'rotHeart'],
     slots: [{ fixed: 'mossBallC' }, { fixed: 'mossBallB' }, { fixed: 'slime' }] },
-  { id: 'pester', name: '难缠麻烦', cost: 6, minFloor: 4, maxFloor: 5, once: true,
+  { id: 'pester', name: '难缠麻烦', cost: 6, minFloor: 2, maxFloor: 10, once: true,
     slots: [{ fixed: 'hedgehog' }, { fixed: 'mossBallA' }, { fixed: 'pufferToadA' }] },
-  { id: 'toadPool', name: '蛤蟆漩涡', cost: 7, minFloor: 4, maxFloor: 7, once: true, excl: ['greatToadPool'],
+  { id: 'toadPool', name: '蛤蟆漩涡', cost: 7, minFloor: 3, maxFloor: 10, once: true, excl: ['greatToadPool'],
     slots: [{ fixed: 'pufferToadA' }, { fixed: 'pufferToadB' }, { fixed: 'pufferToadC' }] },
   { id: 'greatToadPool', name: '大蛤蟆漩涡', cost: 8, minFloor: 4, maxFloor: 10, once: true, excl: ['toadPool'],
     slots: [{ fixed: 'pufferToadA' }, { fixed: 'pufferToadB' }, { fixed: 'pufferToadC' }, { fixed: 'mossBallA' }] },
-  { id: 'rotEye', name: '腐败之眼', cost: 9, minFloor: 4, maxFloor: 10, once: true, excl: ['rotHeart', 'mudFlat'],
+  { id: 'rotEye', name: '腐败之眼', cost: 9, minFloor: 3, maxFloor: 10, once: true, excl: ['rotHeart', 'mudFlat'],
     slots: [{ fixed: 'mossBallA' }, { fixed: 'mossBallB' }, { fixed: 'rottenRoot' }, { fixed: 'rottenRootB' }] },
-  { id: 'rotHeart', name: '腐败之心', cost: 10, minFloor: 4, maxFloor: 10, once: true, excl: ['rotEye'],
+  { id: 'rotHeart', name: '腐败之心', cost: 10, minFloor: 3, maxFloor: 10, once: true, excl: ['rotEye', 'mudFlat'],
     slots: [{ fixed: 'rottenRoot' }, { fixed: 'rottenRoot' }, { fixed: 'rottenRootB' }, { fixed: 'rottenTreeHeart' }] },
-  { id: 'creviceA', name: '石缝生物A', cost: 5, minFloor: 3, maxFloor: 10, once: true, excl: ['creviceB', 'creviceC'],
+  // 石缝生物族（E/A/B/C/D 五套互斥；全部 once）
+  { id: 'creviceE', name: '石缝生物E', cost: 5, minFloor: 2, maxFloor: 10, once: true,
+    excl: ['creviceA', 'creviceB', 'creviceC', 'creviceD'],
+    slots: [{ fixed: 'blastPodB' }, { fixed: 'stoneCocoon' }] },
+  { id: 'creviceA', name: '石缝生物A', cost: 6, minFloor: 2, maxFloor: 10, once: true,
+    excl: ['creviceB', 'creviceC', 'creviceD', 'creviceE'],
     slots: [{ fixed: 'blastPodB' }, { fixed: 'stoneCocoon' }, { fixed: 'mossBallA' }] },
-  { id: 'creviceB', name: '石缝生物B', cost: 9, minFloor: 4, maxFloor: 10, once: true, excl: ['creviceA', 'creviceC'],
+  { id: 'creviceB', name: '石缝生物B', cost: 9, minFloor: 2, maxFloor: 10, once: true,
+    excl: ['creviceA', 'creviceC', 'creviceD', 'creviceE'],
     slots: [{ fixed: 'blastPod' }, { fixed: 'stoneCocoon' }, { fixed: 'pufferToadA' }] },
-  { id: 'creviceC', name: '石缝生物C', cost: 9, minFloor: 4, maxFloor: 10, once: true, excl: ['creviceA', 'creviceB'],
+  { id: 'creviceC', name: '石缝生物C', cost: 9, minFloor: 2, maxFloor: 10, once: true,
+    excl: ['creviceA', 'creviceB', 'creviceD', 'creviceE'],
     slots: [{ fixed: 'blastPodB' }, { fixed: 'blastPodB' }, { fixed: 'stoneCocoon' }, { fixed: 'pufferToadA' }] },
-  { id: 'rockfall', name: '石头崩落', cost: 10, minFloor: 4, maxFloor: 10, once: true,
+  { id: 'creviceD', name: '石缝生物D', cost: 10, minFloor: 2, maxFloor: 10, once: true,
+    excl: ['creviceA', 'creviceB', 'creviceC', 'creviceE'],
     slots: [{ fixed: 'blastPod' }, { fixed: 'stoneCocoon' }, { fixed: 'rockSnail' }] },
   { id: 'thicket', name: '草丛', cost: 6, minFloor: 2, maxFloor: 10, once: true,
     slots: [{ fixed: 'thornWeed' }, { fixed: 'thornWeed' }, { fixed: 'thornWeedB' }] },
@@ -105,7 +140,7 @@ const TEMPLATES = [
     slots: [{ fixed: 'buzzbugA' }, { fixed: 'buzzbugB' }, { fixed: 'buzzbugA' }, { fixed: 'diggerMole' }] },
   { id: 'bugSwarm', name: '全是虫虫', cost: 8, minFloor: 4, maxFloor: 10, once: true, excl: ['skyLandFeast'],
     slots: [{ fixed: 'buzzbugA' }, { fixed: 'buzzbugB' }, { fixed: 'buzzbugA' }, { fixed: 'buzzbugB' }] },
-  { id: 'trinity', name: '三位一体', cost: 12, minFloor: 4, maxFloor: 10, once: true,
+  { id: 'trinity', name: '三位一体', cost: 11, minFloor: 4, maxFloor: 10, once: true,
     slots: [{ fixed: 'diggerMole' }, { fixed: 'rottenTreeHeart' }, { fixed: 'rockSnail' }] },
   // —— 第二章主题战（ENEMIES_2.md；cost = 设计卡标定遭遇难度，全部 once ——
   // 潜伏/暴露/双雄三互斥，操练↔实弹、罪人↔押送↔赎罪分段互斥；蛊惑首槽 oneOf 择一）——
@@ -173,7 +208,7 @@ const TEMPLATES = [
 ];
 
 // Boss 表（Boss 只经 boss 分支出场，永不进通配池）：按章定 Boss 身份（塔楼改制：
-// Boss 层 = 17/35/53/65，身份随章取）。值 = 候选池（rng.pick 抽一）。
+// 章 1-3 Boss 层 = 17/35/53，章 4 = 62/63/64/67；身份随章取）。值 = 候选池（rng.pick 抽一）。
 // 章1 五候选 / 章2 三题 / 章3 四考 / 章4 终塔双候选（神兵躯壳、怪异的瑞米
 // ——三者编成方式待定，暂按入池轮换）——设计与缩放口径见 ENEMY_GENERATION.md §4.3。
 const BOSS_POOL_OF_CHAPTER = Object.freeze({
@@ -246,14 +281,18 @@ function templateUsable(tpl, band, eliteDay, usedOnce) {
   return true;
 }
 
-// 选模板（纯函数：同 band/rng/usedOnce 恒定同结果——历史重放依赖这一点）。
+// 选模板（纯函数：同 band/rng/usedOnce/opts 恒定同结果——历史重放依赖这一点）。
 // 难度窗是硬门槛：编成难度与当层预算差超过 ±DRIFT 的战斗
 // **永不生成**——含兜底路径（通用模板常驻各层难度窗内，窗空即数据配错，直接抛错
 // 比静默破窗好）。权重随难度差衰减：diff 0/1/2 → 4/2/1。
-function pickTemplateInner(band, eliteDay, rng, usedOnce = new Set()) {
-  const D = floorDifficulty(band);
+// opts.difficulty = 显式预算（章1 战斗序列口径）；opts.maxCost = 编成难度硬上限
+//（章1 前 3 场 ≤5）——超上限模板连兜底路径也不进池。
+function pickTemplateInner(band, eliteDay, rng, usedOnce = new Set(), opts = {}) {
+  const D = opts.difficulty ?? floorDifficulty(band);
+  const maxCost = opts.maxCost ?? Infinity;
   const costs = new Map(TEMPLATES.map(t => [t, templateCost(t, band)]));
-  const usable = TEMPLATES.filter(t => templateUsable(t, band, eliteDay, usedOnce) && costs.get(t) != null);
+  const usable = TEMPLATES.filter(t => templateUsable(t, band, eliteDay, usedOnce)
+    && costs.get(t) != null && costs.get(t) <= maxCost);
   // 优先往低随机（全局规则）：常规池 =
   // [D−DRIFT, D]，只往小随不往大随；池子空了（本局 once 模板耗尽等）才逐级上浮
   // D+1、D+2 **补位**——上浮是兜底不是平级选项。三层试玩实测死亡集中在编成难度
@@ -268,12 +307,15 @@ function pickTemplateInner(band, eliteDay, rng, usedOnce = new Set()) {
     }
     return rng.pick(weighted);
   }
-  // 窗空兜底：取编成难度**最接近**预算的可用模板（不再硬抛）。章 3 是「未装修」章：
-  // 敌人 base 4-7、模板成本上限 12，而 D 曲线 13-17——已知数据缺口，硬抛会把塔层
-  // 锁死（旧口径在旧 27 层起即全空，此前靠 PROD 章 1 封顶掩盖）；就近取材至少给出
-  // 一战，章 3 内容补齐后窗口自然收紧。真无模板（池空）仍抛——那是注册表配错。
+  // 窗空兜底：章 1-2 数据完整——窗空即配错，直接抛（ENEMY_GENERATION「不用兜底」）。
+  // 章 3-4 是「未装修」章：敌人 base 4-7、模板成本上限 12，而 D 曲线 13-17——
+  // 已知数据缺口，硬抛会把塔层锁死；暂取编成难度**最接近**预算的可用模板兜底，
+  // 内容补齐后删除此分支（章 3 起点 band 23）。
   if (usable.length === 0) {
     throw new Error(`band ${band}（塔层难度 D=${D}）无可用战斗模板（窗 [${D - DRIFT}, D+2] 全空——数据配错）`);
+  }
+  if (band < 23) {
+    throw new Error(`band ${band}（塔层难度 D=${D}）漂移窗 [${D - DRIFT}, D+2] 内无模板（数据配错——章 1/2 无兜底）`);
   }
   return usable.reduce((a, b) => Math.abs(costs.get(a) - D) <= Math.abs(costs.get(b) - D) ? a : b);
 }
@@ -310,6 +352,11 @@ export function generateEncounter(run, kind = null) {
   }
 
   const eliteDay = k === 'elite' && eligiblePool(band, true).length > 0;
+  const isChapter1 = chapterOf(floor) === 0;
+  // 章1 **固定战斗**：预算按固定序号；事件层掷出的战斗不占序号，走 band 表；
+  // 精英层不占序号，同样走 band 表。
+  const fixedBattle = kindStaticOf(floor) === 'battle';
+  const mainOpts = isChapter1 && k === 'battle' && fixedBattle ? chapter1BattleOpts(floor) : {};
 
   // once/互斥历史：确定性重放 1..floor-1 的普通战斗层模板选择（每层独立派生 rng，
   // 与真实生成同分布——重放只做模板选择这一步 rng 消耗，与真实生成的后续槽位
@@ -318,10 +365,11 @@ export function generateEncounter(run, kind = null) {
   for (let f = 1; f < floor; f++) {
     if ((run.roomTable?.[f] ?? kindStaticOf(f)) !== 'battle') continue;
     const fRng = createRng(deriveBattleSeed(run.seed, f) ^ 0x5EED);
-    const tpl = pickTemplateInner(Math.round(bandFloor(f)), false, fRng, usedOnce);
+    const fOpts = chapterOf(f) === 0 && kindStaticOf(f) === 'battle' ? chapter1BattleOpts(f) : {};
+    const tpl = pickTemplateInner(Math.round(bandFloor(f)), false, fRng, usedOnce, fOpts);
     if (tpl.once) usedOnce.add(tpl.id);
   }
-  const picked = pickTemplateInner(band, eliteDay, rng, usedOnce);
+  const picked = pickTemplateInner(band, eliteDay, rng, usedOnce, mainOpts);
   return postprocessHp(fillTemplate(picked, band, rng), rng);
 }
 

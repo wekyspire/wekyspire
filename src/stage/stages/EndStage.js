@@ -13,6 +13,7 @@ import { TextBlockObject } from '../objects/TextBlockObject.js';
 import { ButtonObject } from '../objects/ButtonObject.js';
 import { Picker } from '../picker/Picker.js';
 import { sharedRelicArtCache } from '../art/relicArt.js';
+import { scheduleGpuDestroy } from '../gpuResources.js';
 
 const PX_PER_WU = 10; // 与 TextBlockObject 同约定（10 逻辑像素 = 1 世界单位）
 const KILLS_SHOW_MAX = 8;   // 讨伐清单至多逐条列 8 种，余者并入「另 K 种」
@@ -266,7 +267,7 @@ export class EndStage {
     for (const m of this._disposables) {
       gsap.killTweensOf(m.material);
       gsap.killTweensOf(m.position);
-      m.geometry?.dispose?.();
+      scheduleGpuDestroy(m.geometry);
       if (!m.userData?.sharedMap) m.material?.map?.dispose?.(); // 共享纹理（遗物立绘）不销毁
       m.material?.dispose?.();
     }

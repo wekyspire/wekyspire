@@ -20,6 +20,7 @@
 //
 // 机位纪律同 pyro：按舞台真 fov 反解，不写死距离；转段全程不切特写。
 import * as THREE from 'three';
+import { pinGpuResource } from '../../../gpuResources.js';
 import { duelPose } from '../../camera.js';
 import { groundRing, screenFlash, lampPulse } from '../../spells/blocks.js';
 import { registerEnemyHitBeat, registerEnemyLunge, enemyImpactBeat } from '../../spells/enemyHitFx.js';
@@ -65,6 +66,7 @@ function ringTexture(thin = true) {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   _ringTex.set(key, tex);
+  pinGpuResource(tex, `boss:pangolin:ring${key}`);
   return tex;
 }
 
@@ -88,6 +90,7 @@ function streakTexture() {
   g.fillRect(0, 0, 128, 128);
   _streakTex = new THREE.CanvasTexture(c);
   _streakTex.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(_streakTex, 'boss:pangolin:streak');
   return _streakTex;
 }
 
@@ -147,6 +150,7 @@ function slabTexture() {
   g.restore();
   _slabTex = new THREE.CanvasTexture(c);
   _slabTex.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(_slabTex, 'boss:pangolin:slab');
   return _slabTex;
 }
 
@@ -171,6 +175,7 @@ function shardTexture() {
   g.beginPath(); g.moveTo(64, 4); g.lineTo(70, 26); g.lineTo(58, 26); g.closePath(); g.fill();
   _shardTex = new THREE.CanvasTexture(c);
   _shardTex.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(_shardTex, 'boss:pangolin:shard');
   return _shardTex;
 }
 
@@ -203,6 +208,7 @@ function spikeTexture() {
   }
   _spikeTex = new THREE.CanvasTexture(c);
   _spikeTex.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(_spikeTex, 'boss:pangolin:spike');
   return _spikeTex;
 }
 
@@ -229,6 +235,7 @@ function clawTexture() {
   g.beginPath(); g.moveTo(14, 51); g.quadraticCurveTo(128, 14, 246, 26); g.stroke();
   _clawTex = new THREE.CanvasTexture(c);
   _clawTex.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(_clawTex, 'boss:pangolin:claw');
   return _clawTex;
 }
 
@@ -288,6 +295,7 @@ function crackTexture() {
   g.fillRect(0, 0, S, S);
   _crackTex = new THREE.CanvasTexture(c);
   _crackTex.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(_crackTex, 'boss:pangolin:crack');
   return _crackTex;
 }
 

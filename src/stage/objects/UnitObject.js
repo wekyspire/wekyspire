@@ -28,7 +28,7 @@ import { DEFERRED_ON, applyGbufHardTest } from '../post/gbufDepth.js'; // 本体
 import { UnitFxLayer } from '../fx/unitFxLayer.js';
 import { makeShieldDome, shieldDomeLevel } from '../fx/shieldDome.js';
 import { BLOOM_LAYER } from '../fx/bloomOffset.js';
-import { deferDisposeTexture } from '../deferredDispose.js';
+import { GpuResourceScope, pinGpuResource } from '../gpuResources.js';
 import { UI_FONT } from '../richtext/uiFont.js';
 import { isAttackKind } from '../../core/intentKinds.js';
 
@@ -260,22 +260,31 @@ export class UnitObject extends THREE.Group {
     // VFX 固定四层宿主（L0 本体补丁 + L1–L3 overlay 槽位池；fx/unitFxLayer.js）——
     // 挂 billboard 的分组在这里建好，aura 配方只经它推 level
     this._fxLayer = new UnitFxLayer(this);
+    // 单位视图的 GPU 资源所有权：构造完成即整体登记（效果行是重建频繁的子 scope）
+    this._gpu = new GpuResourceScope(`unit:${uniqueID}`);
+    this._gpu.adopt(this);
+    this._effectGpu = this._gpu.child('effectRows');
   }
 
   /** 立牌纹理挂载（异步到图后调用）：替换占位色块，按图片纵横比重排平面。 */
   setArt(img) {
     const aspect = img.naturalWidth / img.naturalHeight;
-    const texture = new THREE.Texture(img);
-    texture.needsUpdate = true;
-    texture.colorSpace = THREE.SRGBColorSpace;
-    const old = this._body.material.map;
+    this._gpu.release(this._body.material.map);
+    const texture = this._gpu.create(() => {
+      const t = new THREE.Texture(img);
+      t.needsUpdate = true;
+      t.colorSpace = THREE.SRGBColorSpace;
+      return t;
+    }, 'art');
     this._body.material.map = texture;
     this._body.material.color.set(0xffffff);
     this._body.material.needsUpdate = true;
     this._fxLayer?.body?.rebind?.(); // L0 着色链在立绘落地后建（USE_MAP 变体重编的同位时机）
-    deferDisposeTexture(old);
-    this._body.geometry.dispose();
-    this._body.geometry = new THREE.PlaneGeometry(this._standeeHeight * aspect, this._standeeHeight);
+    this._gpu.disposeNow(this._body.geometry);
+    this._body.geometry = this._gpu.create(
+      () => new THREE.PlaneGeometry(this._standeeHeight * aspect, this._standeeHeight),
+      'bodyGeo',
+    );
     this._groundRadius = this._standeeHeight * aspect * 0.5;
     this._hasArt = true;
   }
@@ -334,15 +343,19 @@ export class UnitObject extends THREE.Group {
 
     // 数字文本：HP 比。效果有独立效果行（血条上方 fxRows），不再附文本后缀
     const text = `${projection.hp}/${projection.maxHp}`;
-    const { texture, width, height } = this._bakeLabel(text);
+    const { texture, width, height } = this._gpu.createWith(
+      () => this._bakeLabel(text),
+      (b) => b.texture,
+      'hpLabel',
+    );
     const old = this._labelMaterial.map;
     this._labelMaterial.map = texture;
     this._labelMaterial.needsUpdate = true;
-    deferDisposeTexture(old);
+    if (old && old !== texture) this._gpu.release(old);
     const w = width / this._ppw;
     const h = height / this._ppw;
-    this._label.geometry.dispose();
-    this._label.geometry = new THREE.PlaneGeometry(w, h);
+    this._gpu.disposeNow(this._label.geometry);
+    this._label.geometry = this._gpu.create(() => new THREE.PlaneGeometry(w, h), 'hpLabelGeo');
     this._label.position.y = Math.max(
       -(HP_BAR_HEIGHT / 2 + h / 2 + 0.5),
       h / 2 - 3.1, // 钳住不沉进地板（hpBar 在脚底上方 3.4，标签底至少离地 0.3）
@@ -431,15 +444,19 @@ export class UnitObject extends THREE.Group {
       this._intention.visible = false;
       return;
     }
-    const { texture, width, height } = bakeIntentionStrip(intention, this._ppw, this._anisotropy);
+    const { texture, width, height } = this._gpu.createWith(
+      () => bakeIntentionStrip(intention, this._ppw, this._anisotropy),
+      (b) => b.texture,
+      'intention',
+    );
     const old = this._intentionMaterial.map;
     this._intentionMaterial.map = texture;
     this._intentionMaterial.needsUpdate = true;
-    deferDisposeTexture(old);
+    if (old && old !== texture) this._gpu.release(old);
     const w = width / this._ppw;
     const h = height / this._ppw;
-    this._intention.geometry.dispose();
-    this._intention.geometry = new THREE.PlaneGeometry(w, h);
+    this._gpu.disposeNow(this._intention.geometry);
+    this._intention.geometry = this._gpu.create(() => new THREE.PlaneGeometry(w, h), 'intentionGeo');
     this._intention.visible = true;
     this._intention.userData.token = {
       type: 'intention',
@@ -455,15 +472,19 @@ export class UnitObject extends THREE.Group {
 
   /** 盾徽数值重烘：文本变才动（setUnit 签名已过滤）；左锚定接在盾徽右侧。 */
   _rebakeShieldLabel(sh) {
-    const { texture, width, height } = this._bakeLabel(`${sh}`);
+    const { texture, width, height } = this._gpu.createWith(
+      () => this._bakeLabel(`${sh}`),
+      (b) => b.texture,
+      'shieldLabel',
+    );
     const old = this._shieldLabelMaterial.map;
     this._shieldLabelMaterial.map = texture;
     this._shieldLabelMaterial.needsUpdate = true;
-    deferDisposeTexture(old);
+    if (old && old !== texture) this._gpu.release(old);
     const w = width / this._ppw;
     const h = height / this._ppw;
-    this._shieldLabel.geometry.dispose();
-    this._shieldLabel.geometry = new THREE.PlaneGeometry(w, h);
+    this._gpu.disposeNow(this._shieldLabel.geometry);
+    this._shieldLabel.geometry = this._gpu.create(() => new THREE.PlaneGeometry(w, h), 'shieldLabelGeo');
     this._shieldLabel.position.set(1.1 + 0.35 + w / 2, 0, 0); // 盾徽右缘 + 间隙 + 半宽（左锚定）
   }
 
@@ -491,27 +512,30 @@ export class UnitObject extends THREE.Group {
       const ih = icon.height / this._ppw;
       const bw = FX_ROW_PAD + iw + FX_ICON_GAP + tw + FX_ROW_PAD;
       const bh = Math.max(th, ih) + 0.5;
-      const row = new THREE.Group();
-      row.name = `fx:${e.effectId}`;
-      const pick = { type: 'effect', payload: { effectId: e.effectId, name: e.name } };
-      const bg = statusify(new THREE.Mesh(
-        new THREE.PlaneGeometry(bw, bh),
-        new THREE.MeshBasicMaterial({ color: FX_ROW_BG, transparent: true, opacity: 0.62, depthWrite: false, fog: false }),
-      ), 5);
-      bg.userData.token = pick;
-      const iconMesh = statusify(new THREE.Mesh(
-        new THREE.PlaneGeometry(iw, ih),
-        new THREE.MeshBasicMaterial({ map: icon.texture, transparent: true, fog: false }),
-      ), 6);
-      iconMesh.position.set(-bw / 2 + FX_ROW_PAD + iw / 2, 0, 0.02);
-      iconMesh.userData.token = pick;
-      const textMesh = statusify(new THREE.Mesh(
-        new THREE.PlaneGeometry(tw, th),
-        new THREE.MeshBasicMaterial({ map: label.texture, transparent: true, fog: false }), // 真 alpha 混合保 AA（同主标签）
-      ), 6);
-      textMesh.position.set(-bw / 2 + FX_ROW_PAD + iw + FX_ICON_GAP + tw / 2, 0, 0.02);
-      textMesh.userData.token = pick;
-      row.add(bg, iconMesh, textMesh);
+      const row = this._effectGpu.create(() => {
+        const r = new THREE.Group();
+        r.name = `fx:${e.effectId}`;
+        const pick = { type: 'effect', payload: { effectId: e.effectId, name: e.name } };
+        const bg = statusify(new THREE.Mesh(
+          new THREE.PlaneGeometry(bw, bh),
+          new THREE.MeshBasicMaterial({ color: FX_ROW_BG, transparent: true, opacity: 0.62, depthWrite: false, fog: false }),
+        ), 5);
+        bg.userData.token = pick;
+        const iconMesh = statusify(new THREE.Mesh(
+          new THREE.PlaneGeometry(iw, ih),
+          new THREE.MeshBasicMaterial({ map: icon.texture, transparent: true, fog: false }),
+        ), 6);
+        iconMesh.position.set(-bw / 2 + FX_ROW_PAD + iw / 2, 0, 0.02);
+        iconMesh.userData.token = pick;
+        const textMesh = statusify(new THREE.Mesh(
+          new THREE.PlaneGeometry(tw, th),
+          new THREE.MeshBasicMaterial({ map: label.texture, transparent: true, fog: false }), // 真 alpha 混合保 AA（同主标签）
+        ), 6);
+        textMesh.position.set(-bw / 2 + FX_ROW_PAD + iw + FX_ICON_GAP + tw / 2, 0, 0.02);
+        textMesh.userData.token = pick;
+        r.add(bg, iconMesh, textMesh);
+        return r;
+      }, `effectRow:${e.effectId}`);
       // 左对齐：背板左缘对齐血条左缘；行自下而上堆叠（第一个效果最贴近血条）
       row.position.set(-HP_BAR_WIDTH / 2 + bw / 2, y + bh / 2, 0.1);
       this._hpBar.add(row);
@@ -521,14 +545,8 @@ export class UnitObject extends THREE.Group {
   }
 
   _clearEffectRows() {
-    for (const row of this._fxRows) {
-      for (const mesh of row.children) {
-        mesh.geometry.dispose();
-        mesh.material.map?.dispose?.();
-        mesh.material.dispose();
-      }
-      this._hpBar.remove(row);
-    }
+    this._effectGpu?.clear();
+    for (const row of this._fxRows) this._hpBar.remove(row);
     this._fxRows = [];
   }
 
@@ -617,13 +635,13 @@ export class UnitObject extends THREE.Group {
   setHighlight(on) {
     if (on === !!this._ring) return;
     if (on) {
-      this._ring = new THREE.Mesh(
+      this._ring = this._gpu.create(() => new THREE.Mesh(
         new THREE.CircleGeometry(1, 32),
         new THREE.MeshBasicMaterial({
           color: 0xffd34c, transparent: true, opacity: 0.55,
           blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
         }),
-      );
+      ), 'highlight');
       const rx = this._groundRadius;
       this._ring.rotation.x = -Math.PI / 2;
       this._ring.position.y = 0.25;
@@ -631,8 +649,8 @@ export class UnitObject extends THREE.Group {
       this._rig.add(this._ring);
     } else {
       this._ring.parent?.remove(this._ring);
-      this._ring.geometry.dispose();
-      this._ring.material.dispose();
+      this._gpu.release(this._ring.geometry);
+      this._gpu.release(this._ring.material);
       this._ring = null;
     }
   }
@@ -648,27 +666,8 @@ export class UnitObject extends THREE.Group {
     this._tickFns.clear();
     this.setHighlight(false);
     this._clearEffectRows();
-    this._body.geometry.dispose();
-    this._body.material.map?.dispose?.();
-    this._body.material.dispose();
-    this._hpBg.geometry.dispose();
-    this._hpBg.material.dispose();
-    this._hpFill.geometry.dispose();
-    this._hpFill.material.dispose();
-    this._label.geometry.dispose();
-    this._labelMaterial.map?.dispose?.();
-    this._labelMaterial.dispose();
-    for (const piece of this._shieldFrame) {
-      piece.geometry.dispose();
-      piece.material.dispose();
-    }
-    this._shieldIconMaterial.dispose(); // 图标纹理全局共享，不销毁
-    this._shieldLabel.geometry.dispose();
-    this._shieldLabelMaterial.map?.dispose?.();
-    this._shieldLabelMaterial.dispose();
-    this._intention.geometry.dispose();
-    this._intentionMaterial.map?.dispose?.();
-    this._intentionMaterial.dispose();
+    this.removeFromParent();
+    this._gpu.dispose();
   }
 }
 
@@ -682,6 +681,7 @@ function shieldIconTexture() {
   if (typeof document === 'undefined') {
     _shieldIconTexture = new THREE.Texture({ width: 1, height: 1 });
     _shieldIconTexture.needsUpdate = true;
+    pinGpuResource(_shieldIconTexture, 'unit:shieldIcon');
     return _shieldIconTexture;
   }
   const S = 2;
@@ -714,6 +714,7 @@ function shieldIconTexture() {
   _shieldIconTexture = new THREE.Texture(c);
   _shieldIconTexture.needsUpdate = true;
   _shieldIconTexture.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(_shieldIconTexture, 'unit:shieldIcon');
   return _shieldIconTexture;
 }
 

@@ -16,6 +16,7 @@
 
 import * as THREE from 'three';
 import { WORLD_HEIGHT, UI_CAMERA_LOOK_AT_Y } from '../StageManager.js';
+import { scheduleGpuDestroy } from '../gpuResources.js';
 
 // ---- 烈度 → 演出参数映射（世界高度 100 基准） ----
 // 饱和曲线（MIN + (MAX-MIN) × min(1, 烈度/SAT)）：小伤害大幅减弱（1 点直伤只是
@@ -227,7 +228,7 @@ export class DamageVignette {
   }
 
   dispose() {
-    this.object.geometry.dispose();
+    scheduleGpuDestroy(this.object.geometry);
     this.object.material.map?.dispose?.();
     this.object.material.dispose();
   }

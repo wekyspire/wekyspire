@@ -11,6 +11,7 @@
 // 常驻雷暴由 bossStateFx 导演按 rage 层数推 level；件挂 _rig（跟随、yaw 对镜头），
 // 剧本点放走 burst()/pulse()。
 import * as THREE from 'three';
+import { pinGpuResource } from '../../../gpuResources.js';
 import { duelPose } from '../../camera.js';
 import { registerEnemyHitBeat } from '../../spells/enemyHitFx.js';
 import { registerEnemyAct } from '../enemyAct.js';
@@ -44,6 +45,7 @@ function streakTexture() {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   _streakTex = tex;
+  pinGpuResource(tex, 'boss:kardas:streak');
   return tex;
 }
 

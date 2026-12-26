@@ -23,6 +23,7 @@ export const DIM_META = {
 export const ROOM_META = {
   training: { name: '训练场' },
   camp: { name: '营地' },
+  campRest: { name: '篝火营地' },
   campTraining: { name: '营地训练场' },
   gurpas: { name: '古尔帕斯之店' },
   slot: { name: '老虎机' },

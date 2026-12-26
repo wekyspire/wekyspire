@@ -6,6 +6,7 @@
 // 锚点：默认左对齐到 (x, y)（面板的行流布局用左锚最省心）。
 
 import * as THREE from 'three';
+import { GpuResourceScope } from '../gpuResources.js';
 import { bakeAutoLine } from './textBakers.js';
 
 const PX_PER_WU = 10;
@@ -17,10 +18,12 @@ export class TextBlockObject extends THREE.Mesh {
    *   fontPx / tint: 缺省样式
    */
   constructor({ bakeText = null, fontPx = 16, tint = '#d4d4d4' } = {}) {
+    const gpu = new GpuResourceScope('textBlock');
     super(
-      new THREE.PlaneGeometry(1, 1),
-      new THREE.MeshBasicMaterial({ transparent: true, fog: false }),   // 文本不产大气衰减（世界场景内亦不雾）
+      gpu.create(() => new THREE.PlaneGeometry(1, 1)),
+      gpu.create(() => new THREE.MeshBasicMaterial({ transparent: true, fog: false })),   // 文本不产大气衰减（世界场景内亦不雾）
     );
+    this._gpu = gpu;
     this._bakeText = bakeText || defaultBakeText;
     this._fontPx = fontPx;
     this._tint = tint;
@@ -41,8 +44,12 @@ export class TextBlockObject extends THREE.Mesh {
     if (sig === this._sig) return;
     this._sig = sig;
     this.text = value;
-    this.material.map?.dispose?.();
-    const baked = this._bakeText(value, { fontPx: px, tint: color, maxWidth });
+    this._gpu.release(this.material.map);
+    const baked = this._gpu.createWith(
+      () => this._bakeText(value, { fontPx: px, tint: color, maxWidth }),
+      (b) => b.texture,
+      'text',
+    );
     this.material.map = baked.texture;
     this.material.needsUpdate = true;
     const w = Math.max(1, baked.width) / PX_PER_WU;
@@ -61,9 +68,8 @@ export class TextBlockObject extends THREE.Mesh {
   }
 
   dispose() {
-    this.geometry.dispose();
-    this.material.map?.dispose?.();
-    this.material.dispose();
+    this.removeFromParent();
+    this._gpu.dispose();
   }
 }
 

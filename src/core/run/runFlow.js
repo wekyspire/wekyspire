@@ -31,7 +31,7 @@ import {
 } from './towerLayout.js';
 
 // ---- 塔结构（唯一事实源 = towerLayout.js）----
-export const TOTAL_FLOORS = TOWER_TOTAL_FLOORS;                       // 过渡期 65 = 18×3 + 11
+export const TOTAL_FLOORS = TOWER_TOTAL_FLOORS;                       // 67 = 18×3 + 13
 export const isBossFloor = (floor) => kindStaticOf(floor) === 'boss';
 // Boss 掉落遗物的稀有度带（按章爬坡）。除 Boss 掉落外，遗物来源只剩
 // 商店房（老虎机/售货机/银行机三机同房）与古尔帕斯，正常局一局只见 0-2 件

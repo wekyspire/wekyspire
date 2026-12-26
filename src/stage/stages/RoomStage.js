@@ -21,6 +21,7 @@ import * as THREE from 'three';
 import { getScene } from '../scenes/index.js';
 import { FLOOR_Y } from '../scenes/dungeon3D.js';
 import { createVolumetricMoonlight } from '../scenes/volumetricMoon.js';
+import { disposeObject3DResources } from '../gpuResources.js';
 import { PanelObject, PANEL_ABOVE_Z } from '../objects/PanelObject.js';
 import { ContinueButtonObject } from '../objects/ContinueButtonObject.js';
 import { MachineMarkerObject } from '../objects/MachineMarkerObject.js';
@@ -472,6 +473,11 @@ export class RoomStage {
     this._unsubUnitArt = null;
     this._roomUnits?.dispose();
     this._roomUnits = null;
+    // 房间 PCG 场景（每次进房新建）：物理/燃烧世界与整棵场景树一并回收。
+    this._room?.propPhys?.dispose?.();
+    this._room?.combust?.dispose?.();
+    disposeObject3DResources(this._room?.group, { label: 'roomScene' });
+    this._room = null;
     this._unsubCardArt?.();
     this._unsubCardArt = null;
     this._composer?.dispose();
@@ -496,6 +502,9 @@ export class RoomStage {
     this._fxDisposeHooks.clear();
     this._notifyHub.dispose();     // 道具在途行为补间收尾（先于 cast 清空）
     this._cast.clear();
+    // 兜底清扫：两棵场景树里残留的几何/材质/贴图统一延迟回收。
+    disposeObject3DResources(this.uiScene, { detach: false, label: 'roomUi' });
+    disposeObject3DResources(this.scene, { detach: false, label: 'roomSceneAll' });
   }
 
   // ================= 内部：场景与机器 =================

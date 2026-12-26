@@ -3,7 +3,6 @@ import mitt from 'mitt';
 import AnimationSequencer from '../core/anim/sequencer.js';
 import DedicatedSequencer from '../core/anim/dedicatedSequencer.js';
 import Player, { PLAYER_BASE_HP, PLAYER_BASE_AP } from '../core/state/player.js';
-import { createSkillRuntime } from '../core/state/skillRuntime.js';
 import {
   createRun, enterBattle, finishBattle, completeRewards, completeRoom,
   assembleBattle, isBossFloor, advanceFloor, TOTAL_FLOORS, enterRoomFromPrep,
@@ -129,16 +128,11 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
     player: new Player({ maxHp: PLAYER_BASE_HP, maxMana: 3, maxActionPoints: PLAYER_BASE_AP }),
     route: save ? null : route,   // 读档恢复现场，不重复结算路线授予
     // 生产版封顶第一章：18 层 Boss 打完即终局（胜利/失败）——
-    // 二章及以后的内容与数值还没到能见人的时候。dev 保持全程 65 层（过渡塔高）。
+    // 二章及以后的内容与数值还没到能见人的时候。dev 保持全程 67 层（完整塔高）。
     // totalFloors 走 core 的覆盖位：advanceFloor 的终局判定/塔楼高度/层数文案全部随之。
     totalFloors: import.meta.env.PROD ? FIRST_CHAPTER_FLOORS : TOTAL_FLOORS,
   }));
   if (save) restoreRunFromSave(run, save); // 恢复原语在 core（headless 工具共用同一份）
-  else {
-    // 调试模式（开始界面勾选 / ?debug=1，仅新开局生效）：直发 GM 卡「一拳」（999 群伤固有）
-    // ——爬塔流程验证工具；读档不吃（调试局的卡组本身已含此卡，随存档走）
-    if (isDebug) run.player.deck.push(createSkillRuntime('onePunch'));
-  }
   // 装备遗物的 run 级修正每次从基准重算（增删装备/读档后都对齐；杜绝逐战叠加）
   refreshRunModifiers(run);
   run.storyMode = isStory; // 模式口径（扩）：剧情演出 + 瑞米（同伴出战/营地游荡/果实养成）只在故事模式；肉鸽模式无瑞米
@@ -490,14 +484,19 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
       if (!st?._endTurnRequested) return [];
       const key = `${st._snapshot?.turn?.side ?? '?'}:${st._snapshot?.turn?.count ?? -1}`;
       return key === st._endTurnLockKey ? ['结束回合锁未随新回合快照释放'] : [];
-    });
-    // 战斗卡死谓词（span 闸门保险丝本体）：活着却既不等输入也不推进，连续 3 拍才算
+    }, { persist: 3 });
+    // 战斗卡死谓词（span 闸门保险丝本体）：活着却既不等输入也不推进，连续 3 拍才算。
+    // ⚠ 玩家自由操作期是合法长寿命态：pendingInput 只表示结算期选牌/确认，普通玩家回合
+    // 内核在 PlayerTurnInstruction 里 WAIT、不挂 pendingInput——漏判会把「玩家思考」
+    // 当成卡死，6 秒后误杀 span 闸门。
     quiescence.add('battlePredicate', () => {
       const b = battleBridge;
       if (!b || b.isFinished()) return [];
+      const proj = b.getProjection();
+      if (proj?.turn?.side === 'player') return [];
       const stuck = battleQuiescent({
         alive: true,
-        pendingInput: b.getProjection()?.pendingInput != null,
+        pendingInput: proj?.pendingInput != null,
         queueCount: queueIdle() ? 0 : 1,
       });
       return stuck ? ['战斗活着但既不等输入也不推进（疑似卡死）'] : [];
@@ -549,9 +548,14 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
         if (run.gameStage !== 'battle') return true; // 离战而闸未收（调试硬重置/异常）：清场
         const b = battleBridge;
         if (!b || b.isFinished()) return false;
+        const proj = b.getProjection();
+        // 玩家自由操作期 = 合法长寿命态（pendingInput 只覆盖结算期选牌/确认，
+        // 普通玩家回合在 PlayerTurnInstruction 里 WAIT）。把它当卡死 = 玩家思考
+        // 超过保险丝就误杀闸门。
+        if (proj?.turn?.side === 'player') return false;
         // 双 sequencer 后「无活动」须两队列同看：战斗节拍在 battleSequencer（敌方
         // 回合演出期间 pendingInput 为空但队列在跑——漏看会把正常节拍误判成卡死）
-        return b.getProjection()?.pendingInput == null
+        return proj?.pendingInput == null
           && battleSequencer.pendingCount === 0
           && !dedicatedSequencer.findPending(i => i.id !== gateId);
       },

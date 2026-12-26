@@ -19,6 +19,7 @@ import { TextBlockObject } from './TextBlockObject.js';
 import { sharedRelicArtCache } from '../art/relicArt.js';
 import { RARITY_COLORS } from './RelicScrollPickerObject.js';
 import { UI_FONT } from '../richtext/uiFont.js';
+import { scheduleGpuDestroy } from '../gpuResources.js';
 
 // ---- 观感常量（世界单位；面板内宽 ≈ 22.6wu，行 4 枚图标）----
 const ICON = 3.9;            // 图标边长
@@ -427,7 +428,7 @@ export class RelicLoadoutObject extends THREE.Group {
         });
       } else {
         this.remove(drag.ghost);
-        drag.ghost.geometry.dispose();
+        scheduleGpuDestroy(drag.ghost.geometry);
         drag.ghost.material.dispose();
       }
       this._fireIntent?.({ action: 'equip', relicId: drag.entry.relic.id });
@@ -445,7 +446,7 @@ export class RelicLoadoutObject extends THREE.Group {
     this._setDropFrame?.(null);
     drag.entry.mat.opacity = 1;
     this.remove(drag.ghost);
-    drag.ghost.geometry.dispose();
+    scheduleGpuDestroy(drag.ghost.geometry);
     drag.ghost.material.dispose();
   }
 
@@ -491,7 +492,7 @@ export class RelicLoadoutObject extends THREE.Group {
       sp.ghost.scale.setScalar(1.16 * (1 - e * 0.14));
       if (sp.t >= 1) {
         this.remove(sp.ghost);
-        sp.ghost.geometry.dispose();
+        scheduleGpuDestroy(sp.ghost.geometry);
         sp.ghost.material.dispose();
         this._spring = null;
       }
@@ -506,7 +507,7 @@ export class RelicLoadoutObject extends THREE.Group {
     this.cancelDrag();
     if (this._spring) {
       this.remove(this._spring.ghost);
-      this._spring.ghost.geometry.dispose();
+      scheduleGpuDestroy(this._spring.ghost.geometry);
       this._spring.ghost.material.dispose();
       this._spring = null;
     }
@@ -519,7 +520,7 @@ export class RelicLoadoutObject extends THREE.Group {
   _disposeChild(child) {
     // 几何与材质随清场释放；贴图（图标/区边）归模块级缓存跨面板复用，不随实例销毁
     child.traverse?.((o) => {
-      o.geometry?.dispose();
+      scheduleGpuDestroy(o.geometry);
       if (o !== child) o.material?.dispose?.();
     });
     if (child.material && child.isMesh) child.material.dispose?.();

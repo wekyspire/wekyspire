@@ -101,6 +101,7 @@ export function resolveEvent(run, choiceId, ctx = null) {
     name: s.name,
     pages: (out.pages ?? []).map(p => ({ ...p })),
     effects: c.log.slice(mark),
+    outcome: out.outcome ?? null,   // 结局出口（切战斗/换房）：headless 回执用，Shell 由 pendingOutcome 消费
   };
 }
 

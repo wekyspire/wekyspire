@@ -14,31 +14,34 @@
 //   event     随机事件层——建表时按种子掷成 事件/战斗/商店（见 EVENT_ROLL）
 //   challenge 挑战事件（固定事件，三选一：精英战/普通战/安全小路）
 //   market    购物事件（固定事件，本层分岔：变商店房/金钱事件）
+//   restEvent 休息事件（固定事件：进休息房篝火休整（无训练桩）或领取其它补给）
 //   myth      神话事件（暂以无事发生的占位事件填充；正式内容后续大更新）
 //   gurpas    古尔帕斯之店
 //
-// 章 1-3 共用同一张 18 层表（TOWER.md「前三章节固定为18层」）；章 4 用 11 层**过渡表**
-// （三将军/最终考验等内容未建，正式 13 层表随章 4 重排落地）——过渡期总层数 65。
+// 章 1-3 共用同一张 18 层表（TOWER.md「前三章节固定为18层」）；章 4 为 13 层表
+// （考验 = 普通战斗；三将军/怪异瑞米/神兵残躯/最终考验四个 Boss 位——三将军等身份
+// 内容未建，Boss 身份暂由章 4 候选池抽取）——总层数 67。
 //
 // band 坐标：敌人难度带、遭遇模板区间、Boss 池等**内容侧全量保留旧 44 层绝对坐标**
 // （零内容重写），塔层 → 内容坐标经 bandFloor() 线性映射：章起点对齐章起点、章末
-// Boss 对齐章末 Boss（ch1-3：rel1→1 … rel17→11；ch4：rel1→34 … rel11→44）。
+// Boss 对齐章末 Boss（ch1-3：rel1→1 … rel17→11；ch4：rel1→34 … rel13→44）。
 
 import { createRng } from '../state/rng.js';
 
 // ---- 章 1-3 共用表（TOWER.md 编排；下标 0 = 章内第 1 层）----
 const CH1_3_LAYOUT = Object.freeze([
-  'battle', 'battle', 'event', 'battle', 'challenge', 'rest', 'shop', 'battle',
-  'event', 'elite', 'event', 'rest', 'battle', 'challenge', 'market', 'rest', 'boss', 'myth',
+  'battle', 'battle', 'event', 'rest', 'shop', 'challenge', 'battle', 'battle', 'event',
+  'event', 'restEvent', 'elite', 'battle', 'challenge', 'market', 'rest', 'boss', 'myth',
 ]);
-// ---- 章 4 过渡表（正式 13 层表待三将军/最终考验等内容就绪后替换）----
-const CH4_INTERIM_LAYOUT = Object.freeze([
-  'rest', 'gurpas', 'shop', 'event', 'battle', 'elite', 'event', 'battle', 'elite', 'rest', 'boss',
+// ---- 章 4 表（TOWER.md：考验 = 普通战斗；8/9/10/13 为 Boss 位）----
+const CH4_LAYOUT = Object.freeze([
+  'myth', 'battle', 'gurpas', 'battle', 'battle', 'rest', 'shop',
+  'boss', 'boss', 'boss', 'myth', 'rest', 'boss',
 ]);
 
-export const CHAPTER_LAYOUTS = Object.freeze([CH1_3_LAYOUT, CH1_3_LAYOUT, CH1_3_LAYOUT, CH4_INTERIM_LAYOUT]);
+export const CHAPTER_LAYOUTS = Object.freeze([CH1_3_LAYOUT, CH1_3_LAYOUT, CH1_3_LAYOUT, CH4_LAYOUT]);
 
-export const TOWER_TOTAL_FLOORS = CHAPTER_LAYOUTS.reduce((s, l) => s + l.length, 0); // 65
+export const TOWER_TOTAL_FLOORS = CHAPTER_LAYOUTS.reduce((s, l) => s + l.length, 0); // 67
 /** 第一章层数（PROD 构建只开放第一章）。 */
 export const FIRST_CHAPTER_FLOORS = CHAPTER_LAYOUTS[0].length; // 18
 
@@ -66,17 +69,17 @@ export const isBattleKind = (kind) => kind === 'battle' || kind === 'elite' || k
 /** 房间类楼层（prep 直接进房，无战斗）。 */
 export const isRoomKind = (kind) =>
   kind === 'rest' || kind === 'shop' || kind === 'event' || kind === 'challenge'
-  || kind === 'market' || kind === 'myth' || kind === 'gurpas';
+  || kind === 'market' || kind === 'restEvent' || kind === 'myth' || kind === 'gurpas';
 
 /** kind → currentRoom 值（沿用既有房间模块口径，房间实现零改名）。 */
 export const roomOfKind = (kind) => ({
   rest: 'campTraining',
-  myth: 'event', challenge: 'event', market: 'event',
+  myth: 'event', challenge: 'event', market: 'event', restEvent: 'event',
 }[kind] ?? kind);
 
 /** 固定事件层的事件 id（普通 event 层走加权池，见 rooms/event.js）。 */
 export const fixedEventOfKind = (kind) =>
-  ({ challenge: 'challenge', market: 'market', myth: 'myth' })[kind] ?? null;
+  ({ challenge: 'challenge', market: 'market', restEvent: 'restEvent', myth: 'myth' })[kind] ?? null;
 
 /** ≥ floor 的最近 Boss 层（prep 面板「距 Boss」读数）。 */
 export function nextBossFloor(floor) {
@@ -88,9 +91,9 @@ export function nextBossFloor(floor) {
 
 // ---- band 坐标（内容侧沿用旧 44 层绝对坐标；见文件头）----
 const BAND_START = [1, 12, 23, 34]; // 旧坐标各章起点（章末 Boss = 11/22/33/44）
-// 章内 Boss 位（章 1-3 = rel17、章 4 = rel11）：band 映射把 Boss 位精确对齐旧坐标章末
-// Boss（章 1-3 分母 16、章 4 分母 10），难度曲线/Boss 池按章消费不再漂移。
-const CHAPTER_BOSS_REL = CHAPTER_LAYOUTS.map(l => l.indexOf('boss') + 1);
+// 章末 Boss 位（章 1-3 = rel17、章 4 = rel13）：band 映射把章末 Boss 位精确对齐旧坐标
+// 章末（章 1-3 分母 16、章 4 分母 12）。章 4 前三个 Boss 位是途中 Boss，映射按章末锚。
+const CHAPTER_BOSS_REL = CHAPTER_LAYOUTS.map(l => l.lastIndexOf('boss') + 1);
 export function bandFloor(floor) {
   const ch = chapterOf(floor);
   const rel = floorInChapter(floor);

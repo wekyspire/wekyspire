@@ -9,6 +9,7 @@
 // node 无 bakeLabel 时数值行退化为 1x1 占位（与其他状态件一致）。
 
 import * as THREE from 'three';
+import { scheduleGpuDestroy } from '../gpuResources.js';
 
 const SEGMENTS = 48;          // 整圆弧段细分
 const RATE = 7;               // 显示值趋近速率（/s）
@@ -132,7 +133,7 @@ export class RingGaugeObject extends THREE.Group {
       this._labelMaterial.color.set(0xffffff);
       this._labelMaterial.needsUpdate = true;
       old?.dispose?.();
-      this._label.geometry.dispose();
+      scheduleGpuDestroy(this._label.geometry);
       this._label.geometry = new THREE.PlaneGeometry(width / this._ppw, height / this._ppw);
     }
     return true;
@@ -194,14 +195,14 @@ export class RingGaugeObject extends THREE.Group {
       this._radius, this._radius + this._thickness, this._frac, SEGMENTS,
       this._fillStart, this._sweepMax, this._seamApex, this._fadeFrac,
     );
-    this._fill.geometry?.dispose?.();
+    this._fill.geometry.dispose(); // 换几何：旧件已不在渲染路径上
     this._fill.geometry = geo;
     this._fill.visible = this._frac > 0;
   }
 
   dispose() {
     for (const child of [...this.children]) {
-      child.geometry?.dispose?.();
+      scheduleGpuDestroy(child.geometry);
       child.material?.map?.dispose?.();
       child.material?.dispose?.();
     }
@@ -243,13 +244,15 @@ function makeArcGeometry(innerR, outerR, frac, segments, startAngle = Math.PI / 
     const apexA = headA - apexRad;
     const rMid = (innerR + outerR) / 2;
     positions.push(rMid * Math.cos(apexA), rMid * Math.sin(apexA), 0);
-    if (fadeFrac > 0) colors.push(1, 1, 1); // 指针尖端在头部端：全亮，勿留越界缺色
+    colors.push(1, 1, 1); // 尖端在头部端：全亮（color 顶点数必须与 position 对齐）
     const innerN = n * 2;
     indices.push(innerN, positions.length / 3 - 1, innerN + 1);
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
-  if (fadeFrac > 0) geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(colors), 3));
+  // 材质恒开 vertexColors：color 属性必须无条件挂上（fadeFrac=0 时全 1，不改变颜色）。
+  // 缺了它，WebGPU 管线会报 "Vertex buffer slot 1 required ... was not set"。
+  geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(colors), 3));
   geo.setIndex(indices);
   geo.computeBoundingSphere(); // 显式落定包围球：不留懒计算时序给渲染端
   return geo;

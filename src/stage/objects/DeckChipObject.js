@@ -13,6 +13,7 @@
 // chip 仍在最上层 → 再点一次 = 关闭（toggle 出口永远可达）。
 
 import * as THREE from 'three';
+import { GpuResourceScope } from '../gpuResources.js';
 import { sharedUiArtCache } from '../art/bubbleArt.js';
 import { UI_FONT } from '../richtext/uiFont.js';
 
@@ -52,8 +53,13 @@ export class DeckChipObject extends THREE.Group {
     this._t = 0;   // hover scale 包络（0..1，软收敛）
     this._iconImg = null;   // 图标素材（update 惰性取用，到货即重烘）
 
-    this._material = new THREE.MeshBasicMaterial({ transparent: true, depthTest: false, depthWrite: false });
-    this._mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), this._material);
+    this._material = null;
+    this._gpu = new GpuResourceScope('deckChip');
+    this._mesh = this._gpu.create(() => new THREE.Mesh(
+      new THREE.PlaneGeometry(width, height),
+      new THREE.MeshBasicMaterial({ transparent: true, depthTest: false, depthWrite: false }),
+    ));
+    this._material = this._mesh.material;
     this.add(this._mesh);
     this.setCount(0);
   }
@@ -96,16 +102,18 @@ export class DeckChipObject extends THREE.Group {
   }
 
   dispose() {
-    this._mesh.geometry.dispose();
-    this._material.map?.dispose?.();
-    this._material.dispose();
+    this.removeFromParent();
+    this._gpu.dispose();
   }
 
   _rebake() {
-    const old = this._material.map;
-    this._material.map = this._bakeIcon(this._count ?? 0, this._hovered, this._iconImg).texture;
+    this._gpu.release(this._material.map);
+    this._material.map = this._gpu.createWith(
+      () => this._bakeIcon(this._count ?? 0, this._hovered, this._iconImg),
+      (b) => b.texture,
+      'icon',
+    ).texture;
     this._material.needsUpdate = true;
-    old?.dispose?.();
   }
 }
 

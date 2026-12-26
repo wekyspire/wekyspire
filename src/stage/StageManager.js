@@ -19,7 +19,7 @@ import { tickSceneMood } from './fx/sceneMood.js';
 import { createUiComposer } from './post/uiComposer.js';
 import { moonQualityFromUrl, MOON_QUALITY_PRESETS } from './scenes/volumetricMoon.js';
 import { CameraDirector } from './fx/camera.js';
-import { flushDeferredDisposals, installBindingBufferGuard } from './deferredDispose.js';
+import { flushGpuResources, flushGpuResourcesNow, installBindingBufferGuard, installGpuDisposeGuards } from './gpuResources.js';
 
 export const WORLD_HEIGHT = 100;
 export const CAMERA_FOV = 24;        // 小视场角（度）：≈正交的稳定比例 + 可感纵深
@@ -60,6 +60,8 @@ export class StageManager {
     this._createRenderer = options.createRenderer || (({ canvas }) =>
       new WebGPURenderer({ canvas, antialias: true }));
     this._renderer = null;
+    this._deviceLost = null;
+    this._tickErrorCount = 0;
     this._camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, 0.1, 2000);
     // 相机距离：让 z=0 平面的可视高恰好 = worldHeight（与旧正交约定无缝衔接），
     // 再乘 CAMERA_ZOOM 取景缩放（拉近出画的部分由场景内容本身兜底：夜空/雾/墙顶铁律）
@@ -134,6 +136,12 @@ export class StageManager {
     this._renderer = this._createRenderer({ canvas });
     await this._renderer?.init?.();
     this._renderer?.setPixelRatio?.(this._devicePixelRatio());
+    // 设备丢失只报一次（诊断用，不做自动降级/恢复）。项目进入稳定期后这条不会触发。
+    const device = this._renderer?.backend?.device;
+    device?.lost?.then((info) => {
+      this._deviceLost = info;
+      console.error('[StageManager] WebGPU device lost:', info?.reason, info?.message);
+    });
     // 色调映射（flavor A：全帧唯一落点 = 渲染器帧末输出 blit）——所有渲染路径
     // （直渲 / 各 composer 链）终段都只出线性 HDR，tone+sRGB 由 blit 统一施加一次；
     // 选 Khronos PBR Neutral：保色相，只在接近过曝时压高光（不动既有布光配比）。
@@ -287,7 +295,8 @@ export class StageManager {
   start() {
     if (this._running || !this._renderer) return;
     this._running = true;
-    installBindingBufferGuard(); // uniform UBO 延迟销毁垫片（WebGPU bindingBuffer 病灶，见 deferredDispose.js 注释）
+    installBindingBufferGuard(); // uniform UBO 延迟销毁垫片（WebGPU bindingBuffer 病灶，见 gpuResources.js 注释）
+    installGpuDisposeGuards();   // 存量 dispose 调用点统一接管：入队 + 三帧后销毁
     this._clock = new THREE.Timer(); // Clock 在 webgpu 包已弃用（Console 刷警告）
     // 时间流速开关（测试加速用）：`?tickScale=k` 同步缩放 dt 与 gsap 时间轴——
     // 演出补间/物理一并 k 倍速，协议时序（节拍顺序/finish 链）不变。默认 1 与
@@ -303,49 +312,60 @@ export class StageManager {
     }
     const tick = () => {
       if (!this._running) return;
-      this._clock.update();
-      const dt = Math.min(this._clock.getDelta() * tickScale, 0.1 * tickScale); // 掉帧保护：单帧最多推进 100ms×k
-      this.cameraDirector.tick(dt); // 相机 override 栈顶控制器的逐帧钩子
-      for (const fn of this._tickHandlers) fn(dt);
-      // 场景级缓变（sceneMood：曝光/冷暖/压暗/相机微移/FOV 偏移——modifier 栈
-      // 异步 lerp）——在相机落笔与渲染前推进，写 grade uniform 与偏移通道
-      tickSceneMood(dt, this.cameraDirector);
-      // 相机位姿唯一的落笔点：运镜写 pose、震荡等写偏移通道，这里渲染前一次性合成
-      // （各路写入者不再各自直写相机，因此互不覆盖、可自然叠加）
-      this.cameraDirector.commit();
-      if (this._stage) {
-        // 世界 pass：stage 可带 composeScene 钩子接管渲染（如体积光 composer 的
-        // RT+后处理链），缺省直接渲染
-        if (this._stage.composeScene) {
-          this._stage.composeScene({ renderer: this._renderer, scene: this._stage.scene, camera: this._camera });
-        } else {
-          this._renderer.render(this._stage.scene, this._camera);
-        }
-        // UI 独立 pass（stage.uiScene，如卡牌/按钮/图标）：清深度后二次渲染——
-        // 牌桌 UI 的世界坐标在地板平面之下（y<-30），同 pass 会被地板 z-test 裁掉；
-        // UI 本质是前景覆盖层，与 3D 世界不做深度交互。
-        // 后处理开：uiScene → RT + bloom 链，premultiplied 盖回屏幕（post/uiComposer）；
-        // 后处理关 / 假 renderer（单测无 setRenderTarget）：直渲。
-        const ui = this._stage.uiScene;
-        if (ui) {
-          const r = this._renderer;
-          const prevAutoClear = r.autoClear;
-          r.autoClear = false;
-          if (this._uiPostEnabled && typeof r.setRenderTarget === 'function') {
-            if (!this._uiComposer) {
-              this._uiComposer = createUiComposer();
-              this._uiComposer.resize(this._viewWidth || 2, this._viewHeight || 2, this._devicePixelRatio());
-            }
-            this._uiComposer.render(r, ui, this._uiCamera);
+      try {
+        this._clock.update();
+        const dt = Math.min(this._clock.getDelta() * tickScale, 0.1 * tickScale); // 掉帧保护：单帧最多推进 100ms×k
+        this.cameraDirector.tick(dt); // 相机 override 栈顶控制器的逐帧钩子
+        for (const fn of this._tickHandlers) fn(dt);
+        // 场景级缓变（sceneMood：曝光/冷暖/压暗/相机微移/FOV 偏移——modifier 栈
+        // 异步 lerp）——在相机落笔与渲染前推进，写 grade uniform 与偏移通道
+        tickSceneMood(dt, this.cameraDirector);
+        // 相机位姿唯一的落笔点：运镜写 pose、震荡等写偏移通道，这里渲染前一次性合成
+        // （各路写入者不再各自直写相机，因此互不覆盖、可自然叠加）
+        this.cameraDirector.commit();
+        if (this._stage) {
+          // 世界 pass：stage 可带 composeScene 钩子接管渲染（如体积光 composer 的
+          // RT+后处理链），缺省直接渲染
+          if (this._stage.composeScene) {
+            this._stage.composeScene({ renderer: this._renderer, scene: this._stage.scene, camera: this._camera });
           } else {
-            r.clearDepth?.(); // 假 renderer（单测）无此方法，跳过即可
-            r.render(ui, this._uiCamera); // UI 用专用正交相机：卡牌/按钮永远正对观者、无透视畸变
+            this._renderer.render(this._stage.scene, this._camera);
           }
-          r.autoClear = prevAutoClear;
+          // UI 独立 pass（stage.uiScene，如卡牌/按钮/图标）：清深度后二次渲染——
+          // 牌桌 UI 的世界坐标在地板平面之下（y<-30），同 pass 会被地板 z-test 裁掉；
+          // UI 本质是前景覆盖层，与 3D 世界不做深度交互。
+          // 后处理开：uiScene → RT + bloom 链，premultiplied 盖回屏幕（post/uiComposer）；
+          // 后处理关 / 假 renderer（单测无 setRenderTarget）：直渲。
+          const ui = this._stage.uiScene;
+          if (ui) {
+            const r = this._renderer;
+            const prevAutoClear = r.autoClear;
+            r.autoClear = false;
+            if (this._uiPostEnabled && typeof r.setRenderTarget === 'function') {
+              if (!this._uiComposer) {
+                this._uiComposer = createUiComposer();
+                this._uiComposer.resize(this._viewWidth || 2, this._viewHeight || 2, this._devicePixelRatio());
+              }
+              this._uiComposer.render(r, ui, this._uiCamera);
+            } else {
+              r.clearDepth?.(); // 假 renderer（单测）无此方法，跳过即可
+              r.render(ui, this._uiCamera); // UI 用专用正交相机：卡牌/按钮永远正对观者、无透视畸变
+            }
+            r.autoClear = prevAutoClear;
+          }
         }
+        flushGpuResources(); // GPU 资源延迟销毁：到期资源在此落刀（渲染完成后，在飞 submit 已出队）
+      } catch (err) {
+        // 唯一一处兜底：渲染循环不是业务逻辑，异常只应影响当前帧，不能让 rAF 断掉
+        // 把整页定格。日志本身是诊断入口，稳定期不会触发。
+        this._tickErrorCount += 1;
+        if (this._tickErrorCount <= 5) {
+          console.error(`[StageManager] tick 异常（第 ${this._tickErrorCount} 次）：`, err);
+          if (typeof window !== 'undefined') window.__errs?.push('TICK:' + (err?.stack || err));
+        }
+      } finally {
+        this._rafId = requestAnimationFrame(tick);
       }
-      flushDeferredDisposals(); // 换图旧纹理的延迟销毁（在飞 submit 已出队，安全落刀）
-      this._rafId = requestAnimationFrame(tick);
     };
     this._rafId = requestAnimationFrame(tick);
   }
@@ -360,6 +380,7 @@ export class StageManager {
     this.stop();
     this._uiComposer?.dispose();
     this._uiComposer = null;
+    flushGpuResourcesNow(); // 循环已停：队列里剩余的资源立即落刀（renderer.dispose 之前）
     this._renderer?.dispose();
     this._renderer = null;
   }

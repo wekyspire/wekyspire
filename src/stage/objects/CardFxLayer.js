@@ -25,6 +25,7 @@ import {
   sin, dot, length, exp, step, smoothstep, oneMinus,
 } from 'three/tsl';
 import { MeshBasicNodeMaterial } from 'three/webgpu'; // veil/edgeGlow 的 colorNode 必须挂 Node 材质
+import { disposeObject3DResources, GpuResourceScope, releaseGpuResource, scheduleGpuDestroy } from '../gpuResources.js';
 import { UI_FONT } from '../richtext/uiFont.js';
 
 const VEIL_LERP = 7;       // 覆盖高度收敛速率（/s——拍数推进时前沿平滑爬行的动画）
@@ -409,6 +410,7 @@ export class CardFxLayer extends THREE.Group {
   constructor({ width = 20, height = 27, faceMaterial = null } = {}) {
     super();
     this.name = 'fx';
+    this._gpu = new GpuResourceScope('cardFx');
     this._w = width;
     this._h = height;
     // C0：牌面本体补丁记录（faceMaterial 由 CardObject 传入；幂等 attach，无材质=占位场景）
@@ -473,6 +475,7 @@ export class CardFxLayer extends THREE.Group {
         uv(), this._pulseUniforms.uVecA, this._pulseUniforms.uColor, this._pulseUniforms.uVecB);
       this._pulse = new THREE.Mesh(
         new THREE.PlaneGeometry(this._w + PULSE_MARGIN * 2, this._h + PULSE_MARGIN * 2), mat);
+      this._gpu.adopt(this._pulse, 'pulse');
       this._pulse.position.z = 0.45;
       this._pulse.visible = false;
       this.add(this._pulse);
@@ -529,6 +532,7 @@ export class CardFxLayer extends THREE.Group {
         uv(), this._veilUniforms.uTime, this._veilUniforms.uFrac,
         this._veilUniforms.uMode, this._veilUniforms.uCard);
       this._veil = new THREE.Mesh(new THREE.PlaneGeometry(this._w, this._h), mat);
+      this._gpu.adopt(this._veil, 'veil');
       this._veil.position.z = 0.35;
       this._veilFrac = 0; // 从 0 长出来 = 入冷时霜膜自牌顶罩下的动画
       this.add(this._veil);
@@ -554,13 +558,14 @@ export class CardFxLayer extends THREE.Group {
       });
       this._chip = new THREE.Mesh(
         new THREE.PlaneGeometry(CHIP_LAYOUT.w, CHIP_LAYOUT.h), mat);
+      this._gpu.adopt(this._chip, 'chip');
       this._chip.position.set(0, CHIP_LAYOUT.y, CHIP_LAYOUT.z);
       this.add(this._chip);
     }
     const old = this._chip.material.map;
     this._chip.material.map = bakeChipTexture(n);
     this._chip.material.needsUpdate = true;
-    old?.dispose?.();
+    scheduleGpuDestroy(old);
     this._chip.visible = true;
   }
 
@@ -614,6 +619,7 @@ export class CardFxLayer extends THREE.Group {
     // colorNode 全量接管输出：rgb 直接 HDR（过 bloom 阈刻意保留），alpha 恒 1
     mat.colorNode = edgeShade(uv(), u.uTime, u.uFade, u.uCard, u.uPlane, u.uColor, u.uComets);
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(pw, ph), mat);
+    this._gpu.adopt(mesh, 'edge');
     // z=0.4：低于手牌扇相邻卡间隔（静息 z=10+n·0.5）——透明队列按中心深度排序，
     // 若高过邻牌间隔，光环会画在右侧邻牌之上、永远挡住邻牌。
     // 0.4 < 0.5 → 邻牌盖住本卡时连同光环外溢一起盖住。同时高于牌面
@@ -626,8 +632,8 @@ export class CardFxLayer extends THREE.Group {
   _disposeEdgeMesh() {
     if (!this._edgeGlow) return;
     this.remove(this._edgeGlow);
-    this._edgeGlow.geometry.dispose();
-    this._edgeGlow.material.dispose();
+    releaseGpuResource(this._edgeGlow.geometry);
+    releaseGpuResource(this._edgeGlow.material);
     this._edgeGlow = null;
     this._edgeUniforms = null;
   }
@@ -640,7 +646,7 @@ export class CardFxLayer extends THREE.Group {
     } else {
       if (this._condGlow) {
         this.remove(this._condGlow);
-        this._condGlow.geometry.dispose();
+        scheduleGpuDestroy(this._condGlow.geometry);
         this._condGlow.material.dispose();
       }
       this._condGlow = null;
@@ -655,7 +661,10 @@ export class CardFxLayer extends THREE.Group {
     if (on === !!this._doom) return;
     if (!on) {
       this.remove(this._doom);
-      this._doom.traverse(o => { o.geometry?.dispose?.(); o.material?.dispose?.(); });
+      this._doom.traverse(o => {
+        releaseGpuResource(o.geometry);
+        releaseGpuResource(o.material);
+      });
       this._doom = null;
       this._doomUniforms = null;
       return;
@@ -683,6 +692,7 @@ export class CardFxLayer extends THREE.Group {
       new THREE.PlaneGeometry(this._w + DOOM_MARGIN * 2, this._h + DOOM_MARGIN * 2), frameMat);
     frame.position.z = 0.5;
     g.add(frame);
+    this._gpu.adopt(g, 'doom');
     this._doom = g;
     this.add(g);
   }
@@ -696,7 +706,10 @@ export class CardFxLayer extends THREE.Group {
     if (on === !!this._lock) return;
     if (!on) {
       this.remove(this._lock);
-      this._lock.traverse(o => { o.geometry?.dispose?.(); o.material?.dispose?.(); });
+      this._lock.traverse(o => {
+        releaseGpuResource(o.geometry);
+        releaseGpuResource(o.material);
+      });
       this._lock = null;
       this._lockUniforms = null;
       this._lockBrand = null;
@@ -729,6 +742,7 @@ export class CardFxLayer extends THREE.Group {
     brand.position.set(0, -this._h * LOCK_BRAND_DY, LOCK_BRAND_Z);
     brand.scale.setScalar(1.06); // enter 从 1.06 咬进 1.00（uBorn 推进）
     g.add(brand);
+    this._gpu.adopt(g, 'lock');
     this._lock = g;
     this._lockBrand = brand;
     this._lockBorn = 0;
@@ -832,26 +846,13 @@ export class CardFxLayer extends THREE.Group {
       this.body.uReact.value = 0;
       this.body.uReactKind.value = 0;
     }
-    if (this._pulse) {
-      this.remove(this._pulse);
-      this._pulse.geometry.dispose();
-      this._pulse.material.dispose();
-      this._pulse = null;
-      this._pulseUniforms = null;
-    }
-    if (this._veil) {
-      this.remove(this._veil);
-      this._veil.geometry.dispose();
-      this._veil.material.dispose();
-      this._veil = null;
-    }
-    if (this._chip) {
-      this.remove(this._chip);
-      this._chip.geometry.dispose();
-      this._chip.material.map?.dispose?.();
-      this._chip.material.dispose();
-      this._chip = null;
-    }
+    // 叠加件全部由 scope 持有；子树清扫作为未来新增件的兜底（已入队资源幂等跳过）
+    this._gpu.dispose();
+    disposeObject3DResources(this, { detach: false, label: 'cardFxFallback' });
+    this._pulse = null;
+    this._pulseUniforms = null;
+    this._veil = null;
+    this._chip = null;
   }
 }
 

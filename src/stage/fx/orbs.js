@@ -12,6 +12,7 @@
 // group.userData.consumeOrb()：消耗一颗（返回爆散点世界坐标；缩没→空轨→再生
 // 0.55s 后自己在轨道上长回来）——P2 重击「把火握回手里再甩出去」的落点。
 import * as THREE from 'three';
+import { pinGpuResource } from '../gpuResources.js';
 
 const _texCache = new Map(); // `${kind}:${color}` → THREE.CanvasTexture
 const TEX_RES = 192; // 贴图布面实际边长（绘制坐标仍按 128 空间）
@@ -33,6 +34,7 @@ function cachedTex(key, color, draw) {
   draw(g, rgbOf(color));
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(tex, `orbs:${ck}`);
   _texCache.set(ck, tex);
   return tex;
 }

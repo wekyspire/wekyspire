@@ -16,6 +16,7 @@ import { ButtonObject } from './ButtonObject.js';
 import { OVERLAY_Z } from './PanelObject.js';
 import { EventNames } from '../../bridge/events.js';
 import { WORLD_HEIGHT, UI_CAMERA_LOOK_AT_Y } from '../StageManager.js';
+import { scheduleGpuDestroy } from '../gpuResources.js';
 
 export const HALF_UI_W = ((WORLD_HEIGHT * 16) / 9) / 2;
 export const UI_TOP = UI_CAMERA_LOOK_AT_Y + WORLD_HEIGHT / 2;
@@ -197,7 +198,7 @@ export class ScrollPickerObject extends THREE.Group {
     this._buttonActions.clear();
     for (const n of this._nodes) {
       this.remove(n);
-      n.geometry?.dispose?.();
+      scheduleGpuDestroy(n.geometry);
       n.material?.map?.dispose?.();
       n.material?.dispose?.();
     }
@@ -377,7 +378,7 @@ export class ScrollPickerObject extends THREE.Group {
     e.badge = null;
     this.remove(b);
     b.userData.text?.dispose?.();
-    b.children.forEach(c => { if (c !== b.userData.text) { c.geometry?.dispose?.(); c.material?.dispose?.(); } });
+    b.children.forEach(c => { if (c !== b.userData.text) { scheduleGpuDestroy(c.geometry); c.material?.dispose?.(); } });
   }
 
   _addScrollbar(bandH) {

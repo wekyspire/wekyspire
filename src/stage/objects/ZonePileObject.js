@@ -2,6 +2,7 @@
 // 点击交互由 BattleStage 处理（kind:'pile' → 打开区域查看器），本类只管视觉与计数重烘。
 
 import * as THREE from 'three';
+import { GpuResourceScope } from '../gpuResources.js';
 import gsap from 'gsap';
 import { UI_FONT } from '../richtext/uiFont.js';
 
@@ -22,8 +23,12 @@ export class ZonePileObject extends THREE.Group {
     this._bakeIcon = bakeIcon || defaultBakeIcon;
     this._color = color;
 
-    this._material = new THREE.MeshBasicMaterial({ transparent: true });
-    this._mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), this._material);
+    this._gpu = new GpuResourceScope('zonePile');
+    this._mesh = this._gpu.create(() => new THREE.Mesh(
+      new THREE.PlaneGeometry(width, height),
+      new THREE.MeshBasicMaterial({ transparent: true }),
+    ));
+    this._material = this._mesh.material;
     this.add(this._mesh);
 
     this._count = null;
@@ -33,11 +38,14 @@ export class ZonePileObject extends THREE.Group {
   setCount(n) {
     if (n === this._count) return false;
     this._count = n;
-    const { texture } = this._bakeIcon(this.label, n, this._color);
-    const old = this._material.map;
+    this._gpu.release(this._material.map);
+    const { texture } = this._gpu.createWith(
+      () => this._bakeIcon(this.label, n, this._color),
+      (b) => b.texture,
+      'icon',
+    );
     this._material.map = texture;
     this._material.needsUpdate = true;
-    old?.dispose?.();
     return true;
   }
 
@@ -59,9 +67,8 @@ export class ZonePileObject extends THREE.Group {
   }
 
   dispose() {
-    this._mesh.geometry.dispose();
-    this._material.map?.dispose?.();
-    this._material.dispose();
+    this.removeFromParent();
+    this._gpu.dispose();
   }
 }
 

@@ -17,6 +17,7 @@
 import * as THREE from 'three';
 import { HighlightFX, ScalePop } from './highlightFX.js';
 import { UI_FONT } from '../richtext/uiFont.js';
+import { scheduleGpuDestroy } from '../gpuResources.js';
 
 const NUM_TINT = '#8ecdf5';    // 概念图浅蓝数字（常态/高亮主题色）
 const INSUFFICIENT_TINT = '#b8383f'; // 不足态暗红（覆盖高亮）
@@ -126,6 +127,7 @@ export class ManaCrystalObject extends THREE.Group {
   _layout() {
     const cw = this._crystalHeight * this._aspect;
     this._crystal.scale.set(1, 1, 1);
+    // 构造/换图期的旧几何不会再被渲染：立即释放（不占延迟队列）
     this._crystal.geometry.dispose();
     this._crystal.geometry = new THREE.PlaneGeometry(cw, this._crystalHeight);
     this._crystal.position.set(cw / 2, 0, 0.1);
@@ -155,7 +157,7 @@ export class ManaCrystalObject extends THREE.Group {
     old?.dispose?.();
     // 数字面片高度独立指定，宽度按烘焙纵横比推算
     const nw = this._numHeight * (baked.width / baked.height);
-    this._num.geometry.dispose();
+    this._num.geometry.dispose(); // 换几何：旧件已不在渲染路径上
     this._num.geometry = new THREE.PlaneGeometry(nw, this._numHeight);
     this._layout();
     this._pop.trigger(); // 数值变动（含最大值变更）→ 弹跳脉冲起跳
@@ -193,10 +195,10 @@ export class ManaCrystalObject extends THREE.Group {
   dispose() {
     this._fxCrystal.dispose();
     this._fxNum.dispose();
-    this._crystal.geometry.dispose();
+    scheduleGpuDestroy(this._crystal.geometry);
     this._crystalMaterial.map?.dispose?.();
     this._crystalMaterial.dispose();
-    this._num.geometry.dispose();
+    scheduleGpuDestroy(this._num.geometry);
     this._numMaterial.map?.dispose?.();
     this._numMaterial.dispose();
   }

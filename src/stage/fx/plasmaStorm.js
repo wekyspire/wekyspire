@@ -20,6 +20,7 @@ import {
   smoothstep, oneMinus, abs, length, max, floor, fract,
 } from 'three/tsl';
 import { additiveLight } from '../post/passes.js';
+import { scheduleGpuDestroy } from '../gpuResources.js';
 
 // 电色（烘常量：白热核偏冷蓝 + 深蓝电晕；HDR 由乘算推过 bloom 阈）
 const CORE = vec3(3.0, 3.7, 5.6);
@@ -315,7 +316,7 @@ export function boltGroup(ctx, deps, bolts, {
     released = true;
     for (const mesh of meshes) {
       mesh.parent?.remove(mesh);
-      mesh.geometry.dispose();
+      scheduleGpuDestroy(mesh.geometry);
     }
     m.mat.dispose();
   };
@@ -598,8 +599,8 @@ export function makePlasmaStorm(layer, { particles = null } = {}) {
       untick();
       group.parent?.remove(group);
       for (const s of slots) {
-        s.mesh.geometry.dispose();
-        for (const bm of s.branches) bm.geometry.dispose();
+        scheduleGpuDestroy(s.mesh.geometry);
+        for (const bm of s.branches) scheduleGpuDestroy(bm.geometry);
         s.mat.dispose();
       }
     },
@@ -785,7 +786,7 @@ export function lightningRing(ctx, deps, { at, radius = 60, ms = 620 } = {}) {
     if (released) return;
     released = true;
     quad.parent?.remove(quad);
-    quad.geometry.dispose();
+    scheduleGpuDestroy(quad.geometry);
     mat.dispose();
   };
   ctx.onKill(release);

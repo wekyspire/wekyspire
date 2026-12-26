@@ -15,6 +15,7 @@ import { P, shade } from '../kit/index.js';
 import { bakeBoldText } from '../../objects/textBakers.js';
 import { goodsArtTexture } from '../../art/goodsArt.js';
 import { UI_FONT } from '../../richtext/uiFont.js';
+import { scheduleGpuDestroy } from '../../gpuResources.js';
 
 // 货品种类 → 无美术时的占位色/字（与 shop.js 的 kind 口径一致：potion/apple/relic/pack）
 const KIND_TINT = {
@@ -224,7 +225,7 @@ export function createVendingMachineRig({
 
   function disposeTile(tile) {
     tile.root.removeFromParent();
-    tile.mesh.geometry.dispose();
+    scheduleGpuDestroy(tile.mesh.geometry);
     tile.mat.map?.dispose?.();
     tile.texture?.dispose?.();
     tile.mat.dispose();

@@ -17,6 +17,7 @@
 // 美术口径：mefm1 暂无立绘（占位色块），全部效果按立牌体量派生、不依赖贴图内容。
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
+import { pinGpuResource } from '../../../gpuResources.js';
 import {
   Fn, uniform, uv as uvOf, vec2, vec3, vec4, float,
   exp, abs, smoothstep, oneMinus, fract, normalView,
@@ -54,6 +55,7 @@ function sparkTexture() {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   _sparkTex = tex;
+  pinGpuResource(tex, 'boss:mefm1:spark');
   return tex;
 }
 
@@ -74,6 +76,7 @@ function ringTexture() {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   _ringTex = tex;
+  pinGpuResource(tex, 'boss:mefm1:ring');
   return tex;
 }
 
@@ -112,6 +115,7 @@ function muzzleTexture() {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   _muzzleTex = tex;
+  pinGpuResource(tex, 'boss:mefm1:muzzle');
   return tex;
 }
 
@@ -146,6 +150,7 @@ function muzzleConeTexture() {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   _coneTex = tex;
+  pinGpuResource(tex, 'boss:mefm1:cone');
   return tex;
 }
 
@@ -165,6 +170,7 @@ function glowTexture() {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   _glowTex = tex;
+  pinGpuResource(tex, 'boss:mefm1:glow');
   return tex;
 }
 
@@ -190,6 +196,7 @@ function steamTexture() {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   _steamTex = tex;
+  pinGpuResource(tex, 'boss:mefm1:steam');
   return tex;
 }
 

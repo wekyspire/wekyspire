@@ -7,6 +7,7 @@
 // （Stage 不持有游戏逻辑——见 handoffs/THREE_UI_MIGRATION.md §4.2-2）。
 
 import * as THREE from 'three';
+import { GpuResourceScope } from '../gpuResources.js';
 import { bakeButtonFace } from '../richtext/buttonFace.js';
 
 const PX_PER_WU = 10;
@@ -20,10 +21,12 @@ export class ButtonObject extends THREE.Mesh {
    *   fontPx:   标签字号
    */
   constructor({ id, width = 150, height = 60, bakeButton = null, fontPx = 16, labelStyle = null } = {}) {
+    const gpu = new GpuResourceScope('button');
     super(
-      new THREE.PlaneGeometry(width / PX_PER_WU, height / PX_PER_WU),
-      new THREE.MeshBasicMaterial({ transparent: true }),
+      gpu.create(() => new THREE.PlaneGeometry(width / PX_PER_WU, height / PX_PER_WU)),
+      gpu.create(() => new THREE.MeshBasicMaterial({ transparent: true })),
     );
+    this._gpu = gpu;
     this.pickId = id;
     this.data = { label: '', sublabel: null, enabled: true, active: false };
     this.hovered = false;
@@ -60,21 +63,24 @@ export class ButtonObject extends THREE.Mesh {
   }
 
   dispose() {
-    this.geometry.dispose();
-    this.material.map?.dispose?.();
-    this.material.dispose();
+    this.removeFromParent();
+    this._gpu.dispose();
   }
 
   _rebake() {
-    this.material.map?.dispose?.();
+    this._gpu.release(this.material.map);
     // 悬停抬亮：与 enabled 主题叠加（disabled 不抬亮，视觉与语义一致）
     const active = this.data.active || (this.hovered && this.data.enabled);
-    const baked = this._bakeButton({
-      label: this.data.label ?? '',
-      sublabel: this.data.sublabel,
-      enabled: this.data.enabled,
-      active,
-    }, { width: this._width, height: this._height, fontPx: this._fontPx, labelStyle: this._labelStyle });
+    const baked = this._gpu.createWith(
+      () => this._bakeButton({
+        label: this.data.label ?? '',
+        sublabel: this.data.sublabel,
+        enabled: this.data.enabled,
+        active,
+      }, { width: this._width, height: this._height, fontPx: this._fontPx, labelStyle: this._labelStyle }),
+      (b) => b.texture,
+      'face',
+    );
     this.material.map = baked.texture;
     this.material.needsUpdate = true;
   }

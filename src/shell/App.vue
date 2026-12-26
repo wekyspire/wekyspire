@@ -173,7 +173,6 @@ function newGame({ storyMode = false, loadSave = null, debugMode = false, route 
   mapStage.attachInput({ stageManager, bus: ctrl.value.animBus });
   detachTooltipForward = attachTooltipForwarding(ctrl.value.animBus);
   mapStage.setFloor(ctrl.value.run.floor, ctrl.value.run.totalFloors);
-  mapStage.setRoomTable(ctrl.value.run.roomTable);   // 房间表静态整局：建局推一次（标尺花纹/hover 房型）
   mapStage.snapCameraToFloor();   // 读档起跑：相机直接锚到存档层（不播"从 1 层爬上来"的假爬升）
   stageManager.setStage(mapStage);
   playWind();   // 塔楼风声床随局起跑（黑幕期淡入；已在播则不动）

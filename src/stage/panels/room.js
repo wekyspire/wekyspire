@@ -12,6 +12,13 @@ export function buildRoomPanel(snap) {
   const w = [];
   roomHeader(w, snap);
 
+  // 休息事件房：只有篝火（无训练桩），歇完或直接离开
+  if (snap.room === 'campRest') {
+    campWidgets(w, snap);
+    w.push({ kind: 'button', id: 'room:leave', label: '离开', width: 240, size: 'sub', action: { action: 'leaveRoom' } });
+    return w;
+  }
+
   // 合并房（营地 & 训练场）：训练必做且先于篝火；训练抉择中优先占屏，营地组在下方仍会给锁定行
   if (snap.room === 'campTraining') {
     trainingWidgets(w, snap);

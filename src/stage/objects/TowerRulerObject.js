@@ -1,10 +1,11 @@
 // TowerRulerObject：本章楼层刻度条（塔左缘、楼层牌右侧，Three.js uiScene）。
-// 塔楼改制（0.15.0）重构：楼层身份 = towerLayout kind 表（事件层掷取后的真实 kind），
-// **每层都有符号**（战斗层是少数派，符号是身份而非房层装饰；形谱与楼层预告共享
-// kindGlyphs 烘焙）。刻度语言按 kind 驱动：Boss 最长 + 敌人红、精英长 + 橙、战斗中档白、
-// 房间类短 + 冷灰；当前层 = 最长 HDR 白刻度（起辉）。旧「每 5 层中档」与房型谓词
-// 推断链已死——表缺失时回落 towerLayout 静态编排。
-// 只列**本章**楼层（章长 18/11 由 layout 定）：楼层 1 在下、章末 Boss 在上；
+// 塔楼改制（0.15.0）重构：楼层身份 = towerLayout **静态编排**，**每层都有符号**
+//（战斗层是少数派，符号是身份而非房层装饰；形谱与楼层预告共享 kindGlyphs 烘焙）。
+// 事件层即使掷成了战斗/商店，标尺仍显示为事件房——掷取结果是到层才揭晓的内容，
+// 不在路径图上提前泄露（2026-10-29 用户定）。刻度语言按 kind 驱动：Boss 最长 + 敌人红、
+// 精英长 + 橙、战斗中档白、房间类短 + 冷灰；当前层 = 最长 HDR 白刻度（起辉）。
+// 旧「每 5 层中档」与房型谓词推断链已死。
+// 只列**本章**楼层（章长 18/13 由 layout 定）：楼层 1 在下、章末 Boss 在上；
 // 条带顶部挂章号小标（一/二/三/四）。
 // 滚动形式：条带窗口半高 WIN_H，滚轮/换层驱动 scroll（楼层单位的平滑游标）——
 //   换层自动回中当前层；滚轮在本章内浏览。刻度随 |距窗口中心| 边缘渐隐。
@@ -72,7 +73,6 @@ export class TowerRulerObject extends THREE.Group {
     this._scroll = 1;             // 窗口中心（楼层单位，平滑）
     this._scrollT = 1;            // 窗口中心目标（换层回中 / 滚轮浏览）
     this._anchorT = null;         // 条带锚点目标（UI 世界坐标，宿主每帧喂）
-    this._roomTable = null;       // kind 表（run.roomTable，宿主推入）：符号/冒泡的数据源
     // 冒泡框（hover 楼层身份）：右缘中心为原点——pop 时从刻度尖向左长出
     this._bubbleGeo = new THREE.PlaneGeometry(1, 1);
     this._bubbleGeo.translate(-0.5, 0, 0);
@@ -88,8 +88,8 @@ export class TowerRulerObject extends THREE.Group {
     this.position.z = 6;
   }
 
-  /** 该层 kind：kind 表（事件层掷取后的真实身份）优先，无表回落静态编排（画廊/旧档）。 */
-  _kindOf(f) { return this._roomTable?.[f] ?? kindStaticOf(f); }
+  /** 该层 kind：恒读静态编排（事件层掷取结果不在路径图上显示）。 */
+  _kindOf(f) { return kindStaticOf(f); }
 
   /** 本章楼层区间 [lo, hi]（末章可能不满一章；章长由 towerLayout 定）。 */
   _chapterRange() {
@@ -122,17 +122,7 @@ export class TowerRulerObject extends THREE.Group {
   _baseLenOf(f) { return KIND_SEMANTICS[this._kindOf(f)]?.len ?? 2.0; }
   _colOf(f) { return KIND_SEMANTICS[this._kindOf(f)]?.color ?? 0xc4c4c4; }
 
-  /**
-   * kind 表推入（宿主编排器喂；表变即重建刻度换符号——表静态，一局只推一两次）。
-   * 冒泡的楼层身份文案也读表，置空 key 强制下次 hover 重烘。
-   */
-  setRoomTable(table) {
-    this._roomTable = table ?? null;
-    this._bubbleKey = null;
-    if (this._ticks.length) this._build();
-  }
-
-  /** 本章刻度全量重建（变章/首建/总数变/kind 表变）。 */
+  /** 本章刻度全量重建（变章/首建/总数变）。 */
   _build() {
     for (const t of this._ticks) {
       this.remove(t.mesh, t.hit);
@@ -152,7 +142,6 @@ export class TowerRulerObject extends THREE.Group {
     const [lo, hi] = this._chapterRange();
     for (let f = lo; f <= hi; f++) {
       const kind = this._kindOf(f);
-      const sem = KIND_SEMANTICS[kind];
       const mat = new THREE.MeshBasicMaterial({
         map: tickTexture(), color: this._colOf(f), transparent: true, opacity: 0, depthWrite: false,
       });

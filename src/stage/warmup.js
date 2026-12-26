@@ -18,6 +18,7 @@ import { makeCardFaceBaker } from './richtext/cardFaceDefaults.js';
 import { sharedCardArtCache } from './art/cardArtCache.js';
 import { CardObject } from './objects/CardObject.js';
 import { CARD_WIDTH, CARD_HEIGHT } from './objects/cardMetrics.js';
+import { GpuResourceScope } from './gpuResources.js';
 
 const nextFrames = (n) => new Promise((resolve) => {
   let i = 0;
@@ -37,6 +38,9 @@ export async function runBootWarmup(stageManager, { whenContent = null } = {}) {
   const renderer = stageManager?._renderer;
   if (!renderer || !renderer.compileAsync) return 'no-renderer';
   const log = (...a) => console.info('[warmup]', ...a);
+  // 预热期临时资源走 scope；函数退出（含提前 return/catch）统一归还。
+  // 注：`using` 语法需要 Rollup 解析器支持，当前 Vite 4 构建链不认，故显式 finally。
+  const gpu = new GpuResourceScope('bootWarmup');
   let contentOk = true;
   try { await whenContent?.(); } catch { contentOk = false; }
 
@@ -67,8 +71,11 @@ export async function runBootWarmup(stageManager, { whenContent = null } = {}) {
           const c2 = cnv.getContext('2d');
           c2.fillStyle = '#88aacc'; c2.fillRect(0, 0, 8, 8);
           const quad = new THREE.Mesh(
-            new THREE.PlaneGeometry(4, 4),
-            new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cnv), transparent: true }),
+            gpu.create(() => new THREE.PlaneGeometry(4, 4)),
+            gpu.create(() => new THREE.MeshBasicMaterial({
+              map: gpu.create(() => new THREE.CanvasTexture(cnv), 'warmTex'),
+              transparent: true,
+            })),
           );
           quad.position.set(-30, 0, 40);
           uiScene.add(quad);
@@ -80,9 +87,7 @@ export async function runBootWarmup(stageManager, { whenContent = null } = {}) {
           uiScene.remove(card);
           uiScene.remove(quad);
           card.dispose();
-          quad.geometry.dispose();
-          quad.material.map?.dispose?.();
-          quad.material.dispose();
+          // quad 的几何/材质/贴图归 gpu scope，函数退出（含提前 return）统一释放
         }
       } catch (err) {
         console.warn('[warmup] uiScene 样片预热异常（跳过）：', err);
@@ -104,5 +109,7 @@ export async function runBootWarmup(stageManager, { whenContent = null } = {}) {
   } catch (err) {
     console.warn('[warmup] 预热链异常（不影响启动）：', err);
     return 'error';
+  } finally {
+    gpu.dispose();
   }
 }

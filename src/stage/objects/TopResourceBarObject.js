@@ -17,7 +17,7 @@ import { WORLD_HEIGHT, UI_CAMERA_LOOK_AT_Y } from '../StageManager.js';
 import { sharedRelicArtCache } from '../art/relicArt.js';
 import { DECK_VIEW_Z } from './DeckChipObject.js';
 import { UI_FONT } from '../richtext/uiFont.js';
-import { deferDisposeTexture } from '../deferredDispose.js';
+import { scheduleGpuDestroy } from '../gpuResources.js';
 
 const SLOT = 4.0;   // 单个遗物槽边长（世界单位）
 const GAP = 0.9;    // 槽间距
@@ -131,7 +131,7 @@ export class TopResourceBarObject extends THREE.Group {
 
   /** 窄条背板随内容尺寸重建（布局拍调用；烘焙廉价且低频）。 */
   _resizeStrip(w, h) {
-    this._strip.geometry.dispose();
+    this._strip.geometry.dispose(); // 换几何：旧件已不在渲染路径上
     this._strip.geometry = new THREE.PlaneGeometry(w, h);
     this._strip.position.set(0, 0, -0.4);   // 内容plane（z=0）之后绘制
     const old = this._stripMaterial.map;
@@ -140,7 +140,7 @@ export class TopResourceBarObject extends THREE.Group {
       this._stripMaterial.map = baked;
       this._stripMaterial.color.set(0xffffff);
       this._stripMaterial.needsUpdate = true;
-      deferDisposeTexture(old);
+      scheduleGpuDestroy(old);
     } else {
       this._stripMaterial.color.set(0x111111);
       this._stripMaterial.opacity = 0.9;
@@ -157,9 +157,9 @@ export class TopResourceBarObject extends THREE.Group {
     this._moneyMaterial.map = texture;
     this._moneyMaterial.color.set(0xffffff);
     this._moneyMaterial.needsUpdate = true;
-    deferDisposeTexture(old);
+    scheduleGpuDestroy(old);
     this._moneyWidth = width / this._ppw;
-    this._moneyLabel.geometry.dispose();
+    this._moneyLabel.geometry.dispose(); // 换几何：旧件已不在渲染路径上
     this._moneyLabel.geometry = new THREE.PlaneGeometry(this._moneyWidth, height / this._ppw);
     this._layout();
   }
@@ -213,11 +213,11 @@ export class TopResourceBarObject extends THREE.Group {
     this._unsubArt?.();   // 退订加载监听（防幽灵顶栏）
     for (const id of this._slotPickIds) this._picker?.removePickable(id);
     this._slotPickIds = [];
-    this._strip.geometry.dispose();
-    deferDisposeTexture(this._stripMaterial.map);
+    scheduleGpuDestroy(this._strip.geometry);
+    scheduleGpuDestroy(this._stripMaterial.map);
     this._stripMaterial.dispose();
-    this._moneyLabel.geometry.dispose();
-    deferDisposeTexture(this._moneyMaterial.map);
+    scheduleGpuDestroy(this._moneyLabel.geometry);
+    scheduleGpuDestroy(this._moneyMaterial.map);
     this._moneyMaterial.dispose();
     for (const child of [...this._relicRow.children]) disposeSubtree(child);
   }
@@ -251,8 +251,8 @@ function bakeStrip(w, h, ppw) {
 // 直销毁 = GPUValidationError「Destroyed texture used in a submit」）。
 function disposeSubtree(root) {
   root.traverse((o) => {
-    o.geometry?.dispose?.();
-    deferDisposeTexture(o.material?.map);
+    scheduleGpuDestroy(o.geometry);
+    scheduleGpuDestroy(o.material?.map);
     o.material?.dispose?.();
   });
   root.parent?.remove(root);

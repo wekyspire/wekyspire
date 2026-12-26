@@ -68,7 +68,7 @@ export function createBurstFacade(worldPool, getCamera = null) {
     spawnSprite: floatFx.spawnSprite,
     spawnEmitter: (x, y, o) => (ambience ? ambience.spawnEmitter(x, y, o) : nullEmitter()),
     update: (dt) => { floatFx.update(dt); ambience?.update(dt); },
-    dispose: () => { ambience?.dispose(); },   // 桥拆：发射器类型登记就地回收（舞台 dispose 调，先于池 dispose）
+    dispose: () => { ambience?.dispose(); floatFx.dispose(); },   // 桥拆：发射器类型登记回收 + CPU 粒子池
     get sprites() { return floatFx.sprites; },
     get spritesUI() { return floatFx.spritesUI; },
     get activeSpriteCount() { return floatFx.activeSpriteCount; },

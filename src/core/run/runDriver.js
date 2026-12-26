@@ -185,8 +185,13 @@ export class RunDriver {
         if (campOptions(run).includes('recoverRemi')) campRecoverRemi(run);
         else campRest(run);
         break;
+      case 'campRest':
+        // 休息事件房（无训练）：缺省休整一次（瑞米被打跑则先找回）
+        if (campOptions(run).includes('recoverRemi')) campRecoverRemi(run);
+        else campRest(run);
+        break;
       case 'event': {
-        // 固定事件（挑战/购物/神话）多选项按种子确定性轮换（fuzz 覆盖全支路）；
+        // 固定事件（挑战/购物/休息/神话）多选项按种子确定性轮换（fuzz 覆盖全支路）；
         // 普通事件池也是同口径（不固定首选项）。
         const view = eventView(this.run);
         const idx = view.choices.length > 1

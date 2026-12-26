@@ -7,6 +7,7 @@
 // additive 微过 bloom 阈（×1.9 的亮黄闪烁）；挂宿主层 L3 分组。
 // 总控一个标量 setLevel(0..1)；逐帧走 unit.addTick；dispose 由宿主层统一调。
 import * as THREE from 'three';
+import { pinGpuResource } from '../gpuResources.js';
 
 let _starTex = null; // 五角星纹理缓存（全体件共享，dispose 不销）
 function starTexture() {
@@ -29,6 +30,7 @@ function starTexture() {
   c.fillStyle = '#ffffff';
   c.fill();
   _starTex = new THREE.CanvasTexture(cv);
+  pinGpuResource(_starTex, 'stunStars:star');
   return _starTex;
 }
 

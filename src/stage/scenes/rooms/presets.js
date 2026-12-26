@@ -577,6 +577,15 @@ const CAMP = {
   fog: { color: 0x241a14, near: 170, far: 360 },   // 暖暗雾（营地的火烟感）
 };
 
+// 休息事件专属休息房（TOWER.md）：同一座营地，但训练桩被移走（不能训练）。
+// 只删交互物与它的锚点——训练区的铁砧/武器架等仍留作陈设，空间不至于空掉。
+const CAMP_REST = {
+  ...CAMP,
+  id: 'campRest',
+  guaranteed: CAMP.guaranteed.filter(g => g.name !== 'training'),
+  anchors: Object.fromEntries(Object.entries(CAMP.anchors).filter(([k]) => k !== 'training')),
+};
+
 // ============================================================================
 // 商店房（休息房 ）：**一间比战斗房空旷的补给货房**，瑞米维护的售货机摆在固定位置。
 //   · 构图口径：「布置上跟普通的战斗房间差别不是很大，但物品少一些、相对空旷一点，
@@ -704,6 +713,7 @@ export const RECIPES = Object.freeze({
   boss: BOSS, mezzanine: MEZZANINE,
   casino: CASINO,   // 休息房（老虎机 / 银行机）
   camp: CAMP,       // 休息房（营地 & 训练场）
+  campRest: CAMP_REST, // 休息事件房（仅篝火，无训练桩）
   shop: SHOP,       // 休息房（瑞米维护的售货机：商店房）
 });
 
@@ -714,6 +724,7 @@ export const RECIPES = Object.freeze({
  */
 export const REST_RECIPES = Object.freeze({
   campTraining: 'camp',     // 营地 & 训练场合并房（篝火 = 营地、训练桩 = 训练）
+  campRest: 'campRest',     // 休息事件房（仅篝火；训练桩已移除）
   shop: 'shop',             // 商店房（售货机 + 老虎机 + 银行机三机同房，SHOP.md §一）
 });
 

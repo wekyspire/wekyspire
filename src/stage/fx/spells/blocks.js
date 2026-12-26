@@ -18,6 +18,7 @@
 import * as THREE from 'three';
 import { uniform, uv, vec3, vec4, float } from 'three/tsl';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
+import { pinGpuResource, releaseGpuResource, scheduleGpuDestroy } from '../../gpuResources.js';
 import { additiveLight } from '../../post/passes.js';
 import { WORLD_HEIGHT, UI_CAMERA_LOOK_AT_Y } from '../../StageManager.js';
 import { slashShade, darkSlashShade, projectileShade, tracerShade, crystalShade, globShade, hexSigilShade, ringFlashShade, punchShade, fireBurstShade, beamShade, veilShade, fireOrbShade, qiGatherShade, groundRingShade, SLASH_QUAD_SPAN, PUNCH_QUAD_SPAN } from './shaders.js';
@@ -92,8 +93,8 @@ export function spellQuad({ shade, width, height, name, segX = 1, segY = 1 }) {
     if (released) return;
     released = true;
     quad.parent?.remove(quad);
-    geo.dispose();
-    mat.dispose();
+    releaseGpuResource(geo);
+    releaseGpuResource(mat);
   };
   return { quad, geo, mat, release };
 }
@@ -392,7 +393,7 @@ export async function slashSweep(ctx, deps, {
     dark.rotation.z = angle * dir;
     dark.position.set(at.x, at.y + yOff, (at.z ?? 0) + z - 0.5);   // yOff：上移避开血条/UI 行
     deps.scene.add(dark);
-    ctx.onKill(() => { deps.scene.remove(dark); dark.geometry.dispose(); dark.material.dispose(); });
+    ctx.onKill(() => { deps.scene.remove(dark); scheduleGpuDestroy(dark.geometry); dark.material.dispose(); });
   }
   const dbgV = SPELL_DEBUG;
   const uDbg = uniform(dbgV === 'color' ? 3.0 : dbgV === 'energy' ? 2.0 : dbgV === 'shape' ? 1.0 : 0.0);
@@ -409,7 +410,7 @@ export async function slashSweep(ctx, deps, {
     uProg.value = 0.5; if (dProg) dProg.value = 0.5;
     await ctx.wait(3000);
     release();
-    if (dark) { deps.scene.remove(dark); dark.geometry.dispose(); dark.material.dispose(); }
+    if (dark) { deps.scene.remove(dark); scheduleGpuDestroy(dark.geometry); dark.material.dispose(); }
     return;
   }
   // 灯 punch（借光池）：扫掠期间目标被冷白照亮——「刃是光源」的环境证据
@@ -431,7 +432,7 @@ export async function slashSweep(ctx, deps, {
     },
     onComplete: () => {
       release();
-      if (dark) { deps.scene.remove(dark); dark.geometry.dispose(); dark.material.dispose(); }
+      if (dark) { deps.scene.remove(dark); scheduleGpuDestroy(dark.geometry); dark.material.dispose(); }
     },
   });
 }
@@ -637,6 +638,7 @@ function dreadTexture() {
   ctx.fillRect(0, 0, S, S);
   _dreadTexture = new THREE.CanvasTexture(canvas);
   _dreadTexture.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(_dreadTexture, 'spells:dread');
   return _dreadTexture;
 }
 
@@ -661,7 +663,7 @@ export function dreadVeil(ctx, deps) {
   deps.uiScene?.add(quad);
   const state = { v: 0 };
   const apply = () => { mat.opacity = state.v; quad.visible = state.v > 0.005; };
-  ctx.onKill(() => { deps.uiScene?.remove(quad); quad.geometry.dispose(); mat.dispose(); });
+  ctx.onKill(() => { deps.uiScene?.remove(quad); scheduleGpuDestroy(quad.geometry); mat.dispose(); });
   return {
     set: (level, ms, ease = 'power2.in') =>
       ctx.tweenRaw(state, { v: Math.max(0, level) }, { durationMs: ms, ease, onUpdate: apply }),
@@ -686,7 +688,7 @@ export async function screenFlash(ctx, deps, {
   quad.position.set(0, UI_CAMERA_LOOK_AT_Y, 489);
   quad.renderOrder = 999;
   deps.uiScene?.add(quad);
-  ctx.onKill(() => { deps.uiScene?.remove(quad); quad.geometry.dispose(); mat.dispose(); });
+  ctx.onKill(() => { deps.uiScene?.remove(quad); scheduleGpuDestroy(quad.geometry); mat.dispose(); });
   const state = { v: 0 };
   const apply = () => { mat.opacity = state.v; quad.visible = state.v > 0.005; };
   if (attackMs > 0) {
@@ -697,5 +699,5 @@ export async function screenFlash(ctx, deps, {
   await ctx.tweenRaw(state, { v: 0 }, {
     durationMs: ms, ease: 'power2.out', onUpdate: apply,
   });
-  deps.uiScene?.remove(quad); quad.geometry.dispose(); mat.dispose();
+  deps.uiScene?.remove(quad); scheduleGpuDestroy(quad.geometry); mat.dispose();
 }

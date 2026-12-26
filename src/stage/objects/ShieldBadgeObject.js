@@ -11,6 +11,7 @@
 
 import * as THREE from 'three';
 import { bakeBoldText } from './textBakers.js';
+import { scheduleGpuDestroy } from '../gpuResources.js';
 
 const RATE = 8;          // 出现/消失透明度趋近速率（/s）
 const SNAP_EPS = 0.01;
@@ -73,7 +74,7 @@ export class ShieldBadgeObject extends THREE.Group {
     this._numMaterial.color.copy(_numColor);
     this._numMaterial.needsUpdate = true;
     old?.dispose?.();
-    this._num.geometry.dispose();
+    this._num.geometry.dispose(); // 换几何：旧件已不在渲染路径上
     this._num.geometry = new THREE.PlaneGeometry(width / 10, height / 10);
     return true;
   }
@@ -92,10 +93,10 @@ export class ShieldBadgeObject extends THREE.Group {
   }
 
   dispose() {
-    this._shield.geometry.dispose();
+    scheduleGpuDestroy(this._shield.geometry);
     this._shieldMaterial.map?.dispose?.();
     this._shieldMaterial.dispose();
-    this._num.geometry.dispose();
+    scheduleGpuDestroy(this._num.geometry);
     this._numMaterial.map?.dispose?.();
     this._numMaterial.dispose();
   }

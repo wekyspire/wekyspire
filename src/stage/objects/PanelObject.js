@@ -19,6 +19,7 @@ import { CardObject } from './CardObject.js';
 import { CheckBadgeObject } from './CheckBadgeObject.js';
 import { CARD_WIDTH, CARD_HEIGHT } from './cardMetrics.js';
 import { WORLD_HEIGHT, UI_CAMERA_LOOK_AT_Y } from '../StageManager.js';
+import { scheduleGpuDestroy } from '../gpuResources.js';
 
 const PX_PER_WU = 10;
 const HALF_UI_W = ((WORLD_HEIGHT * 16) / 9) / 2;
@@ -328,7 +329,7 @@ export class PanelObject extends THREE.Group {
     this._clearRows();
     if (this._backdrop) {
       this.remove(this._backdrop);
-      this._backdrop.geometry.dispose();
+      scheduleGpuDestroy(this._backdrop.geometry);
       this._backdrop.material.dispose();
       this._backdrop = null;
     }

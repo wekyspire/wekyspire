@@ -128,5 +128,9 @@ const EFFECT_TEXT = {
 
 export function eventResultText(r) {
   const bits = (r.effects ?? []).map(e => (EFFECT_TEXT[e.kind] ? EFFECT_TEXT[e.kind](e) : e.kind));
+  if (r.outcome?.battle) bits.push('进入战斗');
+  else if (r.outcome?.room === 'shop') bits.push('本层变成商店');
+  else if (r.outcome?.room === 'campRest') bits.push('本层变成篝火营地');
+  else if (r.outcome?.room) bits.push(`本层变成${r.outcome.room}`);
   return `「${r.name ?? r.eventId}」${bits.length ? bits.join('，') : '无事发生'}`;
 }

@@ -185,7 +185,7 @@ function renderRoom(S, L) {
     // 状态行已在段首统一给出（report-r1-A 缺陷#8：避免有的房间给提示、有的不给）
     return;
   }
-  if (room === 'camp' || room === 'training' || room === 'campTraining') renderRoomCampTraining(S, L, room);
+  if (room === 'camp' || room === 'campRest' || room === 'training' || room === 'campTraining') renderRoomCampTraining(S, L, room);
   else if (room === 'slot') renderRoomSlot(S, L);
   else if (room === 'gurpas') renderRoomGurpas(S, L);
   else if (room === 'event') renderRoomEvent(S, L);
@@ -279,7 +279,7 @@ function renderRoomCampTraining(S, L, room) {
     if (run.roomData?.campUsed) L.push('营地部分：已用过（每房一次）');
     else renderCamp();
   }
-  if (room !== 'camp') renderTraining();
+  if (room !== 'camp' && room !== 'campRest') renderTraining();
   if (room === 'campTraining') {
     L.push(run.roomData?.pendingUpgrade
       ? '（抓卡尾款未清：先 act upmode c|b 选模式，再 act up <构筑#> <卡名>）'

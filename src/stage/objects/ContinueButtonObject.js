@@ -8,6 +8,7 @@
 
 import * as THREE from 'three';
 import { sharedUiArtCache, CONTINUE_ART } from '../art/bubbleArt.js';
+import { scheduleGpuDestroy } from '../gpuResources.js';
 
 // 素材是 512×512 的正方形，箭头实占 x[78,474] y[129,357]（居中偏右下一点）——
 // 于是"视觉箭头宽度"≈ 平面宽度的 0.773，高度≈ 0.445。按箭头宽度给尺寸更好理解。
@@ -62,7 +63,7 @@ export class ContinueButtonObject extends THREE.Group {
   }
 
   dispose() {
-    this._plate.geometry.dispose();
+    scheduleGpuDestroy(this._plate.geometry);
     // 贴的是共享 UI 纹理（进程级单例）——只丢材质，不 dispose 纹理
     this._plate.material.dispose();
   }

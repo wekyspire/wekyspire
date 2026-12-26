@@ -86,6 +86,21 @@ export class StageAnimator {
     this._registry.delete(id);
   }
 
+  /**
+   * 拆台专用：静默清空全部补间（只 kill，不触发 onInterrupt/onComplete）。
+   * 舞台拆除后演出链的完成回调仍可能访问已释放的舞台资源，拆台时不允许它们继续跑。
+   */
+  cancelAll() {
+    for (const entry of this._registry.values()) {
+      for (const t of entry.tweens) {
+        try { t.handle.kill(); } catch (_) {}
+      }
+      entry.tweens = [];
+      entry.state = ANIMATOR_STATES.IDLE;
+    }
+    this._registry.clear();
+  }
+
   has(id) { return this._registry.has(id); }
   getState(id) { return this._registry.get(id)?.state || null; }
   getObject(id) { return this._registry.get(id)?.object3D || null; }

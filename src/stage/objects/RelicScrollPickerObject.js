@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { TextBlockObject } from './TextBlockObject.js';
 import { ScrollPickerObject } from './ScrollPickerObject.js';
 import { sharedRelicArtCache } from '../art/relicArt.js';
+import { scheduleGpuDestroy } from '../gpuResources.js';
 
 /** 稀有度色（遗物 UI 的唯一来源）：C 灰蓝 / B 青 / A 紫 / S 金。 */
 export const RARITY_COLORS = Object.freeze({
@@ -96,7 +97,7 @@ class RelicTile extends THREE.Group {
     this._unsub = null;
     this.traverse((o) => {
       if (!o.isMesh) return;
-      o.geometry?.dispose?.();
+      scheduleGpuDestroy(o.geometry);
       // ⚠ 不 dispose material.map：立绘图取自 sharedRelicArtCache（进程级共享纹理，
       // 关掉一次界面就释放会把别的舞台/下次打开全打成黑块）。
       o.material?.dispose?.();

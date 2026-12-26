@@ -9,8 +9,9 @@
 import * as THREE from 'three';
 import gsap from 'gsap';
 import { isBossFloor } from '../../core/run/runFlow.js';
+import { TOWER_TOTAL_FLOORS } from '../../core/run/towerLayout.js';
 import { UI_FONT } from '../richtext/uiFont.js';
-import { deferDisposeTexture } from '../deferredDispose.js';
+import { pinGpuResource, scheduleGpuDestroy } from '../gpuResources.js';
 import { FloorPreviewObject } from './FloorPreviewObject.js';
 import { playFloorClearRow } from '../fx/floorClearFx.js';
 
@@ -43,6 +44,7 @@ function lineTexture() {
   g.fillRect(0, 0, 128, 8);
   _lineTex = new THREE.CanvasTexture(c);
   _lineTex.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(_lineTex, 'floorChrome:line');
   return _lineTex;
 }
 
@@ -52,7 +54,7 @@ export class FloorChromeObject extends THREE.Group {
     this.name = 'floorChrome';
     this._floor = 1;           // 当前层（敌人预告挂点 + 必建锚）
     this._landed = 0;          // 登陆水位线：floor > _landed 的楼层牌整体压 0
-    this._total = 65;
+    this._total = TOWER_TOTAL_FLOORS;
     this._markers = new Map(); // floor -> { group, mats..., elig, op, digitsCX, digitsTop }
     this._focusY = null;       // 相机取景高度（世界 y；宿主每帧喂）
     this._anchorFor = null;    // (floor) => {x,y,z} 世界位（宿主注入：塔局部 → 世界）
@@ -156,7 +158,7 @@ export class FloorChromeObject extends THREE.Group {
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.anisotropy = 4;
-      deferDisposeTexture(m.digitsMat.map);
+      scheduleGpuDestroy(m.digitsMat.map);
       m.digitsMat.map = tex;
       m.digitsMat.needsUpdate = true;
       wD = W / PX_PER_WU;
@@ -321,7 +323,7 @@ export class FloorChromeObject extends THREE.Group {
     for (const [, m] of this._markers) {
       m.pinMat.dispose();
       m.tickMat.dispose();   // 线纹理是模块级共享烘焙，不销
-      deferDisposeTexture(m.digitsMat.map);
+      scheduleGpuDestroy(m.digitsMat.map);
       m.digitsMat.dispose();
       m.group.removeFromParent();
     }

@@ -11,6 +11,7 @@ import {
   tslBright, tslBlur,
   makeFullScreenPass, renderFullScreenPass, disposeFullScreenPass,
 } from './passes.js';
+import { releaseGpuResource } from '../gpuResources.js';
 
 /**
  * @param {object} options { threshold, knee, radius }
@@ -81,9 +82,9 @@ export function createBloomChain({ threshold = 1.45, knee = 0.35, radius = 1.4 }
   }
 
   function dispose() {
-    rtA.dispose();
-    rtB.dispose();
-    blackTex.dispose();
+    releaseGpuResource(rtA);
+    releaseGpuResource(rtB);
+    releaseGpuResource(blackTex);
     disposeFullScreenPass(brightScene);
     disposeFullScreenPass(blurScene);
   }

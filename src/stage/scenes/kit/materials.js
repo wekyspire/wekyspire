@@ -6,6 +6,7 @@
 
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'; // WebGPU 迁移：族单例改 Node 材质（charBurn 等 TSL 特效挂 colorNode/emissiveNode 的前提）
+import { pinGpuResource } from '../../gpuResources.js';
 
 export const FAMILIES = ['stone', 'wood', 'metal', 'glass', 'frost', 'cloth', 'unlit'];
 
@@ -37,6 +38,8 @@ function makeMaterial(name) {
 
 // 族单例（vertexColors 路径：道具/合并用）
 export const M = Object.freeze(Object.fromEntries(FAMILIES.map(f => [f, makeMaterial(f)])));
+// 进程级共享：任何拆台路径都不许销毁（引用计数机制里用 pin 表达）
+for (const f of FAMILIES) pinGpuResource(M[f], `kit:${f}`);
 
 /** 取族单例（未知族抛错）。 */
 export function materialOf(family) {

@@ -12,6 +12,7 @@ import { enemyDeathBeatOf, enemySpawnGarnishOf } from '../../fx/enemyLifeFx.js';
 import { trackedGate, ownedGate } from '../../fx/spells/projectileTrack.js';
 import { runScript } from '../../fx/script.js';
 import { unitH } from '../../fx/scripts/enemies/fxPieces.js';
+import { scheduleGpuDestroy } from '../../gpuResources.js';
 
 export const unitBeats = {
   // 本函数只剩编排，参数一律读表不写魔法数）：按伤害落点分流——
@@ -683,8 +684,8 @@ export const unitBeats = {
     const { x: px, y: py, z: pz } = unit.position;
     const id = unit.uniqueID;
     const cleanHalves = () => {
-      for (const m of halves) { unit.billboard.remove(m); m.geometry.dispose(); m.material.dispose(); }
-      unit.billboard.remove(seam); seam.geometry.dispose(); seam.material.dispose();
+      for (const m of halves) { unit.billboard.remove(m); scheduleGpuDestroy(m.geometry); m.material.dispose(); }
+      unit.billboard.remove(seam); scheduleGpuDestroy(seam.geometry); seam.material.dispose();
     };
     // 分离量全程很小（峰值 0.16w）——「裂开」靠缝与错缝读，不靠飞开
     const setSep = (sep) => {

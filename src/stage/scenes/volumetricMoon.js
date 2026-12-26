@@ -31,6 +31,7 @@ import {
 import { uSceneGrade } from '../fx/sceneMood.js';
 import { createBloomChain } from '../post/bloomChain.js';
 import { renderBloomOffsetPass } from '../fx/bloomOffset.js';
+import { releaseGpuResource } from '../gpuResources.js';
 
 const EMA_ALPHA = 1 / 30; // temporal EMA 新帧权重（≈1s 收敛 @30fps）
 const STEPS = 26;
@@ -293,15 +294,15 @@ export function createVolumetricMoonlight({
   }
 
   function dispose() {
-    rt.depthTexture?.dispose?.();
-    rt.dispose();
-    rtBloomOff.depthTexture?.dispose?.();
-    rtBloomOff.dispose();
-    rtColor.dispose();
+    releaseGpuResource(rt.depthTexture);
+    releaseGpuResource(rt);
+    releaseGpuResource(rtBloomOff.depthTexture);
+    releaseGpuResource(rtBloomOff);
+    releaseGpuResource(rtColor);
     bloom.dispose();
-    historyRead.dispose();
-    historyWrite.dispose();
-    blackTex.dispose();
+    releaseGpuResource(historyRead);
+    releaseGpuResource(historyWrite);
+    releaseGpuResource(blackTex);
     for (const s of [marchScene, compositeScene, finalScene]) disposeFullScreenPass(s);
   }
 

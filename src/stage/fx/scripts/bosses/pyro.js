@@ -13,6 +13,7 @@
 //   · 常驻机位带极慢呼吸漂移（长回合战斗不呆）；
 //   · 火球狂暴推 orbit.heat（orbs.js 口径：亮度/抖幅/尾迹/灯光整体升温）。
 import * as THREE from 'three';
+import { pinGpuResource } from '../../../gpuResources.js';
 import { materialOf } from '../../../scenes/kit/materials.js';
 import { desatColor } from '../../../scenes/kit/palette.js';
 import { duelPose, viewHeightOf } from '../../camera.js';
@@ -58,6 +59,7 @@ function ringTexture(thin = false) {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   _ringTex.set(key, tex);
+  pinGpuResource(tex, `boss:pyro:ring${key}`);
   return tex;
 }
 
@@ -83,6 +85,7 @@ function streakTexture() {
   g.fillRect(0, 0, 128, 128);
   _streakTex = new THREE.CanvasTexture(c);
   _streakTex.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(_streakTex, 'boss:pyro:streak');
   return _streakTex;
 }
 

@@ -13,6 +13,7 @@ import { TextBlockObject } from './TextBlockObject.js';
 import { sharedUnitArtCache } from '../art/unitArt.js';
 import { KIND_SEMANTICS, kindGlyphTexture } from './kindGlyphs.js';
 import { UI_FONT } from '../richtext/uiFont.js';
+import { GpuResourceScope, pinGpuResource } from '../gpuResources.js';
 
 const STANDEE_H = 17;        // 立牌高（wu）
 const STANDEE_GAP = 2.6;     // 立牌间距
@@ -39,10 +40,11 @@ export function previewShadowTexture() {
   g.fillRect(0, 0, 128, 128);
   _shadowTex = new THREE.CanvasTexture(c);
   _shadowTex.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(_shadowTex, 'floorPreview:shadow');
   return _shadowTex;
 }
 
-const ROOM_KINDS = new Set(['rest', 'shop', 'event', 'challenge', 'market', 'myth', 'gurpas']);
+const ROOM_KINDS = new Set(['rest', 'shop', 'event', 'challenge', 'market', 'restEvent', 'myth', 'gurpas']);
 const tintCss = (c) => `#${(c & 0xffffff).toString(16).padStart(6, '0')}`;
 
 export class FloorPreviewObject extends THREE.Group {
@@ -58,6 +60,8 @@ export class FloorPreviewObject extends THREE.Group {
     this._t = 0;
     this._fade = 1;       // 宿主淡出系数（爬升/prep 显隐），乘进入场不透明度
     this._layoutHalf = 0; // 当前编排半宽（宿主定引出线落点用）
+    this._gpu = new GpuResourceScope('floorPreview');
+    this._content = null; // 每次内容重建一个子 scope（_clear 时整体释放）
     this._unsubArt = this._unitArt?.addOnLoad(() => this._applyArt()) ?? null;
   }
 
@@ -74,6 +78,7 @@ export class FloorPreviewObject extends THREE.Group {
     if (sig === this._sig) return;
     this._sig = sig;
     this._clear();
+    this._content = this._gpu.child('content');
     if (room) {
       this._buildRoomContent(kind);
       return;
@@ -107,6 +112,7 @@ export class FloorPreviewObject extends THREE.Group {
       g.add(label);
       this.add(g);
       const entry = { defId: e.defId, name: e.name, standee: g, mesh, mat, shadow, label, lift: 0, liftT: 0, index: i };
+      this._content.adopt(g, e.defId);
       this._entries.push(entry);
       if (this._picker) {
         const pid = `floorPreview:${i}:${e.defId}`;
@@ -149,6 +155,7 @@ export class FloorPreviewObject extends THREE.Group {
     label.position.set(0, -ROOM_GLYPH_H / 2 - NAME_GAP, 0.1);
     g.add(label);
     this.add(g);
+    this._content.adopt(g, kind);
     this._entries.push({ defId: kind, name: sem.label, standee: g, mesh, mat, shadow, label, lift: 0, liftT: 0, index: 0 });
     this._layout();
   }
@@ -184,18 +191,25 @@ export class FloorPreviewObject extends THREE.Group {
     for (const e of this._entries) {
       const img = this._unitArt?.get(e.defId, 'enemy');
       if (!img?.width) continue;
-      const tex = new THREE.Texture(img);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = 4;
-      tex.needsUpdate = true;
-      e.mat.map?.dispose?.();
+      const oldMap = e.mat.map;
+      const tex = this._content.create(() => {
+        const t = new THREE.Texture(img);
+        t.colorSpace = THREE.SRGBColorSpace;
+        t.anisotropy = 4;
+        t.needsUpdate = true;
+        return t;
+      }, 'art');
       e.mat.map = tex;
       e.mat.color.set(0xffffff);
       e.mat.needsUpdate = true;
       const aspect = img.width / img.height;
-      e.mesh.geometry.dispose();
+      this._content.release(oldMap);
+      this._content.disposeNow(e.mesh.geometry);
       const h = STANDEE_H * (this._sig?.endsWith('|boss') ? 1.22 : 1);
-      e.mesh.geometry = new THREE.PlaneGeometry(h * aspect, h);
+      e.mesh.geometry = this._content.create(
+        () => new THREE.PlaneGeometry(h * aspect, h),
+        'artGeo',
+      );
       e.shadow.scale.x = aspect;   // 椭圆影随立牌宽度拉伸
       e.label.position.set(0, -h / 2 - NAME_GAP, 0.1);
     }
@@ -206,15 +220,12 @@ export class FloorPreviewObject extends THREE.Group {
     for (const id of this._pickIds) this._picker?.removePickable(id);
     this._pickIds = [];
     for (const e of this._entries) {
-      e.mat.map?.dispose?.();
-      e.mat.dispose();
-      e.mesh.geometry.dispose();
-      e.shadow.geometry.dispose();
-      e.shadow.material.dispose();   // 影纹理是共享烘焙，只弃材质
       e.label.dispose?.();
       this.remove(e.standee);
     }
     this._entries = [];
+    this._content?.dispose();
+    this._content = null;
   }
 
   /** 换/脱拾取器（舞台 attachInput/detachInput 时注入；重登记现存立牌）。 */
@@ -267,5 +278,7 @@ export class FloorPreviewObject extends THREE.Group {
   dispose() {
     this._unsubArt?.();
     this._clear();
+    this.removeFromParent();
+    this._gpu.dispose();
   }
 }

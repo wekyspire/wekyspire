@@ -33,6 +33,7 @@ import { sharedCardArtCache } from '../art/cardArtCache.js';
 import { getSkillDefinition, hasSkill } from '../../core/skills/registry.js';
 import { sharedPropArtCache } from '../art/propArt.js';
 import { sharedRelicArtCache } from '../art/relicArt.js';
+import { scheduleGpuDestroy } from '../gpuResources.js';
 
 const HALF_UI_W = ((WORLD_HEIGHT * 16) / 9) / 2;
 const UI_TOP = UI_CAMERA_LOOK_AT_Y + WORLD_HEIGHT / 2;
@@ -656,6 +657,6 @@ export class ItemShowcaseObject extends THREE.Group {
     this._vignetteTex?.dispose?.();   // 自烘的托底暗晕（同样不进共享缓存）
     // ⚠ 不 dispose this._art.material.map：物品/遗物图取自 sharedPropArtCache /
     // sharedRelicArtCache（进程级共享纹理），舞台拆掉时释放会把下次特写打成黑块。
-    this.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
+    this.traverse((o) => { if (o.isMesh) { scheduleGpuDestroy(o.geometry); o.material.dispose(); } });
   }
 }

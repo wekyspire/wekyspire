@@ -27,6 +27,7 @@ import {
   float, clamp, exp, sin, fract, smoothstep, oneMinus, atan, floor, abs, positionLocal,
 } from 'three/tsl';
 import { gsap } from 'gsap';
+import { scheduleGpuDestroy } from '../gpuResources.js';
 
 // ---- 可调参（视觉/手感数值的用户旋钮都在这段）----
 const DOME_W_FACTOR = 1.32;   // 罩宽 = 本体牌宽 × 此系数
@@ -315,6 +316,7 @@ export function makeShieldDome(layer, {
     const { w, h } = domeSize();
     const gp = mesh.geometry.parameters;
     if (Math.abs(gp.width - w) > 0.01 || Math.abs(gp.height - h) > 0.01) {
+      // 换几何：旧件已脱离渲染路径 → 立即释放（延迟销毁会撞上新几何的管线）
       mesh.geometry.dispose();
       mesh.geometry = new THREE.PlaneGeometry(w, h, 24, 24);
       mesh.position.y = h / 2;
@@ -356,7 +358,7 @@ export function makeShieldDome(layer, {
     untick();
     group.parent?.remove(group);
     gMesh.parent?.remove(gMesh);
-    mesh.geometry.dispose(); gMesh.geometry.dispose();
+    scheduleGpuDestroy(mesh.geometry); scheduleGpuDestroy(gMesh.geometry);
     mat.dispose(); gMat.dispose();
   };
   return {

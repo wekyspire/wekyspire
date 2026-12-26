@@ -15,6 +15,7 @@
 // 调用：startCloudNoiseBake() 幂等启动（buildTowerClouds 已自启动，无需外部驱动）；
 // 纹理异步落地后经 getCloudNoiseTextureAsync() 换绑（落地前采样黑占位 = 暂时无云）。
 import * as THREE from 'three';
+import { pinGpuResource } from '../gpuResources.js';
 
 export const CLOUD_NOISE_SIZE = 64;
 /** 各通道每轴格数（采样坐标换算的另一半在 towerClouds.js）。 */
@@ -111,6 +112,7 @@ export function startCloudNoiseBake() {
     tex.magFilter = THREE.LinearFilter;
     tex.wrapS = tex.wrapT = tex.wrapR = THREE.RepeatWrapping;
     tex.needsUpdate = true;
+    pinGpuResource(tex, 'cloudNoise:3d');
     _texture = tex;
     return tex;
   })();

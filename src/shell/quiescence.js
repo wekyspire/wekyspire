@@ -8,9 +8,10 @@
 // （window.__quiescence，runFuzzBrowser 读它作强断言）。
 //
 // battleQuiescent = 战斗卡死语义谓词（span 闸门保险丝的本体，P1 前先用在这里）：
-// battle 存活 ∧ 无 pendingInput ∧ 队列排空——内核同步结算、等待必经 pendingInput，
-// 三者同时成立只剩「真卡死」一个稳态。后台标签/玩家长考天然免疫（谓词读内核
-// 状态，与渲染帧无关）。
+// battle 存活 ∧ 无 pendingInput ∧ 队列排空——**仅用于非玩家回合**。普通玩家回合在
+// PlayerTurnInstruction 里 WAIT、不挂 pendingInput（pendingInput 只覆盖结算期选牌/
+// 确认），玩家自由操作期是合法长寿命态，调用方必须先排除 turn.side === 'player'。
+// 后台标签/玩家长考天然免疫（谓词读内核状态，与渲染帧无关）。
 
 /** 战斗卡死谓词（连续 persist 拍成立才算，拍间毫秒级瞬态是微任务接力）。 */
 export function battleQuiescent({ alive, pendingInput, queueCount }) {

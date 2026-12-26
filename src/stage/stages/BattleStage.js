@@ -47,6 +47,7 @@ import { createBurstFacade } from '../fx/gpu/burstFx.js';
 import { createParticlePool } from '../fx/gpu/particlePool.js';
 import { createBurnLink } from '../fx/gpu/burnSparks.js';
 import { createResourceDrainFx } from '../fx/gpu/resourceDrainFx.js';
+import { disposeObject3DResources, scheduleGpuDestroy } from '../gpuResources.js';
 import { LayoutEngine, HAND_FAN_MECHANICS } from '../layout/LayoutEngine.js';
 import { WORLD_HEIGHT, UI_CAMERA_LOOK_AT_Y } from '../StageManager.js';
 import { bakeBoldText } from '../objects/textBakers.js';
@@ -778,12 +779,12 @@ export class BattleStage {
     }
     if (this._pick.backdrop) {
       this.uiScene.remove(this._pick.backdrop);
-      this._pick.backdrop.geometry.dispose();
+      scheduleGpuDestroy(this._pick.backdrop.geometry);
       this._pick.backdrop.material.dispose();
     }
     if (this._pick.hint) {
       this.uiScene.remove(this._pick.hint);
-      this._pick.hint.geometry.dispose();
+      scheduleGpuDestroy(this._pick.hint.geometry);
       this._pick.hint.material.map?.dispose();
       this._pick.hint.material.dispose();
     }
@@ -1318,10 +1319,24 @@ export class BattleStage {
     this._chantSceneFx.dispose();  // 咏唱场景演出收尾（mood/uTint 还原，发射器/环绕件收）
     this._cast.clear(); // 命名寻址随舞台销毁（下一场 beginBattle 重建）
     this._closeViewer();
+    // 拆台前的演出收殓：先静默杀掉 animator 直链补间（死亡/离场链的完成回调不得在
+    // 资源释放后继续跑），再销毁全部单位视图（含尸体——死亡单位不退出投影，只靠这里回收）。
+    this.animator.cancelAll();
+    for (const obj of this._units.values()) obj.dispose();
+    this._units.clear();
+    for (const pile of Object.values(this._piles ?? {})) pile?.dispose?.();
+    this._piles = {};
+    for (const btn of Object.values(this._buttons ?? {})) btn.dispose();
+    this._buttons = {};
     this._composer?.dispose();
     this._composer = null;
     this._deferred?.dispose(); // deferred 实验路径：还原 twin/层位后释放 G-buffer 链
     this._deferred = null;
+    // 房间 PCG 场景（每场新建）：几何/材质/贴图整棵回收；kit 族共享材质已 pin。
+    this._scene3D?.propPhys?.dispose?.();
+    this._scene3D?.combust?.dispose?.();
+    disposeObject3DResources(this._scene3D?.group, { label: 'battleRoom' });
+    this._scene3D = null;
     this.particles?.dispose(); // 粒子门面拆（发射器类型登记回收——先于池 dispose，登记表是全局的）
     this.particles = null;
     this.particles2World?.dispose(); // 粒子池 v2（世界）
@@ -1356,6 +1371,10 @@ export class BattleStage {
       view.dispose();
     }
     this._burning.clear();
+    // 兜底清扫：两棵场景树里残留的几何/材质/贴图统一延迟回收（共享资源已 pin，
+    // 已单独 dispose 过的资源按引用计数/幂等语义自动跳过）。
+    disposeObject3DResources(this.uiScene, { detach: false, label: 'battleUi' });
+    disposeObject3DResources(this.scene, { detach: false, label: 'battleScene' });
   }
 }
 

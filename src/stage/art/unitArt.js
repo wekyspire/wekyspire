@@ -64,6 +64,12 @@ const UNIT_ART_FILES = Object.freeze({
   snowwolf: 'unit_snowwolf.png',
   rockPangolin: 'unit_rockPangolin.png',
   youngRakshasa: 'unit_youngRakshasa.png',
+  // 章1 精英·腐败之主（暂借腐败之源立绘，专属美术待补）
+  corruptLord: 'unit_corruptSource.png',
+  // 腐败种子（腐败之主召唤物；暂借腐苔球立绘）
+  corruptSeedA: 'unit_mossBall.png',
+  corruptSeedB: 'unit_mossBall.png',
+  corruptSeedC: 'unit_mossBall.png',
   pyro: 'unit_pyro.png',
   kardas: 'unit_kardas.png',
   pangolinKing: 'unit_pangolinKing.png',
@@ -169,6 +175,10 @@ const UNIT_HEIGHT_FACTOR = Object.freeze({
   snowwolf: 0.95,
   rockPangolin: 1.0,
   youngRakshasa: 0.95,
+  corruptLord: 1.0,
+  corruptSeedA: 0.45,
+  corruptSeedB: 0.45,
+  corruptSeedC: 0.45,
   pyro: 1.02,
   // 章1 Boss 池（F11）与腐败家族
   kardas: 1.2,

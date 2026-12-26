@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { P, shade } from '../scenes/kit/index.js';
 import { bakeBoldText } from './textBakers.js';
+import { scheduleGpuDestroy } from '../gpuResources.js';
 
 /** 无名色（缺省占位）：暖白压一档。 */
 const DEFAULT_TINT = shade(P.wax, -0.1);
@@ -165,7 +166,7 @@ export class ChoiceBillboardObject extends THREE.Group {
       this._picker?.removePickable(`choice:${it.id}`);
       it.group.traverse((o) => {
         if (!o.isMesh) return;
-        o.geometry?.dispose?.();
+        scheduleGpuDestroy(o.geometry);
         o.material?.map?.dispose?.();
         o.material?.dispose?.();
       });

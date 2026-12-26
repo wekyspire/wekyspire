@@ -38,6 +38,7 @@ import {
   Fn, texture, uv,
   vec2, vec4, clamp, max, oneMinus,
 } from 'three/tsl';
+import { releaseGpuResource } from '../gpuResources.js';
 
 /** RT 纹理采样 UV（V 翻转，理由见文件头注最后一条）。 */
 export const passUV = vec2(uv().x, oneMinus(uv().y));
@@ -76,8 +77,8 @@ export function renderFullScreenPass(renderer, scene) {
 /** 销毁全屏 pass 的几何与材质（RT 由持有方自己销毁）。 */
 export function disposeFullScreenPass(scene) {
   for (const child of [...scene.children]) {
-    child.geometry.dispose();
-    child.material.dispose();
+    releaseGpuResource(child.geometry);
+    releaseGpuResource(child.material);
   }
 }
 

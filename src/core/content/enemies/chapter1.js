@@ -116,8 +116,9 @@ function slimeDef(id, { name, maxHp, difficulty, attackFirst, attackAmount, shie
 slimeDef('slime', { name: '史莱姆', maxHp: 47, difficulty: { base: 2, floorMin: 1, floorMax: 4 }, attackFirst: true, attackAmount: 7, shieldAmount: 9 });
 slimeDef('slimeB', { name: '史莱姆B', maxHp: 43, difficulty: { base: 2, floorMin: 3, floorMax: 5 }, attackFirst: false, attackAmount: 10, shieldAmount: 8 });
 
-// 怨灵 A/B（成群出现的强 Debuff 位；A 类开局洗 4 张虚无，B 类开局虚弱 2）：
-// 之后两拍循环——攻 10 → 洗 1 张虚无。虚无牌永久滞留牌库，长线磨损玩家的抽牌质量。
+// 怨灵 A/B（成群出现的强 Debuff 位；A 类开局洗 4 张虚无，B 类开局虚弱 3）：
+// 之后两拍循环——攻 10 → 洗 1 张虚无。虚无是 0 费打出即焚（消耗）的噪音牌：
+// 每张只算一次抽牌/手牌位税，不会永久留在牌库。
 function wraithDef(id, opener) {
   const open = opener.opener;
   registerEnemy({
@@ -157,10 +158,10 @@ wraithDef('wraithA', {
   },
 });
 wraithDef('wraithB', {
-  intention: { kinds: ['debuff'], note: '赋予玩家虚弱2（攻击-2）' },
+  intention: { kinds: ['debuff'], note: '赋予玩家虚弱3（攻击-3）' },
   opener: (actx) => {
     actx.kernel.submitInstruction(new AddEffectInstruction({
-      target: actx.player, effectId: 'weaken', stacks: 2,
+      target: actx.player, effectId: 'weaken', stacks: 3,
     }));
   },
 });
@@ -467,7 +468,7 @@ registerEnemy({
 });
 
 // 刺刺草：春风——第一次死亡后隔 1 回合以 14 血复苏；两拍循环：藤鞭（攻6）→
-// 分泌毒液（中毒2，不攻击）。血量 17–22 随机（生成器定档）。B 变体从分泌拍起步（错拍出题）。
+// 分泌毒液（中毒3，不攻击）。血量 17–22 随机（生成器定档）。B 变体从分泌拍起步（错拍出题）。
 // T 变体：不会复苏（腐败之源的召唤物，无难度元数据 = 不进通配池）。
 function thornWeedDef(id, startBeat = 0, tiny = false) {
   registerEnemy({
@@ -483,7 +484,7 @@ function thornWeedDef(id, startBeat = 0, tiny = false) {
         }));
       } else {
         actx.kernel.submitInstruction(new AddEffectInstruction({
-          target: player, effectId: 'poison', stacks: 2,
+          target: player, effectId: 'poison', stacks: 3,
         }));
       }
     },
@@ -491,7 +492,7 @@ function thornWeedDef(id, startBeat = 0, tiny = false) {
       const revive = tiny ? '' : '（春风：第一次死亡后复苏）';
       return unit.actionIndex % 2 === 0
         ? { kinds: ['attack'], hits: 1, damage: 6 + unit.getStat('attack'), note: `藤鞭${revive}` }
-        : { kinds: ['debuff'], note: `分泌毒液：中毒2${revive}` };
+        : { kinds: ['debuff'], note: `分泌毒液：中毒3${revive}` };
     },
   });
 }
@@ -683,7 +684,7 @@ buzzbugDef('buzzbugA', false); // A 类：拍1 塞粉尘 → 拍2 撞×4 → 拍
 buzzbugDef('buzzbugB', true);  // B 类：拍1 撞×4 → 拍2 塞粉尘 → 拍3 撞×3
 
 // 腐败根须：会复苏的持续输出位——无限复活（死后 1 回合、固定 11 血；作为场上最后一只
-// 被击杀时战斗即刻胜利，复苏不触发）。首现 15 血。三拍循环：攻5 → 攻2×3 → 蓄势2。
+// 被击杀时战斗即刻胜利，复苏不触发）。首现 15 血。三拍循环：攻4 → 攻2×3 → 蓄势2。
 // B 变体：从第三拍（蓄势）起步，错开群根须的开局输出峰；
 // T 变体：不会复苏且没有第三拍（腐败之源的召唤物）。
 // 无难度元数据 = 不进通配/精英池，只经根须主题战固定槽/Boss 召唤出场。
@@ -698,7 +699,7 @@ function rottenRootDef(id, startBeat = 0, tiny = false) {
       const phase = unit.actionIndex % (tiny ? 2 : 3);
       if (phase === 0) {
         actx.kernel.submitInstruction(new DealDamageInstruction({
-          source: unit, target: player, amount: 5 + unit.getStat('attack'),
+          source: unit, target: player, amount: 4 + unit.getStat('attack'),
         }));
       } else if (phase === 1) {
         for (let i = 0; i < 3; i++) {
@@ -716,7 +717,7 @@ function rottenRootDef(id, startBeat = 0, tiny = false) {
       const revive = tiny ? '' : '复苏：死后1回合复活。';
       const atk = unit.getStat('attack');
       const phase = unit.actionIndex % (tiny ? 2 : 3);
-      if (phase === 0) return { kinds: ['attack'], hits: 1, damage: 5 + atk, note: revive };
+      if (phase === 0) return { kinds: ['attack'], hits: 1, damage: 4 + atk, note: revive };
       if (phase === 1) return { kinds: ['attack'], hits: 3, damage: 2 + atk, note: revive };
       return { kinds: ['buff'], note: `蓄势+2。${revive}` };
     },

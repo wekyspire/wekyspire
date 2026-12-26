@@ -23,6 +23,7 @@ import { ApCoinObject } from './ApCoinObject.js';
 import { ManaCrystalObject } from './ManaCrystalObject.js';
 import { bakeBoldText } from './textBakers.js';
 import { WORLD_HEIGHT, UI_CAMERA_LOOK_AT_Y } from '../StageManager.js';
+import { scheduleGpuDestroy } from '../gpuResources.js';
 
 // ---- 尺寸与摆放 ----
 // BASE_LAYOUT 是设计基准值；STATUS_SCALE 一处系数整体放大面板。内嵌的烘焙控件
@@ -324,7 +325,7 @@ export class PlayerStatusObject extends THREE.Group {
     old?.dispose?.();
     const lw = width / this._ppw;
     const lh = height / this._ppw;
-    this._hpText.geometry.dispose();
+    this._hpText.geometry.dispose(); // 换几何：旧件已不在渲染路径上
     this._hpText.geometry = new THREE.PlaneGeometry(lw, lh);
     this._hpText.position.set(PLAYER_STATUS_LAYOUT.HEART_SIZE + lw / 2, 0, 0.3); // 心形右侧（随面板缩放）
   }
@@ -357,7 +358,7 @@ export class PlayerStatusObject extends THREE.Group {
       old?.dispose?.();
       const lw = width / this._ppw;
       const lh = height / this._ppw;
-      this._remiHpText.geometry.dispose();
+      this._remiHpText.geometry.dispose(); // 换几何：旧件已不在渲染路径上
       this._remiHpText.geometry = new THREE.PlaneGeometry(lw, lh);
       // 心+数成对水平居中：按数字实宽反推两挂件的对称位置（数字位数变化自适应）
       const L = PLAYER_STATUS_LAYOUT;
@@ -403,7 +404,7 @@ export class PlayerStatusObject extends THREE.Group {
     this._unitArtUnsub?.();
     for (const mesh of [this._avatarBack, this._avatar, this.playerBorder,
       this._remiAvatarBack, this._remiAvatar, this._remiRing]) {
-      mesh.geometry.dispose();
+      scheduleGpuDestroy(mesh.geometry);
       mesh.material.map?.dispose?.();
       mesh.material.dispose();
     }
@@ -413,12 +414,12 @@ export class PlayerStatusObject extends THREE.Group {
     this.manaCrystal.dispose();
     this._heartMaterial.map?.dispose?.();
     this._heartMaterial.dispose();
-    this._hpText.geometry.dispose();
+    scheduleGpuDestroy(this._hpText.geometry);
     this._hpTextMaterial.map?.dispose?.();
     this._hpTextMaterial.dispose();
     this._remiHeartMaterial.map?.dispose?.();
     this._remiHeartMaterial.dispose();
-    this._remiHpText.geometry.dispose();
+    scheduleGpuDestroy(this._remiHpText.geometry);
     this._remiHpTextMaterial.map?.dispose?.();
     this._remiHpTextMaterial.dispose();
   }

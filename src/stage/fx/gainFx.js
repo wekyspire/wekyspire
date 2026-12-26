@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import { texture, uniform, uv as uvOf, smoothstep, vec3, vec4 } from 'three/tsl';
+import { pinGpuResource, scheduleGpuDestroy } from '../gpuResources.js';
 
 // 1x1 透明黑占位（WebGPU 不许绑空纹理；立绘后到换真图——同 bossStateFx 口径）
 const PLACEHOLDER = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1);
@@ -86,6 +87,7 @@ export function ringTexture() {
   g.stroke();
   _ringTex = new THREE.CanvasTexture(c);
   _ringTex.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(_ringTex, 'gainFx:ring');
   return _ringTex;
 }
 
@@ -119,7 +121,7 @@ export function playShieldRings(unit, colorHex = 0x8fc3ff) {
         untick();
         mesh.parent?.remove(mesh);
         mat.dispose();
-        mesh.geometry.dispose();
+        scheduleGpuDestroy(mesh.geometry);
       }
     });
   };

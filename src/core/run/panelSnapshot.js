@@ -227,9 +227,9 @@ export function roomSnapshot(run, extra = {}) {
     if (room === 'training') return snap;
   }
 
-  // 营地部分：'camp'（旧单房，兼容保留）与合并房共用
+  // 营地部分：'camp'（旧单房，兼容保留）/ 合并房 / 休息事件的 campRest 共用
   // 营地不再能升级卡——不下发 upgradeCards
-  if (room === 'camp' || room === 'campTraining') {
+  if (room === 'camp' || room === 'campTraining' || room === 'campRest') {
     snap.camp = {
       options: campOptions(run),
       used: !!run.roomData?.campUsed,     // 本房营地动作已用过（合并房各自一次）

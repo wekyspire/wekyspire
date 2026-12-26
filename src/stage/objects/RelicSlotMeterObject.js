@@ -3,6 +3,7 @@
 // 摆在顶部资源行右侧（MapStage 每帧/每重排下发摆位）。签名驱动（used/total 不变不重烘）。
 import * as THREE from 'three';
 import { TextBlockObject } from './TextBlockObject.js';
+import { scheduleGpuDestroy } from '../gpuResources.js';
 
 const BAR = { w: 13, h: 1.5 };   // 条体（世界单位）
 const LABEL_GAP = 1.0;
@@ -131,7 +132,7 @@ export class RelicSlotMeterObject extends THREE.Group {
 
   dispose() {
     for (const child of [...this.children]) {
-      child.traverse?.((o) => { o.geometry?.dispose(); if (o !== child) o.material?.dispose?.(); });
+      child.traverse?.((o) => { scheduleGpuDestroy(o.geometry); if (o !== child) o.material?.dispose?.(); });
       if (child.material && child.isMesh) child.material.dispose?.();
       child.dispose?.();
       child.parent?.remove(child);
