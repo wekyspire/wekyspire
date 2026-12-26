@@ -5,7 +5,8 @@ import * as THREE from 'three';
 import '../src/core/content/index.js';
 import { getEventDefinition } from '../src/core/events/registry.js';
 import { kindStaticOf, TOWER_TOTAL_FLOORS as totalFloors } from '../src/core/run/towerLayout.js';
-import { buildTowerWilderness, towerStormLevel, TOWER_FLOOR_HEIGHT, TOWER_BASE_Y } from '../src/stage/scenes/towerWilderness.js';
+import { buildTowerWilderness, towerStormLevel, towerCameraPose, TOWER_FLOOR_HEIGHT, TOWER_BASE_Y } from '../src/stage/scenes/towerWilderness.js';
+import { CAMERA_FOV } from '../src/stage/StageManager.js';
 import { buildTowerFacade } from '../src/stage/scenes/towerFacade.js';
 import { floorGlyphKind, KIND_SEMANTICS } from '../src/stage/objects/kindGlyphs.js';
 import { gpuResourceStats, flushGpuResourcesNow } from '../src/stage/gpuResources.js';
@@ -13,6 +14,9 @@ import { gpuResourceStats, flushGpuResourcesNow } from '../src/stage/gpuResource
 const tower = new THREE.Group();
 const baseline = gpuResourceStats();
 const wild = buildTowerWilderness();
+const field = wild.group.getObjectByName('snowfield');
+field.updateWorldMatrix(true, false);
+const groundTransform = field.matrixWorld.clone();
 const facade = buildTowerFacade(tower, TOWER_FLOOR_HEIGHT);
 const names = new Set();
 const events = { 33: 'nightPost', 47: 'lastBoat', 54: 'cloudGate', 55: 'cloudReply', 65: 'lastFolio' };
@@ -24,10 +28,43 @@ function sample(floor, dt = 1 / 60) {
   facade.update(dt, floor, totalFloors, wild.weather);
   const { snow, storm, mist, stars } = wild.weather;
   assert.ok(Math.abs(1 - snow - storm - mist - stars) < 1e-6);
+  field.updateWorldMatrix(true, false);
+  assert.ok(field.matrixWorld.equals(groundTransform), '雪原不能跟随楼层锚点升高');
+  assert.equal(field.visible, snow > 0.001);
+  assert.equal(field.material.opacity, snow);
   if (floor >= 55) assert.equal(wild.group.getObjectByName('snowfall').visible, false);
   assert.ok(Number.isFinite(facade.lantern.intensity));
 }
 try {
+  // 从一楼机位取两块真实可见的坡面。镜头横移时近处的位移应显著大于远处。
+  const camera = new THREE.PerspectiveCamera(CAMERA_FOV, 16 / 9, 0.1, 2000);
+  const pose = towerCameraPose({ towerY: TOWER_BASE_Y + TOWER_FLOOR_HEIGHT / 2 });
+  camera.position.copy(pose.position);
+  camera.lookAt(pose.lookAt);
+  camera.updateMatrixWorld();
+  const points = field.geometry.attributes.position;
+  const p = new THREE.Vector3();
+  let near = null, far = null, low = Infinity, high = -Infinity;
+  for (let i = 0; i < points.count; i++) {
+    p.fromBufferAttribute(points, i).applyMatrix4(field.matrixWorld);
+    const d = camera.position.distanceTo(p);
+    if (d > 250) continue;
+    const screen = p.clone().project(camera);
+    if (Math.abs(screen.x) > 0.88 || Math.abs(screen.y) > 0.95) continue;
+    if (d < 30) {
+      near ??= p.clone();
+      low = Math.min(low, p.y);
+      high = Math.max(high, p.y);
+    }
+    if (d > 160) far ??= p.clone();
+  }
+  assert.ok(near && far && high - low > 0.35, '雪脊需要有纵深、起伏，近景和远坡都能看见');
+  const start = [near, far].map(v => v.clone().project(camera).x);
+  camera.translateX(0.8);
+  camera.updateMatrixWorld();
+  const [front, back] = [near, far].map((v, i) => Math.abs(v.project(camera).x - start[i]));
+  assert.ok(back > 0 && front > back * 5, '塔脚和远丘没有视差');
+
   for (const storyMode of [true, false]) {
     facade.setStoryMode(storyMode);
     for (let floor = 1; floor <= totalFloors; floor += 0.125) {
@@ -44,6 +81,18 @@ try {
       const name = group.name.split(' · ')[1];
       names.add(name);
       assert.ok(existsSync(`src/assets/tower/${name}.webp`), name);
+      for (const item of group.children) {
+        const map = item.material?.map?.name;
+        if (!item.visible || !['挂件_藤架', '挂件_管道'].includes(map)) continue;
+        const edge = Math.abs(item.position.x) + Math.abs(item.scale.x) / 2;
+        assert.ok(edge <= 3, `第 ${floor} 层 ${map} 越过墙沿`);
+        assert.ok(Math.abs(item.position.y) + item.scale.y / 2 < TOWER_FLOOR_HEIGHT / 2);
+        if (name === '遗迹_垂藤') {
+          const light = group.getObjectByName('windowLight');
+          assert.equal(item.position.x, light.position.x, '镜像时石架要跟着窗台换边');
+          assert.ok(item.position.y + item.scale.y / 2 < light.position.y, '石架盖住了窗洞');
+        }
+      }
       if (props[floor]) {
         assert.equal(group.children.some(o => o.visible && o.material?.map?.name === '挂件_' + props[floor]), !storyMode);
       }
@@ -74,4 +123,4 @@ try {
 assert.equal(tower.children.length, 0);
 const after = gpuResourceStats();
 assert.equal(after.active - after.pinned, baseline.active - baseline.pinned);
-console.log('塔外检测通过 ·', totalFloors, '层', names.size, '种立面 · 灯火、模式隔离、回信与资源回收');
+console.log('塔外检测通过 ·', totalFloors, '层', names.size, '种立面 · 雪原视差、挂件、灯火、模式隔离、回信与资源回收');

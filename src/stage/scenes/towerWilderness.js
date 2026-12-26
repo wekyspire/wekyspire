@@ -2,17 +2,19 @@
 // 中景由 towerClouds 按场景深度做体积合成。只有地面是固定的，镜头沿塔上升。
 
 import * as THREE from 'three';
-import { MeshBasicNodeMaterial, MeshLambertNodeMaterial } from 'three/webgpu';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
 import { CAMERA_AZIMUTH } from '../StageManager.js';
 import {
   Fn, uniform, varying, uv, positionLocal, cameraPosition, cameraViewMatrix,
   modelWorldMatrix, instancedBufferAttribute, select, cross,
   vec2, vec3, vec4, float, mix, fract, floor, sin, cos, exp, length, max, clamp,
-  // ⚠ 本文件已有一个 JS 侧 smoothstep（塔层插值/雪丘压平用），TSL 版取别名
+  // 本文件已有一个 JS 侧 smoothstep（塔层插值用），TSL 版取别名
   smoothstep as tslSmoothstep,
 } from 'three/tsl';
 import { buildTowerClouds, CLOUD_PRESETS } from './towerClouds.js';
 import { buildTowerSky } from './towerSky.js';
+import { buildSnowfield } from './snowfield.js';
+import { createTowerTextures } from '../art/towerArt.js';
 import { GpuResourceScope } from '../gpuResources.js';
 
 // 布景色来自雪夜、紫灰的雷雨、雾中的青灰石壁和上空冷蓝的云海。
@@ -259,7 +261,7 @@ export function buildTowerWilderness({ towerX = TOWER_X, towerZ = TOWER_Z } = {}
   clouds.uniforms.uSkyBottom.value.setHex(SKY_BOTTOM);
   clouds.uniforms.uFogColor.value = fog.color;   // 共享 Color 实例：远云融雾 = 地平线暗雾带
 
-  // ---- 光照：雪夜，两半球环境光（上灰蓝天空 / 下偏白雪地反光）+ 弱冷平行光做雪丘体积 ----
+  // ---- 光照：雪夜，两半球环境光（上灰蓝天空 / 下偏白雪地反光）+ 弱冷平行光 ----
   const hemi = new THREE.HemisphereLight(0x848b96, 0x9aa0a8, 1.08);
   group.add(hemi);
   const rim = new THREE.DirectionalLight(0xc7cad0, 0.09);
@@ -279,33 +281,11 @@ export function buildTowerWilderness({ towerX = TOWER_X, towerZ = TOWER_Z } = {}
   track.position.set(towerX - 2, TOWER_BASE_Y + 3, towerZ + 3);
   group.add(track);
 
-  // ---- 雪原：起伏地面（三组错频正弦缓丘 + 塔基周围压平），受半球光与指数雾 ----
-  const fieldGeo = new THREE.PlaneGeometry(56, 56, 36, 36);
-  fieldGeo.rotateX(-Math.PI / 2);
-  {
-    const pos = fieldGeo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const z = pos.getZ(i);
-      let h = Math.sin(x * 0.021 + z * 0.013) * 2.2
-        + Math.sin(x * 0.043 - z * 0.031 + 1.7) * 1.4
-        + Math.sin(z * 0.061 + x * 0.052 + 4.1) * 0.8;
-      h *= 0.27 * smoothstep(4, 21, Math.hypot(x, z));
-      pos.setY(i, h);
-    }
-    fieldGeo.computeVertexNormals();
-  }
-  // 只在塔脚铺一圈受光实地，往远处融进画出的雪丘。
-  const fieldMat = new MeshLambertNodeMaterial({ color: 0x8794b1, transparent: true, alphaTest: 0.015 });
-  fieldMat.opacityNode = tslSmoothstep(3, 22, length(positionLocal.xz)).oneMinus();
-  const field = new THREE.Mesh(fieldGeo, fieldMat);
-  field.name = 'snowfield';
+  const art = createTowerTextures(scope);
+  const field = buildSnowfield(scope, art.get('远景_雪丘'));
   field.position.set(towerX, GROUND_BASE_Y, towerZ);
-  field.renderOrder = -5;
+  field.rotation.y = THREE.MathUtils.degToRad(CAMERA_AZIMUTH);
   group.add(field);
-  scope.own(fieldGeo);
-  scope.own(fieldMat);
-
   // ---- 雪花 ----
   const snow = buildSnowfall();
   group.add(snow.object);
@@ -340,7 +320,8 @@ export function buildTowerWilderness({ towerX = TOWER_X, towerZ = TOWER_Z } = {}
     u.uFall.value = 1.40 * white + 17.5 * rain + 0.73 * mist;
     u.uOpacity.value = 0.82 * white + 0.48 * rain + 0.33 * mist;
     snow.object.visible = u.uOpacity.value > 0.001;
-    field.visible = floor == null || floor < 3;
+    field.visible = white > 0.001;
+    field.material.opacity = white;
     clouds.syncParams();
   }
   function update(dt) {
@@ -373,6 +354,7 @@ export function buildTowerWilderness({ towerX = TOWER_X, towerZ = TOWER_Z } = {}
     get stormLevel() { return weather.storm; },
     update,
     dispose() {
+      art.dispose();
       sky?.dispose();
       clouds.dispose();
       group.removeFromParent();

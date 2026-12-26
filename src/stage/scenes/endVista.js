@@ -18,7 +18,7 @@ export function buildEndVista(view) {
     flash: 0, gust: 0, meteor: 0, boltColor: new THREE.Color(0xc4dfff),
   };
   const colors = chapterSkyColors(chapter);
-  const sky = buildTowerSky(towerCameraPose(), weather);
+  const sky = buildTowerSky(towerCameraPose(), weather, { paintedBank: chapter === 0 });
   const gpu = new GpuResourceScope('endVista'), art = createTowerTextures(gpu);
   const plane = gpu.create(() => new THREE.PlaneGeometry(1, 1));
   const foreground = new THREE.Group();

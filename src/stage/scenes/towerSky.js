@@ -85,7 +85,7 @@ function forkedBolt(g, w, h) {
   g.fillStyle = fade; g.fillRect(0, 0, w, h);
 }
 
-export function buildTowerSky(pose, weather) {
+export function buildTowerSky(pose, weather, { paintedBank = false } = {}) {
   const scope = new GpuResourceScope('towerSky');
   const art = createTowerTextures(scope);
   const group = new THREE.Group();
@@ -166,10 +166,14 @@ export function buildTowerSky(pose, weather) {
   const nearScale = 23 / DIST;
   veil.band.scale.multiplyScalar(nearScale);
   veil.band.position.z = (DIST - 23) / layers.scale.z;
-  const bankMat = new MeshBasicNodeMaterial({ transparent: true });
-  const bank = texture(art.get('远景_雪丘'));
-  bankMat.colorNode = vec4(bank.rgb, bank.a.mul(smoothstep(0.61, 0.86, uv().y).oneMinus()));
-  const snowbank = layer(bankMat, 2.17, 0.90, -8);
+  // 只有结算舞台使用画出的远丘。爬塔时脚下的雪原是独立的世界几何。
+  let snowbank;
+  if (paintedBank) {
+    const bankMat = new MeshBasicNodeMaterial({ transparent: true });
+    const bank = texture(art.get('远景_雪丘'));
+    bankMat.colorNode = vec4(bank.rgb, bank.a.mul(smoothstep(0.61, 0.86, uv().y).oneMinus()));
+    snowbank = layer(bankMat, 2.17, 0.90, -8);
+  }
 
   let time = 0, flow = 0;
   let nextBolt = 2.65, boltAge = 6, boltIndex = 0;
@@ -266,9 +270,10 @@ export function buildTowerSky(pose, weather) {
       bandAt(veil, 0.42 + Math.sin(time * 0.17) * 0.17, 0.61 - flow * 2.44,
         mist * 0.56, colors.cloud, 1.18);
       veil.band.position.y *= nearScale;
-      snowbank.visible = snow > 0.001;
-      snowbank.material.opacity = snow * (0.92 - clamp((floor - 1) * 0.021, 0, 0.44));
-      snowbank.position.y = -0.18 - (floor - 1) * 0.012;
+      if (snowbank) {
+        snowbank.material.opacity = snow * (0.92 - clamp((floor - 1) * 0.021, 0, 0.44));
+        snowbank.position.y = -0.18 - (floor - 1) * 0.012;
+      }
     },
     dispose() {
       group.removeFromParent();

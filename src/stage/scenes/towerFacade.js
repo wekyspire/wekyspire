@@ -16,7 +16,7 @@ const WALLS = [
   ['南孚宫_宫旗', [0.240, 0.168, 0.403, 0.404]],
   ['南孚宫_长廊', [0.779, 0.165, 0.848, 0.385]],
   ['南孚宫_看台', [0.401, 0.219, 0.591, 0.420]],
-  ['遗迹_断柱', [0.715, 0.180, 0.807, 0.338]],
+  ['遗迹_垂藤', [0.738, 0.182, 0.821, 0.345]],
   ['遗迹_裂面', [0.710, 0.674, 0.809, 0.844]],
   ['遗迹_藤拱', [0.431, 0.202, 0.638, 0.417]],
   ['太虚_管线', [0.199, 0.164, 0.403, 0.386]],
@@ -141,6 +141,7 @@ export function buildTowerFacade(tower, gap) {
     material.emissiveNode = light.mul(opening.mul(shade).mul(facing));
     const mesh = sheet(parent, material, 0);
     const pool = halo(parent, 2.4, 0.04);
+    pool.name = 'windowLight';
     return { paint, box, light, mesh, pool };
   }
 
@@ -231,11 +232,11 @@ export function buildTowerFacade(tower, gap) {
     } else if (chapter === 2) {
       if (n % 4 === 1) b = '暖灯';
       else a = '暖灯';
-      if (n % 3 !== 2) detail = '藤架';
+      if (Math.abs(plate) === 8 || (Math.abs(plate) === 7 && n % 2 === 0)) detail = '藤架';
     } else {
       if (n % 3 === 1) b = '冷灯';
       else a = '冷灯';
-      if (Math.abs(plate) !== 10) detail = '管道';
+      if (Math.abs(plate) === 11) detail = '管道';
     }
     // 仅固定事件有这些装置，普通事件层不会透出未知房间的玩法。
     if (slot.fixedEvent === 'nightPost') detail = '邮筒';
@@ -261,15 +262,20 @@ export function buildTowerFacade(tower, gap) {
         decor.position.set(3.86, -0.55, 0.14);
         decor.scale.set(2.47, 2.12, 1);
       } else if (detail === '旧旗') {
-        const x = chapter === 0 && Math.abs(plate) === 3 ? 3.31 : -2.43;
-        decor.position.set(x * mirror, 0.11, 0.14);
+        // 岗楼有外挑旗杆，承重墙挂在窄窗下。长廊的布旗贴墙。
+        const guardhouse = Math.abs(plate) === 3;
+        const low = Math.abs(plate) === 2;
+        const x = guardhouse ? 3.31 : -2.10;
+        decor.position.set(x * mirror, low ? -1.42 : 0.11, 0.14);
         decor.scale.set(1.65 * mirror, 1.95, 1);
       } else if (detail === '藤架') {
-        decor.position.set(3.47 * side, 1.17 - (n % 2) * 1.47, 0.14);
-        decor.scale.set(2.26 * side, 2.45, 1);
+        // 单窗下承接窗台，裂墙上接在檐口。藤和石托随墙一起翻转，不随挂灯换边。
+        const sill = Math.abs(plate) === 7;
+        decor.position.set(sill ? wall.pool.position.x : 1.8 * mirror, sill ? 0.05 : 2.24, 0.14);
+        decor.scale.set(1.82 * mirror, 1.97, 1);
       } else {
-        decor.position.set(2.91 * side, -1.94, 0.14);
-        decor.scale.set(1.54 * side, 2.84, 1);
+        decor.position.set(2.20 * side, -1.89, 0.14);
+        decor.scale.set(1.47 * side, 2.71, 1);
       }
     }
   }
