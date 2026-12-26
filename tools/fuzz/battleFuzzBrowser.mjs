@@ -1,7 +1,8 @@
 // 浏览器侧战斗动画 fuzz 抽样（测试体系层「动画真实播放」，配 tickScale 加速）。
 //
-// 用法：node tools/fuzz/battleFuzzBrowser.mjs [--seed 777] [--tick-scale 3] [--battles 1]
+// 用法：node tools/fuzz/battleFuzzBrowser.mjs [--seed 777] [--tick-scale 3] [--battles 1] [--salt 0]
 //   前置：dev server 在跑（localhost:5177）；存档 w6fight（或用 --save 覆盖）。
+//   同一组参数可复现；换 --salt 换一批战斗种子。
 //
 // 断言（每场战斗结束后）：
 //   ① sequencer.timeoutCount === 0 —— 保险丝烧过一次即动画死锁/丢 finish 链（强断言）；
@@ -16,6 +17,7 @@ const arg = (name, dflt) => {
   return i >= 0 && args[i + 1] != null ? args[i + 1] : dflt;
 };
 const SEED = arg('seed', '777');
+const SALT = Number(arg('salt', '0'));
 const TICK = Number(arg('tick-scale', 3));
 const BATTLES = Number(arg('battles', 1));
 const SAVE = arg('save', 'w6fight');
@@ -67,7 +69,7 @@ for (let i = 0; i < BATTLES && !failed; i++) {
     while ((seq?._instructions?.length ?? 0) > 0 && performance.now() - drain0 < 15000 / tick) {
       await new Promise(r => setTimeout(r, 100));
     }
-    const verdict = b.battle?.ctx?.kernel?.verdict ?? b.isFinished() ? 'finished' : 'running';
+    const verdict = b.battle?.ctx?.kernel?.verdict ?? (b.isFinished() ? 'finished' : 'running');
     // queueLeft = 排空等待超限时剩余条数（战后 run 级演出仍在产生，仅信息字段不判定）
     return {
       actions, turns: lastCount, elapsedMs: Math.round(performance.now() - t0),
@@ -76,7 +78,7 @@ for (let i = 0; i < BATTLES && !failed; i++) {
       queueLeft: seq?._instructions?.length ?? -1,
       hp: c.getBattleStage()?._snapshot?.player?.hp,
     };
-  }, { seed: SEED.charCodeAt(0) * 1000 + i * 7 + Date.now() % 97, tick: TICK });
+  }, { seed: SEED.charCodeAt(0) * 1000 + SALT * 100003 + i * 7, tick: TICK });
   console.log(`[battle ${i}]`, JSON.stringify(result));
   if (result.err || result.timeoutCount > 0) {
     console.error(`FAIL：${result.err ?? `保险丝触发 ${result.timeoutCount} 次（动画死锁/丢 finish）`}`);

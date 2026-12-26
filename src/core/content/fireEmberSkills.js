@@ -69,9 +69,9 @@ function totalEnemyBurn(sctx) {
     (n, e) => n + e.getEffectStacks('burn'), 0);
 }
 
-// 燃元 B/A：1AP（A 级不再消耗 AP），消耗。每有 4 层（敌方）燃烧，魏启上限 +1。
+// 燃元 B/A：B 1AP / A 0AP，消耗。每有 4 层（敌方）燃烧，魏启上限 +1。
 // 口径：上限抬升「战斗内永久」——写进 battleState.modifiers（本场修正），
-// 随战斗对象一起消失，故**不需要战后回滚**，也不再往 skillRuntime 上挂记账字段。
+// 随战斗对象一起消失，故**不需要战后回滚**，也不往 skillRuntime 上挂记账字段。
 function emberOriginCard({ id, tier, ap, promotesTo }) {
   registerSkill({
     id, name: '燃元', type: 'fire', tier, series: 'ember', subsystem: 'blaze',
@@ -512,7 +512,7 @@ function burnOffCard({ id, tier, draw, promotesTo = null }) {
     promotesTo,
     use(sctx) {
       const targets = sctx.battleState.zones.hand.filter(c =>
-        c.uniqueID !== sctx.self.uniqueID && getSkillDefinition(c.defId)?.type !== 'fire');
+        c.uniqueID !== sctx.self.uniqueID && getSkillDefinition(c.defId).type !== 'fire');
       for (const c of targets) {
         sctx.kernel.submitInstruction(new TransformCardInstruction({
           uniqueID: c.uniqueID, toDefId: 'emberMoteC',
@@ -524,7 +524,7 @@ function burnOffCard({ id, tier, draw, promotesTo = null }) {
     describe: () => '手中非火系牌转化为/card{emberMoteC}，抽' + draw,
     battleDescribe: (sctx) => {
       const n = sctx.battleState.zones.hand.filter(c =>
-        c.uniqueID !== sctx.self.uniqueID && getSkillDefinition(c.defId)?.type !== 'fire').length;
+        c.uniqueID !== sctx.self.uniqueID && getSkillDefinition(c.defId).type !== 'fire').length;
       return `手中非火系牌转化为/card{emberMoteC}，抽${draw}（可转化${n}张）`;
     },
   });

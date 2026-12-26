@@ -56,7 +56,7 @@ function buildVeinColor(t, u) {
 
 /**
  * 在宿主层建菌络脉络。
- * @returns 句柄 + { pulse(k) }（headless → null）
+ * @returns 句柄 + { pulse(k) }
  */
 export function makeSporeVeins(layer, { aspect = 0.62 } = {}) {
   const h = makeShellPiece(layer, {
@@ -71,7 +71,6 @@ export function makeSporeVeins(layer, { aspect = 0.62 } = {}) {
       if (hh.u.uPulse.value > 0) hh.u.uPulse.value = Math.max(0, hh.u.uPulse.value - dt * 1.8);
     },
   });
-  if (!h) return null;
   /** 治疗/召唤拍的全网一涌。 */
   h.pulse = (k = 1) => { h.u.uPulse.value = Math.min(1.3, Math.max(h.u.uPulse.value, k)); };
   return h;

@@ -13,12 +13,12 @@
 
 import { registerSkill } from '../skills/registry.js';
 import { aliveEnemies, allAliveUnits } from '../state/battleState.js';
-import { DealDamageInstruction, ApplyDamageInstruction, ApplyHealInstruction, GainShieldInstruction } from '../instructions/combat.js';
+import { ApplyDamageInstruction, ApplyHealInstruction, GainShieldInstruction } from '../instructions/combat.js';
 import { AddEffectInstruction } from '../instructions/effects.js';
 import { BurnCardInstruction, AddCardInstruction } from '../instructions/cards.js';
 import { GainManaInstruction } from '../instructions/resources.js';
 import { ChantTriggerInstruction } from '../instructions/turn.js';
-import { attackDamage, addEffect, randomAliveEnemy, resolvedDamageText, buildCardSelectionRequest, reactFx } from './cardKit.js';
+import { attackDamage, addEffect, randomAliveEnemy, resolvedDamageText, reactFx } from './cardKit.js';
 
 // ==== 自焚系列（§2.1：自伤换高伤）==============================================
 // 玩火 C/B/A：0 费攻击；伤害 11/14/17，自燃烧全阶统一 4。

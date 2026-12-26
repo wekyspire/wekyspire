@@ -8,5 +8,4 @@ const reg = createRegistry('能力');
 export const registerAbility = reg.register;
 export const getAbilityDefinition = reg.get;
 export const hasAbility = reg.has;
-export const clearAbilityRegistry = reg.clear;
 export const allAbilities = reg.all;

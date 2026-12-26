@@ -2,7 +2,7 @@ import BattleInstruction, { WAIT } from './BattleInstruction.js';
 
 export const MAX_TRIGGER_DEPTH = 32;
 
-// 结算内核：指令树 DFS 泵 + 订阅注册表 + 取消三动词（veto / abort / inspect）。
+// 结算内核：指令树 DFS 泵 + 订阅注册表 + 取消入口（veto / abort / 终局检查）。
 //
 // 订阅 = { when, phase, filter?, window?, priority?, react, owner? }
 //   when     指令类（instanceof 匹配）或谓词 (instr, ctx) => bool
@@ -26,7 +26,7 @@ export const MAX_TRIGGER_DEPTH = 32;
 //   - 结算中的卡（主语或宾语）在 pending 区（单节拍原子指令除外）：跨节拍持卡指令
 //     先入 pending、末段 zoneOf 校验后落位，落地指令对「目标不在预期区」静默落空。
 export default class BattleKernel {
-  constructor({ isBattleOver = null, onWaitingCancelled = null, getAbortTarget = null, tracer = null } = {}) {
+  constructor({ isBattleOver = null, onWaitingCancelled = null, getAbortTarget = null } = {}) {
     this.stack = [];
     this.subscriptions = [];
     this._subSeq = 0;
@@ -34,7 +34,6 @@ export default class BattleKernel {
     this.isBattleOver = isBattleOver;           // (ctx) => 'victory' | 'defeat' | null
     this.onWaitingCancelled = onWaitingCancelled; // WAIT 节点被取消时的撤回钩子（如收回输入请求）
     this.getAbortTarget = getAbortTarget;       // 终局 abort 的目标节点（默认栈底根；战斗装配指定 TurnLoop，让战后清理指令能正常执行）
-    this.tracer = tracer;                       // 调试追踪钩子 ({type, instr, ...}) => void，可选
     this.verdict = null;                        // 最近一次终局判定结果
     this.currentInstruction = null;             // 正在执行的指令（submitInstruction 的默认父节点）
   }
@@ -142,7 +141,7 @@ export default class BattleKernel {
       // 已完成且子节点全部结算：弹出。**终局检查挂在弹出点**（而不是完成那一刻）——
       // 死亡触发的亡语、POST 反应提交的都是"已完成节点的子节点"，必须先结算完再判胜负；
       // 若在完成点判，"最后一杀"会让 abort 把刚挂上的亡语子节点连同整棵子树一起拆掉
-      // （爆囊【引线】在击杀最后一个敌人时爆炸被吞的病灶）。
+      // （爆囊【引线】在击杀最后一个敌人时爆炸被吞）。
       if (top._isCompleted) {
         this.stack.pop();
         this.currentInstruction = this.stack.length ? this.stack[this.stack.length - 1] : null;
@@ -159,24 +158,20 @@ export default class BattleKernel {
         top.buildPayload(ctx);
         this._runPhaseSubscriptions(top, 'pre', ctx);
         if (top.cancelled) { // 被 veto：从未执行，直接弹掉
-          this.tracer?.({ type: 'veto', instr: top, reason: top.cancelReason });
           this.stack.pop();
           continue;
         }
       }
 
       this.currentInstruction = top;
-      this.tracer?.({ type: 'execute', instr: top, stage: top._stage });
       const r = top.execute(ctx);
 
       if (r === WAIT) {
         top._waiting = true;
-        this.tracer?.({ type: 'wait', instr: top });
         return;
       }
       if (r === true) {
         top._isCompleted = true;
-        this.tracer?.({ type: 'complete', instr: top });
         // 弹出前先结算全部 POST 反应（作为本节点的子节点追加）；
         // 终局检查不在这里——见上方弹出分支的注释。
         this._runPhaseSubscriptions(top, 'post', ctx);

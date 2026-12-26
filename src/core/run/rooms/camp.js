@@ -2,7 +2,7 @@ import { getRelicDefinition } from '../../relics/registry.js';
 import { activeRelics } from '../prep.js';
 import { createRunContext } from '../runContext.js';
 
-// 营地（RUN_DESIGN §4.3）：Boss 前保底由 runFlow.roomOfFloor 调度。
+// 营地（RUN_DESIGN §4.3）：Boss 前保底由楼层表编排（towerLayout.js 的 kind 表，rest 层 → 'campTraining'）。
 // 选项随 run 状态动态可见：找回瑞米（仅被打跑时）、休整。
 // 合并房里**训练先于篝火**——训练没开始（或抓卡尾款未清）时
 // 篝火不可用（UI 据快照 camp.locked 压暗提示，core 侧同一守卫拦连点/直调）。
@@ -12,7 +12,7 @@ export const CAMP_PLACEHOLDER = {
   restHealRatio: 0.35, // 休整恢复最大生命比例（§4.3）
 };
 
-// 合并房的篝火门：训练必做且先行（campTraining 房专属；单房 'camp' 无训练概念）
+// 营地训练场的篝火门：训练必做且先行
 export function campLocked(run) {
   return run.currentRoom === 'campTraining'
     && (!run.roomData?.trained || !!run.roomData?.pendingUpgrade);
@@ -42,7 +42,7 @@ export function campRest(run) {
   // 非槽位式遗物的营地钩子（如山泉壶「休息时额外回血」）——已激活的才算；
   // 钩子拿 run 级上下文（效果原语记账/表现出口），内容不直改 run 字段
   const ctx = createRunContext(run);
-  for (const id of activeRelics(run)) getRelicDefinition(id)?.onCampRest?.(run, ctx);
+  for (const id of activeRelics(run)) getRelicDefinition(id).onCampRest?.(run, ctx);
   return run;
 }
 

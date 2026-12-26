@@ -1,20 +1,20 @@
 import { advanceFloor } from './runFlow.js';
 import { getAbilityDefinition } from '../abilities/registry.js';
 import { createSkillRuntime } from '../state/skillRuntime.js';
+import { LEINO_DIMENSIONS } from '../state/runState.js';
 import { gainMaxMana, gainMaxHp } from './prep.js';
 
-// 进阶事件（RUN_DESIGN §5.3）：训练开始那一刻达标 → 在房内直接进入（训练改版：
-// beginTraining 挂起、播完回房，无延后、无随机性；离房时的 completeRoom 检查保留为兜底）。
+// 进阶事件（RUN_DESIGN §5.3）：训练开始那一刻达标 → 在房内直接进入
+// （beginTraining 挂起、播完回房，无延后、无随机性；离房时的 completeRoom 检查保留为兜底）。
 // 内容：选一条主维度升级 + 定量恢复（healAmount 10——定量恢复把「跳过/点火」的选择还给规划，回满血留给 Boss 通关）+ 魏启上限提升 +（达标时）能力授予。
 // 维度**首次 0→1** 时获赠体系基石卡与体系能力（FIRST_ASCENSION_GRANT）；
-// 无种子包（九选三已删）——灵脉开局等级 0 起步、起始牌组已含基石卡，
-// 进阶只保留获赠直发，不再开包挑选。
-// 门槛数值全部占位（§9 留坑），能力授予池当前最小化为空。
+// 无种子包——灵脉开局等级 0 起步、起始牌组已含基石卡，
+// 进阶只做获赠直发。
+// 门槛数值全部占位。
 
-// 可升级维度：当前仅火（木/空两系卡牌已移除，待重做后再开）。
-// 体修不再是灵脉维度——它走隐藏的 player.bodyLevel（进阶事件「跳过」时 +1）。
-// player.leino 仍保留四键（旧档兼容；body 恒 0）。
-export const LEINO_DIMENSIONS = ['fire'];
+// 可升级维度表定义在 state/runState.js（与 player.leino 的键同源）；本文件转发导出一份
+// （调试面板与调试原语从这里取）。
+export { LEINO_DIMENSIONS };
 
 export const ASCENSION_PLACEHOLDER = {
   firstTrainings: 1,    // 首进阶门槛：第 2 层训练房即触发（快速特化）
@@ -41,7 +41,7 @@ export function ascensionReady(run) {
     && run.player.trainingCount >= need;
 }
 
-// 能力授予池（设计稿 FIRE_VEIN_CARDS §1.4/§2.3 + BODY §1.4/§2.5/§3.4）：
+// 能力授予池（设计稿 FIRE_VEIN_CARDS §1.4/§2.4 + BODY §1.5/§2.5/§3.5）：
 //   灵脉 2 级 → 该维度**精英**池；3 级 + 体系内已持 ≥2 精英 → **大师**池
 //   （大师需双精英垫背，不是等级一到就开的捷径）；体修看隐藏 bodyLevel（同门槛）。
 // 每次进阶至多授予一项（对话选择制）；已持有的不再出现，同池其余能力留给后续进阶
@@ -79,7 +79,7 @@ export function abilityOffering(run) {
   if (bodyLv >= 3 && ownedElites('body') >= 2) out.push(...ABILITY_POOLS.body.master);
   return [...new Set(out)].filter(id => {
     if (p.abilities.includes(id)) return false;
-    const req = getAbilityDefinition(id)?.requires;
+    const req = getAbilityDefinition(id).requires;
     return !req || p.abilities.includes(req);
   });
 }
@@ -116,10 +116,9 @@ export function chooseAscension(run, dimension = null) {
     return proceedAfterLevelUp(run);
   }
 
-  // 灵脉路径：+1 魏启上限并回满、定量回血——点火即时战力（跳过路径已不给这两项，
+  // 灵脉路径：+1 魏启上限并回满、定量回血——点火即时战力（跳过路径不给这两项，
   // 见函数头注释）。魏启上限提升必须走 gainMaxMana（同时抬 baseStats）——直写会被
-  // 下一场 PreBattle 的 refreshRunModifiers 重算抹掉（回蓝在重算前入账会被清零；
-  // 实际上从未生效）。
+  // 下一场 PreBattle 的 refreshRunModifiers 重算抹掉。
   gainMaxMana(run, ASCENSION_PLACEHOLDER.manaGain);
   run.player.mana = run.player.maxMana;                 // 全恢复（魏启）
   // 生命定量恢复（回满血留给 Boss 通关）

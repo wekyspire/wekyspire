@@ -1,36 +1,33 @@
-import { promoteCard, canPromoteRuntime } from '../promotion.js';
+import { promoteOrThrow, canPromoteRuntime } from '../promotion.js';
 import { rollTrainingChoices } from '../rewards.js';
 import { createSkillRuntime } from '../../state/skillRuntime.js';
 import { getSkillDefinition } from '../../skills/registry.js';
 import { ascensionReady } from '../ascension.js';
 
-// 训练场（RUN_DESIGN §4.1）：进阶主途径，固定出现在 4N-2 层（2/6/10…42，楼层表见 runFlow）。
+// 训练场（RUN_DESIGN §4.1）：进阶主途径，出现在楼层表的 rest 层（楼层表见 towerLayout.js）。
 // 训练 = **必做阶段**且先于篝火（篝火门见 camp.js）。访问节拍：
 //   1) beginTraining（必做）——记一次训练（升阶）；此刻训练次数达标 → gameStage 当场切
 //      'ascension'，进阶事件**在房内先行播完**（ascension.completeAscension 见 currentRoom
-//      未清会切回 'room'）——保证随后的抓牌池看得到刚点亮的维度（旧版进阶排在离房时，
-//      里程碑那次的抓牌永远吃不到新维度卡池）；
+//      未清会切回 'room'）——保证随后的抓牌池看得到刚点亮的维度；
 //   2) 可选段（整段可放弃）：4 选 1 抓一张（trainDrawChoices/trainDraw）→ 抓了卡就欠
 //      一次升级（pendingUpgrade 尾款；抓时无任何可升级卡则免）；
-//   3) 训练收束（trained 且无尾款）后篝火才解锁：回 35% 最大生命（营地升级已随
-//      升级全部收进本房尾款新制）。
+//   3) 训练收束（trained 且无尾款）后篝火才解锁：回 35% 最大生命。
 // 离房硬门（completeRoom）：未训练不许走；pendingUpgrade 未清不许走。
 // 计次：每次到访恰 +1 trainingCount（beginTraining 统一记，与段内收益结构解耦）。
 //
-// 尾款新制：**升 2 张 C→B，或升 1 张 B→A**——替代原
-// 单卡升一阶。两拍式：先 trainUpgradeStart 选模式（两模式按牌组实况给门禁：2C 模式需
+// 尾款：**升 2 张 C→B，或升 1 张 B→A**。两拍式：先 trainUpgradeStart 选模式（两模式按牌组实况给门禁：2C 模式需
 // 牌组有 ≥2 张可升 C，1B 模式需 ≥1 张可升 B），再逐张 trainUpgrade 晋升（C 模式只收
 // C 阶卡、B 模式只收 B 阶卡，逐张递减剩余次数）。模式在未晋升任何一张前可换
 // （trainUpgradeStart 幂等重选）。两模式都不可用 = 牌组升无可升 → 尾款在抓牌时自然免除
-// （D4-f 兜底维持旧口径：无可升级 → 等于只抓牌）。
+// （无可升级 → 等于只抓牌）。
 
 // 某等阶内可升级的 deck 卡（过等阶门禁；拳/盾填充卡的体修路线门禁也在 canPromoteRuntime 里）
 function promotableAtTier(run, tier) {
   return run.player.deck.filter(rt =>
-    getSkillDefinition(rt.defId)?.tier === tier && canPromoteRuntime(rt, run));
+    getSkillDefinition(rt.defId).tier === tier && canPromoteRuntime(rt, run));
 }
 
-// 旧口径导出（runDriver/工具链用）：任何等阶可升级的卡
+// 导出（runDriver/工具链用）：任何等阶可升级的卡
 export function upgradableCards(run) {
   return run.player.deck.filter(rt => canPromoteRuntime(rt, run));
 }
@@ -113,12 +110,11 @@ export function trainUpgrade(run, uniqueID, targetId = null) {
   if (typeof pending !== 'object' || !pending.mode) throw new Error('先选升级模式（trainUpgradeStart）');
   const runtime = run.player.deck.find(s => s.uniqueID === uniqueID);
   if (!runtime) throw new Error(`卡组中不存在该卡：${uniqueID}`);
-  const tier = getSkillDefinition(runtime.defId)?.tier;
+  const tier = getSkillDefinition(runtime.defId).tier;
   if (tier !== MODE_TIER[pending.mode]) {
     throw new Error(`当前模式只收 ${MODE_TIER[pending.mode]} 阶卡（该卡是 ${tier} 阶）`);
   }
-  const result = promoteCard(run, uniqueID, targetId);
-  if (!result) throw new Error('该卡暂无可用晋升目标，无法升级');
+  promoteOrThrow(run, uniqueID, targetId);
   const remaining = pending.remaining - 1;
   run.roomData = { ...run.roomData, pendingUpgrade: remaining > 0 ? { ...pending, remaining } : undefined };
   return run;

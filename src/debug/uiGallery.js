@@ -3,32 +3,27 @@
 // 验收面板视觉与交互，不必真的玩到那一层。
 //
 // knobs：
-//   ?panel=prep        面板种类（当前只有 prep；后续随迁移增加）
+//   ?panel=prep|reward|ascension|room   面板种类（room = 塔楼层的无场景房间占位面板）
+//   ?room=gurpas|event                  room 面板的房型（有场景配方的房间走 RoomStage，不在这里）
 //   ?seed=123          样本 run 的种子
 //   ?relics=dragonScale,blackMountainRock,springFlask   预置遗物（逗号分隔）
 //   ?equip=dragonScale     预置装备
 //   ?floor=7           楼层（影响距 Boss 提示）
 //
-// 交互真的通：点击面板按钮 → 走 MapStage 的意图出口 → 落到 core 的 prep 函数 →
+// 交互真的通：点击面板按钮 → 走 MapStage 的意图出口 → 落到 core 的对应函数 →
 // 重推快照。页面左上角显示最后一次意图，可据此确认路由链路。
 
 import '../core/content/index.js';
 import { StageManager } from '../stage/StageManager.js';
 import { MapStage } from '../stage/stages/MapStage.js';
-import { createRun, enterBattle, finishBattle, completeRewards } from '../core/run/runFlow.js';
+import { createRun, enterBattle, finishBattle, completeRewards, completeRoom } from '../core/run/runFlow.js';
 import { prepSnapshot, rewardSnapshot, ascensionSnapshot, roomSnapshot } from '../core/run/panelSnapshot.js';
 import { grantRelic, equipRelic, unequipRelic, prepUseRelic } from '../core/run/prep.js';
 import { getRelicDefinition } from '../core/relics/registry.js';
 import { chooseRewardPack, chooseSkillReward } from '../core/run/rewards.js';
 import { chooseAscension } from '../core/run/ascension.js';
-import { trainUpgrade, trainUpgradeStart, trainDrawChoices, trainDraw, beginTraining } from '../core/run/rooms/training.js';
-import { campRest, campRecoverRemi } from '../core/run/rooms/camp.js';
-import {
-  spinSlot, takeSlotPrize, declineSlotPrize, slotUpgrade, devourSlot,
-} from '../core/run/rooms/slotMachine.js';
 import { playEvent } from '../core/run/rooms/event.js';
 import { ensureShopStock, buyShopItem, takeShopCard } from '../core/run/rooms/shop.js';
-import { completeRoom } from '../core/run/runFlow.js';
 import { attachTooltipForwarding } from '../shell/tooltipForward.js';
 import { tooltipState } from '../shell/tooltipHub.js';
 import mitt from 'mitt';
@@ -37,6 +32,10 @@ const q = new URLSearchParams(location.search);
 const opt = (k, d) => q.get(k) ?? d;
 const PANEL = opt('panel', 'prep');
 const SEED = Number(opt('seed', '123'));
+const ROOM = opt('room', 'gurpas');
+if (PANEL === 'room' && !['gurpas', 'event'].includes(ROOM)) {
+  throw new Error(`uiGallery：?room=${ROOM} 没有塔楼层占位面板（可选 gurpas / event）`);
+}
 
 const canvas = document.createElement('canvas');
 canvas.id = 'gallery-canvas';
@@ -56,20 +55,15 @@ const intentLine = overlay.querySelector('#ug-intent');
 
 // ---- 样本 run（按面板种类造对应阶段）----
 let run = null;
-let roomUi = null; // 房间层舞台侧瞬态（老虎机演出态 / 事件结果）
 function buildRun() {
   const r = createRun({ seed: SEED });
   if (PANEL === 'room') {
-    // 房间层：?room=training|camp|slot|event（默认 slot，含演出与揭示）
     r.gameStage = 'room';
-    r.currentRoom = opt('room', 'slot');
-    // ?floor=4 等商店层可看到售货机入口；?shop=1 直接打开售货机
-    r.floor = Number(opt('floor', '1'));
+    r.currentRoom = ROOM;
+    r.floor = Number(opt('floor', '4'));   // 商店层带货架，房间表头会出现售货机入口
     r.storyMode = opt('story', '0') === '1';
-    r.player.money = Number(opt('money', '20'));
+    r.player.money = Number(opt('money', '300'));
     ensureShopStock(r);
-    roomUi = { slot: { spinning: null, lastSpin: null } };
-    if (r.currentRoom === 'slot') r.player.money = Number(opt('money', '20'));
   } else if (PANEL === 'ascension') {
     // 进阶事件：进 ascension 阶段（只剩维度抉择面板）
     r.gameStage = 'ascension';
@@ -100,7 +94,7 @@ const bus = mitt();
 attachTooltipForwarding(bus);
 
 const push = () => {
-  if (PANEL === 'room') mapStage.setPanel(roomSnapshot(run, roomUi));
+  if (PANEL === 'room') mapStage.setPanel(roomSnapshot(run));
   else if (PANEL === 'ascension') mapStage.setPanel(ascensionSnapshot(run));
   else if (PANEL === 'reward') mapStage.setPanel(rewardSnapshot(run));
   else mapStage.setPanel(prepSnapshot(run));
@@ -128,31 +122,10 @@ mapStage.setPanelIntentHandler((intent) => {
     else if (a === 'startBattle') intentLine.textContent += '  （陈列页不进入战斗）';
     else if (a === 'chooseRewardPack') chooseRewardPack(run, intent.packId);
     else if (PANEL === 'room') {
-      // 房间层：真走 core，并让「老虎机演出 → 回执 → 揭示」在陈列页也跑通
-      // （train 开局 → 可选四选一 → 尾款升级；陈列页不播房内进阶幕间）
-      if (a === 'trainingBegin') { if (beginTraining(run)) { chooseAscension(run, null); } }
-      else if (a === 'trainingUpgradeMode') trainUpgradeStart(run, intent.mode);
-      else if (a === 'trainingUpgrade') trainUpgrade(run, intent.uniqueID);
-      else if (a === 'trainingDrawRoll') trainDrawChoices(run);
-      else if (a === 'trainingDraw') { trainingDraw(run, intent.defId ?? null); }
-      else if (a === 'campChoose') {
-        if (intent.option === 'rest') campRest(run);
-        else if (intent.option === 'recoverRemi') campRecoverRemi(run);
-        completeRoom(run);
-      }
-      else if (a === 'spin') {
-        const prize = spinSlot(run);
-        roomUi.slot = { spinning: null, lastSpin: null };   // 画廊无转轮可等：不进「转动中」
-      } else if (a === 'slotTake') takeSlotPrize(run, intent.choice ?? null);
-      else if (a === 'slotDecline') declineSlotPrize(run);
-      else if (a === 'slotPickUpgrade') slotUpgrade(run, intent.uniqueID);
-      else if (a === 'slotDevourRelic') devourSlot(run, { kind: 'relic', relicId: intent.relicId });
-      else if (a === 'slotDevourCard') devourSlot(run, { kind: 'card', uniqueID: intent.uniqueID });
-      else if (a === 'leaveSlot') completeRoom(run);
-      else if (a === 'triggerEvent') playEvent(run);
+      if (a === 'triggerEvent') playEvent(run);
+      else if (a === 'leaveEvent') completeRoom(run);
       else if (a === 'buyShopItem') buyShopItem(run, intent.index);
       else if (a === 'takeShopCard') takeShopCard(run, intent.defId);
-      else if (a === 'leaveEvent') completeRoom(run);
       if (run.gameStage !== 'room') run = buildRun(); // 离房 → 重建样本
     }
     else if (a === 'chooseAscensionDimension') {
@@ -172,16 +145,12 @@ mapStage.setPanelIntentHandler((intent) => {
 });
 mapStage.attachInput({ stageManager, bus });
 push();
-// ?picker=1 直接打开全屏选卡界面（营地/训练场的「升级一张卡」），省得玩到那一层
-if (opt('picker', '0') === '1' && (run.currentRoom === 'camp' || run.currentRoom === 'training')) {
-  mapStage._onPanelAction({ action: 'openUpgradePicker', source: run.currentRoom, local: true });
-}
 // ?relicPicker=1 直接打开全屏选遗物界面（正常要进老虎机「粉碎」才见得到）
 // 走舞台公开入口（openDevourPicker 的 relic 分支）——选遗物界面只有这一个真实来源，
 // 造物走同一条路才能验收真实排版（标题/提示也一并照实）。
 if (opt('relicPicker', '0') === '1') {
   const ids = run.player.equippedRelics.concat(
-    ['hardBaguette', 'northMountainRock', 'dragonScale', 'mountainSpringPot'],
+    ['hardBaguette', 'northMountainRock', 'dragonScale', 'springFlask'],
   ).filter((id, i, a) => a.indexOf(id) === i && getRelicDefinition(id));
   mapStage.openDevourPicker({
     kind: 'relic',
@@ -192,7 +161,7 @@ if (opt('relicPicker', '0') === '1') {
   });
 }
 
-// ?shop=1 直接打开售货机（需 ?floor= 命中商店层，如 floor=4）
+// ?shop=1 直接打开售货机（需 ?floor= 命中商店层，如 floor=5）
 if (opt('shop', '0') === '1' && run.shop) {
   mapStage._onPanelAction({ action: 'openShop', local: true });
 }

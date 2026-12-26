@@ -1,24 +1,19 @@
 <script setup>
 // 菜单级全局模态弹窗（渲染层）：App.vue 全局挂载一次，状态/语义见 menuDialog.js。
-// 遮罩 + 居中窗口；visual 语言沿用 run-panel（暗板/金色调按钮）。打开时自动聚焦输入框。
-import { ref, watch, nextTick, onBeforeUnmount } from 'vue';
+// 遮罩 + 居中窗口；visual 语言沿用 run-panel（暗板/金色调按钮）。
+import { watch, onBeforeUnmount } from 'vue';
 import { menuDialogState, confirmMenuDialog, cancelMenuDialog } from '../menuDialog.js';
 
 const s = menuDialogState();
-const inputEl = ref(null);
 
 function onKey(e) {
   if (e.key === 'Escape') cancelMenuDialog();
-  else if (e.key === 'Enter' && s.mode !== 'input') confirmMenuDialog(); // input 模式 Enter 由输入框接
+  else if (e.key === 'Enter') confirmMenuDialog();
 }
 
 watch(() => s.open, (open) => {
-  if (open) {
-    window.addEventListener('keydown', onKey);
-    nextTick(() => inputEl.value?.focus());
-  } else {
-    window.removeEventListener('keydown', onKey);
-  }
+  if (open) window.addEventListener('keydown', onKey);
+  else window.removeEventListener('keydown', onKey);
 });
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 </script>
@@ -28,13 +23,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     <div class="menu-dialog" role="dialog" :aria-label="s.title || '确认'">
       <h3 v-if="s.title" class="menu-dialog-title">{{ s.title }}</h3>
       <p v-if="s.message" class="menu-dialog-message">{{ s.message }}</p>
-      <input
-        v-if="s.mode === 'input'" ref="inputEl" v-model="s.inputValue"
-        class="menu-dialog-input" :placeholder="s.placeholder" spellcheck="false"
-        @keydown.enter.prevent="confirmMenuDialog()"
-      />
       <div class="menu-dialog-actions">
-        <button v-if="s.mode !== 'confirm'" class="menu-dialog-btn cancel" @click="cancelMenuDialog()">
+        <button class="menu-dialog-btn cancel" @click="cancelMenuDialog()">
           {{ s.cancelText }}
         </button>
         <button class="menu-dialog-btn confirm" @click="confirmMenuDialog()">{{ s.confirmText }}</button>
@@ -65,12 +55,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   font-family: var(--font-display);
 }
 .menu-dialog-message { margin: 0 0 14px; font-size: 13px; line-height: 1.6; color: #c2c2c2; }
-.menu-dialog-input {
-  width: 100%; box-sizing: border-box; margin-bottom: 14px;
-  padding: 8px 12px; font-size: 14px; color: #ededed;
-  background: #151515; border: 2px solid #8a8a8a; border-radius: 0; outline: none;
-}
-.menu-dialog-input:focus { border-color: #e0e0e0; }
 .menu-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; }
 .menu-dialog-btn {
   min-width: 88px; padding: 7px 18px; font-size: 14px; cursor: pointer; border-radius: 0;

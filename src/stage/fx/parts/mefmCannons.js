@@ -7,7 +7,7 @@
 //     跨行动累积（上限回收）；物理逐帧积分。
 //
 // 动画接口（剧本经 unit.parts.get('mefmCannons').userData.cannon 取）：
-//   state { heat, heatTarget, raise, recoilFront, recoilBack }
+//   state { heat, heatTarget, raise, recoilFront, recoilBack, aimWorld, barrelFront, barrelBack }
 //   muzzleWorld(armKey, idx)  炮管端头世界坐标（'front' | 'back'，idx 0/1）
 //   recoil(armKey)            开火后坐脉冲（tick 里指数衰减）
 //   spawnCasing(worldPos, { dir })  从指定位置推一枚弹壳（dir -1/+1 = 抛向机体哪侧）
@@ -35,7 +35,6 @@ const ARM_H_K = 0.38;             // 机炮臂高度 / 立牌高度（大小）
 const ARM_Y_K = 0.63;             // 近侧臂中心高度
 const FRONT_FACE_X_K = -0.12;     // 铁盒前脸平面（炮管根部对齐基准）
 const BARREL_ROOT_U = 0.16;       // 素材里炮管进入机匣的归一化位置（=根部）
-const X_OFFSET_K = 0;             // 双机炮整体横向微调（负 = 往左/玩家侧）
 const BACK_DX_K = -0.5;              // 远侧臂相对近侧的横向偏移（负 = 更左）
 const BACK_DY_K = 0.01;           // 远侧臂抬高量（露头）
 const BACK_SCALE = 0.92;          // 远侧臂缩放（透视收缩）
@@ -58,7 +57,6 @@ function texFromImage(img) {
 }
 
 function attachMefmCannons(unit) {
-  if (typeof document === 'undefined') return null;
   const H = unit._standeeHeight ?? 22;
   const standee = unit.standee;
   const group = new THREE.Group();
@@ -67,7 +65,6 @@ function attachMefmCannons(unit) {
   unit.parts.set('mefmCannons', group);
 
   // —— 素材加载（冷/热两张同尺寸，shader 内 lerp）——
-  const urlCold = ART.cannon, urlHot = ART.cannonHot, urlCasing = ART.casing;
   let texCold = null, texHot = null, casingTex = null;
   const casings = [];   // 先于 loadTextures 声明（贴图晚到时要回填已有弹壳的 map）
   const uHeat = tslUniform(0.0);
@@ -106,8 +103,8 @@ function attachMefmCannons(unit) {
     };
     return arm;
   };
-  const front = mkArm('cannonFront', X_OFFSET_K * H, 0, FRONT_Z, 1.0);
-  const back = mkArm('cannonBack', (X_OFFSET_K + BACK_DX_K) * H, BACK_DY_K * H, BACK_Z, BACK_SCALE);
+  const front = mkArm('cannonFront', 0, 0, FRONT_Z, 1.0);
+  const back = mkArm('cannonBack', BACK_DX_K * H, BACK_DY_K * H, BACK_Z, BACK_SCALE);
 
   const buildMaterial = () => {
     if (mat || !texCold || !texHot) return;
@@ -126,14 +123,14 @@ function attachMefmCannons(unit) {
   };
   const loadTextures = () => {
     if (!texCold) {
-      const img = urlCold ? partArt.getByUrl(urlCold) : null;
+      const img = partArt.getByUrl(ART.cannon);
       if (img) texCold = texFromImage(img);
     }
     if (!texHot) {
-      const img = urlHot ? partArt.getByUrl(urlHot) : null;
+      const img = partArt.getByUrl(ART.cannonHot);
       if (img) texHot = texFromImage(img);
     }
-    const imgNow = urlCold ? partArt.getByUrl(urlCold) : null;
+    const imgNow = partArt.getByUrl(ART.cannon);
     if (imgNow) {
       const a = imgNow.naturalWidth / imgNow.naturalHeight;
       if (Math.abs(a - aspect) > 0.01) {
@@ -146,7 +143,7 @@ function attachMefmCannons(unit) {
       }
     }
     if (!casingTex) {
-      const img = urlCasing ? partArt.getByUrl(urlCasing) : null;
+      const img = partArt.getByUrl(ART.casing);
       if (img) {
         casingTex = texFromImage(img);
         for (const c of casings) {
@@ -305,7 +302,6 @@ function attachMefmCannons(unit) {
       }
       c.sp.position.set(c.x, c.y, c.z);
       c.sp.material.opacity = Math.max(0, c.fade);
-      c.sp.scale.set(CASING_W, CASING_H, 1);
     }
   });
 

@@ -1,4 +1,4 @@
-// 房型配方层 地形分区 v2（heightmap 管线，取代矩形分区）：
+// 房型配方层 地形分区（heightmap 管线）：
 //   perlin 值噪声 fbm 高度场 → 单位占位 control（keepout 距离场 blend，站位区强制归零）
 //   → 分类图（高台/低谷/平坦量化 + 连通域 + 分区 flatten）→ 裂缝 carving（ridge 噪声窄带）
 //   → 靠墙斜坡 carve → 0.5 量化 → 体素柱几何（kit 顶点色合批口径）。
@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import { P, K, shade } from '../kit/index.js';
 import { FLOOR_X0, FLOOR_X1, FLOOR_Z0, FLOOR_Z1 } from './walls.js';
 
-const CELL = 4;                 // 高度图格宽（世界单位）——体素柱 read  chunky 房间美学
+const CELL = 4;                 // 高度图格宽（世界单位）——体素柱读作粗块状的房间美学
 const QUANT = 0.5;              // 高度量化步长（台阶感）
 const FLAT_LO = -1.8;           // 分类阈值：低于 → 低谷候选
 const FLAT_HI = 2.0;            // 高于 → 高台候选
@@ -82,7 +82,7 @@ export function generateTerrain(rng, recipe, keepout, anchors = [], bounds = {})
     }
   }
 
-  // ---- 2) 单位占位 control：站位区/战线走廊距离场把高度压回 0（：站位留空水平）----
+  // ---- 2) 单位占位 control：站位区/战线走廊距离场把高度压回 0（站位留空水平）----
   // 内缘 +2 起压、外缘 +16 全放开；构图锚点 8 内压平
   for (let j = 0; j < nz; j++) {
     for (let i = 0; i < nx; i++) {
@@ -96,7 +96,7 @@ export function generateTerrain(rng, recipe, keepout, anchors = [], bounds = {})
     }
   }
 
-  // ---- 3) 靠墙斜坡 carve（：斜坡必须靠着墙体生成）----
+  // ---- 3) 靠墙斜坡 carve（斜坡必须靠着墙体生成）----
   // 在墙根 carve 线性坡：坡顶贴墙（H），坡脚朝室内延伸到 rampLen 归零；体素柱天然成坡。
   const rampCount = cfg.slopes ?? 1;
   const rampWalls = ['left', 'back'].slice(0, Math.max(0, rampCount));
@@ -148,7 +148,7 @@ export function generateTerrain(rng, recipe, keepout, anchors = [], bounds = {})
     }
   }
   // 裂缝连贯化：剔除孤立格（8 邻域内裂缝邻居 <2 的散格溶解为平地）——ridge 细线被 keepout
-  // 斩断后残留的孤立黑方块读作随机污渍而非地裂（报障：地板体素黑得异常）
+  // 斩断后残留的孤立黑方块读作随机污渍而非地裂。
   for (let j = 1; j < nz - 1; j++) {
     for (let i = 1; i < nx - 1; i++) {
       const k = at(i, j);
@@ -292,7 +292,7 @@ export function generateTerrain(rng, recipe, keepout, anchors = [], bounds = {})
 }
 
 // ---- 几何：体素柱地形（每格一根柱，顶 = 高度；风格匹配：体素块 + 块间细缝 + 逐块调色）----
-// 统一签名 (top, tone)：调用方传 (top, colTone)——曾把 top 当 tone 传入致 shade 过曝发白
+// 统一签名 (top, tone)：调用方传 (top, colTone)——参数传反（把 top 当 tone）会让 shade 过曝发白
 const CAT_COLOR = {
   flat: (hh, tone) => shade(P.floor, tone),
   platform: (hh, tone) => shade(P.stone, 0.04 + tone * 0.5), // 石质台面（P.slab 过亮会发光）
@@ -324,7 +324,7 @@ export function buildTerrain(grid) {
     }
   }
   // 底衬板：封住块间细缝与洞底的视线（缝底/洞底见它而非夜空穹顶）——相机浅角度从缝穿过去
-  // 会瞄到穹顶亮部，读出"缝会发光"的亮边（报障）；必须在最深柱底之下
+  // 会瞄到穹顶亮部，读出"缝会发光"的亮边；必须在最深柱底之下
   const span = [(grid.x1 ?? FLOOR_X1) - FLOOR_X0 + 8, (grid.z1 ?? FLOOR_Z1) - FLOOR_Z0 + 8];
   solid.add(K.put(
     K.plate({ color: shade(P.stone, -0.48), w: span[0], d: span[1], th: 0.4 }),

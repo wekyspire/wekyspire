@@ -1,25 +1,23 @@
 // bloom intensity offset 通道（的 bloom pass 增强，「根治」方案）：
 // 问题：HDR 阈值创作约定下，想让某区域起晕只能把颜色乘算推过阈——峰值贴阈会让
-// bloom 断断续续、糊成白色斑块（白炙阶段实测教训）；「拉爆 HDR」又会烧掉颜色本身。
+// bloom 断断续续、糊成白色斑块；「拉爆 HDR」又会烧掉颜色本身。
 // 根治 = 场景渲染之外另渲一张「bloom 强度偏移」RT（R 通道），bright 段在阈值判定前
 // 把它加和到亮度上——绘制结果因此能**主动声明「我这里要多强的晕」**，
-// 颜色本体保持干净（白炙 = 干净白 + offset 起晕，不再靠拉爆）。
+// 颜色本体保持干净（白炙 = 干净白 + offset 起晕，不靠拉爆）。
 // 注意：offset 只放大「已有颜色」的起晕权重（bright 段输出 = 颜色 × 权重）——
 // 黑像素加 offset 也晕不出光，想要光就得给点底色。
 //
 // FX 侧写法：
-//   · ShaderMaterial 件：uniforms 挂 `uBloomPass: bloomPassFlag`（共享实例），
-//     片元头 include GLSL_BLOOM_OFFSET_DECL，main() 尾插 BLOOM_OFFSET_WRITE(expr)；
 //   · 内建材质补丁（unitBodyFx）：shade 返回 vec4（rgb=色，a=偏移），补丁尾段覆写；
 //   · 想进偏移 pass 的对象：setBloomWriter(obj3D)（挂 BLOOM_LAYER）。
 //   · 偏移 pass 里材质按各自语义重写输出（offset 值进 R 通道），主渲染零影响。
 //
 // 渲染侧（两条 composer 同手法）：主渲之后、bloom 之前，把相机层掩码临时切到
 // BLOOM_LAYER + bloomPassFlag 置 1，清黑重渲一遍场景 → offsetRT 喂 bloom 链。
-// ⚠ WebGPU 迁移口径修正（probe-w2 确诊）：旧版世界链「offsetRT 共享场景
-// 深度纹理」在本后端不成立——渲染通道描述符按 RT 缓存、失效判据不含深度纹理身份，
-// 第二个 RT 首用触发共享深度 needsUpdate → 纹理销毁重建 → 第一个 RT 的缓存描述符
-// 永久引用已销毁纹理。故世界链改「独立深度 + depth-only 预填」（depthPrepass 模式）。
+// ⚠ 世界链的 offsetRT 不共享场景深度纹理：渲染通道描述符按 RT 缓存、失效判据不含
+// 深度纹理身份，第二个 RT 首用会触发共享深度 needsUpdate → 纹理销毁重建 →
+// 第一个 RT 的缓存描述符永久引用已销毁纹理。故世界链用「独立深度 + depth-only
+// 预填」（depthPrepass 模式）。
 import * as THREE from 'three';
 import { uniform } from 'three/tsl';
 
@@ -27,7 +25,7 @@ import { uniform } from 'three/tsl';
 export const BLOOM_LAYER = 7;
 
 /** 偏移 pass 开关：全体 FX 材质共享同一 uniform 实例，composer 渲偏移 pass 前后翻转。
- *  WebGPU 迁移后 = TSL UniformNode（.value 读写语义不变，FX 材质的 colorNode 直接引用）。 */
+ *  TSL UniformNode（.value 读写，FX 材质的 colorNode 直接引用）。 */
 export const bloomPassFlag = uniform(0);
 
 /** 把对象挂上/摘出偏移 pass 层（递归子级；FX 件的 group 根一次调用即可）。 */
@@ -41,8 +39,8 @@ export function setBloomWriter(obj, on = true) {
  *  r185 的 alphaTest 是 version++ 的 accessor——共享材质 version/cacheKey 随对象序列
  *  来回翻转（0↔0.5），RenderObjects 版本比对每渲染遍失配 → renderObject/绑定组/UBO
  *  每帧销毁重建（bindingBuffer 反复 destroy，纯每帧行为、无任何定时器参与）。
- *  逐对象替换材质则键全程稳定，首帧建缓存后零 churn；深度语义与旧 override 等价
- *  （colorWrite:false + 逐对象 alphaTest/alphaMap 镂空；transparent 双面双趟在纯深度
+ *  逐对象替换材质则键全程稳定，首帧建缓存后零 churn；深度语义与 overrideMaterial
+ *  预填等价（colorWrite:false + 逐对象 alphaTest/alphaMap 镂空；transparent 双面双趟在纯深度
  *  预填里不改变最终深度，故不复制）。 */
 const DEPTH_MATS = new Map();
 function depthMatFor(src) {
@@ -121,7 +119,7 @@ export function renderBloomOffsetPass(renderer, scene, camera, { clearDepth = fa
   }
   bloomPassFlag.value = 1;
   camera.layers.set(BLOOM_LAYER);
-  // 灯光层豁免（probe-w2 确诊的 4fps 病灶）：three 的灯光收集按相机层
+  // 灯光层豁免：three 的灯光收集按相机层
   // 掩码过滤（projectObject 的 layers.test），偏移 pass 只开 BLOOM_LAYER 会把全部灯
   // 滤掉 → 本 pass 的 lightsNode 动态缓存键 ≠ 主渲 → 同一张材质跨 pass 反复
   // needsUpdate → renderObject/管线每帧销毁重建（WGSL 逐字节相同也救不回来，

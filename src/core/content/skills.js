@@ -8,13 +8,11 @@ import { PlayerTurnStartInstruction } from '../instructions/turn.js';
 import { reactFx } from './cardKit.js';
 
 // 卡面预览的目标口径：结算中（sctx.target 已定）只看该目标；预览没有目标时（手牌卡面、
-// 瞄准之前）对全体存活敌人各求值一次取最小值——各敌人的受击修正、燃烧层数不同，只按
-// 首个敌人算会高估。无存活敌人（战斗收尾）返回 null，调用方退化为裸面板值。
-function minOverPreviewTargets(sctx, valueOf) {
+// 瞄准之前）对全体存活敌人各求值一次。机制读数仍取最小值，伤害文案用范围，
+// 避免一只敌人有闪避就整手显示零伤害。无存活敌人时由调用方退化为裸面板值。
+function previewTargets(sctx) {
   const target = sctx.target;
-  if (target?.side === 'enemy' && !target.isDead()) return valueOf(target);
-  const enemies = aliveEnemies(sctx.battleState);
-  return enemies.length ? Math.min(...enemies.map(valueOf)) : null;
+  return target?.side === 'enemy' && !target.isDead() ? [target] : aliveEnemies(sctx.battleState);
 }
 
 // 应用后伤害预览值：amount 经 previewDamage 干跑吃 PRE 修正（下次伤害翻倍、目标格挡
@@ -22,20 +20,25 @@ function minOverPreviewTargets(sctx, valueOf) {
 // tags = 该卡结算时打在伤害指令上的同一批标记——tags 门控的 PRE 修正（如架势镜
 // 「perfect +10」）因此同样进预览，卡面所见即所算；调用方须与 use() 的出牌
 // tags 共用同一常量（两处各写一份会漂移）。
-export function previewDamageAmount(sctx, amount, tags = []) {
-  return minOverPreviewTargets(sctx, target =>
-    previewDamage(sctx, { source: sctx.player, target, amount, tags }).damage) ?? amount;
+export function previewDamageAmount(sctx, amount, tags = [], { pierce = false, range = false } = {}) {
+  const hits = previewTargets(sctx).map(target =>
+    previewDamage(sctx, { source: sctx.player, target, amount, tags, pierce }).damage);
+  if (!hits.length) return amount;
+  const low = Math.min(...hits);
+  const high = Math.max(...hits);
+  return range && low !== high ? `${low}～${high}` : low;
 }
 
 // 应用后伤害文本（content 攻击卡通用）：基数 + 攻击面板 + power 的预览值。
 export function resolvedDamageText(sctx, base, tags = []) {
   const amount = base + sctx.player.getStat('attack') + sctx.self.power;
-  return `${previewDamageAmount(sctx, amount, tags)}伤害`;
+  return `${previewDamageAmount(sctx, amount, tags, { range: true })}伤害`;
 }
 
 // 目标燃烧层数的卡面预览（与伤害预览同一目标口径）
 export function previewBurnStacks(sctx) {
-  return minOverPreviewTargets(sctx, target => target.getEffectStacks('burn')) ?? 0;
+  const targets = previewTargets(sctx);
+  return targets.length ? Math.min(...targets.map(t => t.getEffectStacks('burn'))) : 0;
 }
 
 // ① 纯伤害攻击牌（真拳系列 C 位：拳 C/B/A → 真拳 S；B/A 与 C 同名）

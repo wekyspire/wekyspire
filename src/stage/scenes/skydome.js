@@ -1,12 +1,11 @@
 // 程序化夜空穹顶（skydome）：纯 shader 生成，零贴图零外部资产。
-// 大球壳 BackSide + MeshBasicNodeMaterial（WebGPU 迁移 TSL 版，
-// 原裸 GLSL shader 逐式平移，范式见 fx/unitBodyFx.js 头注）：
+// 大球壳 BackSide + MeshBasicNodeMaterial（着色范式见 fx/unitBodyFx.js 头注）：
 // 地平线暗紫 → 天顶蓝黑的渐变、3D 格 hash 星野（只出地平线以上）、月亮盘 + 广晕。
 // 方向采样以**相机位置**为原点（positionWorld - camPos），与球壳中心无关——
 // 相机不动但写法正确，日后相机动了也不错位。
 // 不投影不受影不吃雾（fog:false / depthWrite:false / renderOrder 最先画）。
 // 着色链无控制流 = 纯表达式（hash31 独立成 Fn）；uniform 一律 TSL uniform()
-// 节点，对外仍是 `.value` 推值口径（updateSkydome 直推 camPos）。
+// 节点，经 `.value` 推值（updateSkydome 直推 camPos）。
 
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
@@ -17,7 +16,7 @@ import {
 
 const SKYDOME_RADIUS = 800; // 世界单位；相机 far=2000 之内
 
-// 3D 格 hash（vec3 → 0..1）：三次搅拌，与 GLSL hash31 逐式一致
+// 3D 格 hash（vec3 → 0..1）：三次搅拌
 const hash31 = Fn(([p]) => {
   const q = fract(p.mul(0.1031)).toVar();
   q.addAssign(dot(q, q.zyx.add(31.32)));
@@ -33,7 +32,7 @@ const hash31 = Fn(([p]) => {
  * @returns {THREE.Mesh} 挂进世界场景即可（调用点不判空直调 updateSkydome）
  */
 export function buildSkydome({ moonDir = new THREE.Vector3(-0.52, -0.15, -0.84), flat = false } = {}) {
-  // uniforms：TSL uniform() 节点（`.value` 推值口径不变）
+  // uniforms：TSL uniform() 节点（经 `.value` 推值）
   const uCamPos = uniform(new THREE.Vector3());
   const uMoonDir = uniform(moonDir.clone().normalize());   // 月亮方向（世界，单位向量）
   const uMoonColor = uniform(new THREE.Color(0xdce8f8));

@@ -34,7 +34,6 @@ export function createBattleState({ enemies = [], allies = [], seed = 1 } = {}) 
     // { blind, drawPenaltyTurns, noManaRegenTurns, deathAtTurnEnd, dotFromTurn }
     debuffs: { blind: false, drawPenaltyTurns: 0, noManaRegenTurns: 0, deathAtTurnEnd: 0, dotFromTurn: null },
     swapCount: 0,       // 本场换牌次数（换牌费用 = swapBaseCost + swapCount）
-    swapCostCap: null,  // 换牌费用上限（保留给未来的能力/效果设置；null = 无上限）
     // 战斗寿命的内容私有标量收纳位（计数器/一次性旗标/回合标记/内容↔core 共享通道），
     // 随 battleState 一起消失，不需要任何战后回滚。共享通道用扁平语义键
     // （skipEnemyTurns/turnDrawBonus/chantWeightDiscount/bladeDoubleArmed/selfImmolateDouble），
@@ -47,16 +46,14 @@ export function createBattleState({ enemies = [], allies = [], seed = 1 } = {}) 
   };
 }
 
-// 换牌费用：base + 次数，cap 封顶（旧仓库语义：首次 0，每次 +1）
+// 换牌费用 = swapBaseCost + 本场换牌次数（首次 0，每次 +1）
 export function swapCostOf(battleState) {
-  const base = (battleState.config?.swapBaseCost ?? 0) + battleState.swapCount;
-  return Math.min(base, battleState.swapCostCap ?? Infinity);
+  return battleState.config.swapBaseCost + battleState.swapCount;
 }
 
 export function freshHistory() {
   const counters = () => ({
     played: 0, drawn: 0, discarded: 0, burnt: 0,
-    damageDealt: 0, damageTaken: 0, healing: 0,
     // 本回合打出的卡 defId 明细（按打出顺序）——「打出过 N 张瞬击/火牌」类判据用；
     // 只在 turn 级有意义（battle 级不累计，freshHistory 共用工厂照带一份无害）。
     playedCards: [],
@@ -77,6 +74,15 @@ export function resetTurnHistory(battleState) {
 export function zoneOf(battleState, uniqueID) {
   for (const name of ZONES) {
     if (battleState.zones[name].some(c => c.uniqueID === uniqueID)) return name;
+  }
+  return null;
+}
+
+// 按 uniqueID 取卡牌实例（任意 zone，按 ZONES 序扫）；不在任何 zone → null（过期引用无害）
+export function cardById(battleState, uniqueID) {
+  for (const name of ZONES) {
+    const card = battleState.zones[name].find(c => c.uniqueID === uniqueID);
+    if (card) return card;
   }
   return null;
 }
@@ -117,11 +123,11 @@ export function firstAliveEnemy(battleState) {
   return aliveEnemies(battleState)[0] ?? null;
 }
 
-// 某阵营的全部存活单位（含/不含玩家本体）
-export function unitsOfSide(battleState, player, side, { includePlayer = true } = {}) {
+// 某阵营的全部存活单位（我方 = 存活盟友 + 玩家本体）
+export function unitsOfSide(battleState, player, side) {
   if (side === 'enemy') return aliveEnemies(battleState);
   const units = [...aliveAllies(battleState)];
-  if (includePlayer && !player.isDead()) units.unshift(player);
+  if (!player.isDead()) units.unshift(player);
   return units;
 }
 
@@ -130,10 +136,10 @@ export function allAliveUnits(battleState, player) {
   return [...unitsOfSide(battleState, player, 'player'), ...aliveEnemies(battleState)];
 }
 
-// ---- 敌排固定槽位（2026-10-26 定：槽位位置定死，数量增减不重排）----
+// ---- 敌排固定槽位（槽位位置定死，数量增减不重排）----
 // slot = 敌人在敌排的固定站位号（0 起，标量随单位可序列化），位置换算在舞台槽位表
 // （stage/scenes：slotTransform 敌排分支）。分配规则：
-//   · 初始编成按「对称集合」占槽——1 只居中（Boss 单挑位）、3 只满幅，与旧均分视觉衔接；
+//   · 初始编成按「对称集合」占槽——1 只居中（Boss 单挑位）、3 只满幅；
 //   · 战斗中召唤取最低空槽，先 inner 后两翼自然外扩；
 //   · 占用口径 = 活体或假死（将复苏的尸体还躺着，别让新怪叠上去）；真死单位的槽位可被
 //     复用（尸体隐藏，同槽无视觉冲突），召唤型 Boss 杀完仆从还能再召。
@@ -145,15 +151,15 @@ export const ENEMY_SLOT_COUNT = DEFAULT_MAX_ENEMIES; // 舞台槽位表长度（
 // 初始编成对称占槽表（下标 = 初始敌数 - 1；表长随 DEFAULT_MAX_ENEMIES 走，
 // 加槽时在此补对应行，超出防御性回落到顺序占槽）
 export const ENEMY_INITIAL_SLOTS = Object.freeze([
-  [2],             // 1 只：正中（与旧均分中点一致——Boss 单挑位不动）
+  [2],             // 1 只：正中（Boss 单挑位）
   [1, 3],          // 2 只：对称两翼
-  [0, 2, 4],       // 3 只：满幅三连（与旧均分三点一致）
+  [0, 2, 4],       // 3 只：满幅三连
   [0, 1, 3, 4],    // 4 只：对称四连（中留一门给召唤）
   [0, 1, 2, 3, 4], // 5 只：满员
 ]);
 
 export function enemySlotCap(battleState) {
-  return battleState.config?.maxEnemies ?? DEFAULT_MAX_ENEMIES;
+  return battleState.config.maxEnemies;
 }
 
 // 初始编成占槽（createBattle 装配后调用一次）

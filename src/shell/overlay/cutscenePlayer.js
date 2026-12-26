@@ -7,16 +7,16 @@ import { createSceneWipe, SCENE_TRANSITION_MS } from './sceneWipe.js';
 import { getScript } from '../../stage/fx/scripts/index.js';
 
 // CutscenePlayer（Shell 层）：cutscene 分步时间轴播放器。
-// S3 收敛：剧本 step 编译为 sequencer 指令（默认严格串行），与战斗/房间/塔楼
-// 演出共用 run 级同一时钟——跨层定序（终局动画 → 幕间黑幕 → …）无需额外协调。
+// 剧本 step 编译为 sequencer 指令（默认严格串行），与房间/塔楼演出共用 run 级
+// 同一时钟——跨层定序无需额外协调。
 // 由游戏流程手动驱动（runController 在进出战斗等节点显式调用），不自动订阅 run 事件。
 //
-// **切幕器与内容播放器分离**（的架构修正）：
-//   黑幕（wipe）不再画在本播放器的 overlay 里，而是交给独立的 `sceneWipe` 状态机 +
-//   `SceneWipeOverlay.vue`（自占一层，z 压过内容层）。原因：黑幕的**目的地可以是任何东西**
-//   ——3D 舞台，也可以是一段 cutscene 内容；同层时"切到 cutscene"会退化成
+// **切幕器与内容播放器分离**：
+//   黑幕（wipe）不画在本播放器的 overlay 里，而由独立的 `sceneWipe` 状态机 +
+//   `SceneWipeOverlay.vue` 渲染（自占一层，z 压过内容层）。原因：黑幕的**目的地可以是
+//   任何东西**——3D 舞台，也可以是一段 cutscene 内容；同层时"切到 cutscene"会退化成
 //   "黑幕播完 → 内容才挂上（突然蹦出来）"。
-//   现在 wipe step 在**全黑中点**调用下一步的 `preStage()`（内容层在黑幕之下就位），
+//   wipe step 在**全黑中点**调用下一步的 `preStage()`（内容层在黑幕之下就位），
 //   于是揭幕揭开的就是目的地本身：切幕开始 → 目的地就位 → 切幕结束。
 //
 // step 词汇表（可组合，可继续扩展新类型；每类 = 一种指令编译方式）：
@@ -39,7 +39,7 @@ import { getScript } from '../../stage/fx/scripts/index.js';
 //                                      默认阻塞（剧本收尾才推进）；fireAndForget 起播即推进。
 //                                      未知 id / 无活动舞台 → 告警并即收（前向兼容铁律）
 //
-// **带选项的对话**（粉碎物品入口首次用上 dialogue 层）：
+// **带选项的对话**：
 //   step = { type:'dialogue', pages:[{ speaker, text, choices }], onChoice?(id) }
 //   · 有 choices 的页：overlay 渲染按钮，点按钮 → player.choose(id)（点背板无效）
 //   · 选完 → 回执开闸（与翻页共用同一道闸门），选择同时写进 state.lastChoice
@@ -100,7 +100,7 @@ export function createCutscenePlayer({ sleep = null, sequencer = null, wipe = nu
   // `play()` 开头也会清掉，保证一部新剧本不会继承上一部的残留。
   let lastContent = null;   // { script, step }——script 引用必须随行：转场 hold 接手时
   // 原样恢复 state.script，否则 .box 的 key（state.script）变 null → 对话框整体重挂，
-  // 入场动画重放 = 事件末页"第二次出现"（交互批给了入场拍后才显形）
+  // 入场动画重放 = 事件末页"第二次出现"
   const beginStep = (script, step) => {
     state.script = script; state.step = step; state.phase = null;
     if (step?.type !== 'wipe') lastContent = { script, step };
@@ -138,8 +138,7 @@ export function createCutscenePlayer({ sleep = null, sequencer = null, wipe = nu
             // ★ 黑幕盖满之前**留着上一拍的画面**：`hold` 是本幕要一起盖住的内容
             //   （`sceneTransition` 从刚播完的剧本里取来的）；没有就什么都不显示（面板路径、
             //   战斗→塔楼）。撤内容/换内容的时机在**全黑中点**——玩家看不到这次切换。
-            //   此前这里一上来就 beginStep，于是内容先消失、露出背景，黑幕之后才盖上来
-            //   （节拍错位）。
+            //   一上来就 beginStep 会让内容先消失、露出背景，黑幕之后才盖上来（节拍错位）。
             if (step.hold) {
               // 接手即原样复辟（含 script 引用）：key 不变 = Vue 不重挂、入场动画不重放
               state.script = step.hold.script ?? null;
@@ -155,7 +154,6 @@ export function createCutscenePlayer({ sleep = null, sequencer = null, wipe = nu
             //   · atCover 可返回 Promise（战场预载就绪信号）——黑幕保持到兑现才揭幕；
             //   · 下一步的内容在这里**就位**（内容层在黑幕之下渲染），于是揭幕揭开的
             //     就是目的地本身——"切幕开始 → 目的地就位 → 切幕结束"。
-            //     此前 wipe 与内容同层，切到 cutscene 时只能等黑幕播完内容才蹦出来。
             await step.atCover?.();
             nextBox?.c?.preStage?.();
             if (holdMs > 0) await wait(holdMs); // 揭幕前的额外黑幕停留
@@ -293,8 +291,7 @@ export function createCutscenePlayer({ sleep = null, sequencer = null, wipe = nu
             }
             // lastContent 保鲜期只到本任务结束：紧随其后的转场在同一微任务链里就把它
             // 取走；留到以后的皆是历史——玩家若先操作过别的界面（选卡/特写/面板），
-            // 离房切幕会把早已收掉的旧对话当 hold 摆回屏上（粉碎/升级对话在切幕
-            // 开始瞬间重弹的病根）。
+            // 离房切幕会把早已收掉的旧对话当 hold 摆回屏上。
             if (activeScripts === 0 && lastContent) {
               const stale = lastContent;
               setTimeout(() => { if (lastContent === stale) lastContent = null; }, 0);

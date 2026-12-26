@@ -153,9 +153,9 @@ function buildFromSpec(spec) {
   while (run.floor < floor) advanceFloor(run);
 
   // 玩家数值：一律走调试原语（与面板同一套守卫：上限类写 baseStats 再重算）。
-  // 顺序铁律（2026-09-21 实踩修正）：**先 leino 后标量**——`leino.body` 是 `bodyLevel`
-  // 的别名，两者都写时后处理者才算数；旧实现按对象键序走，spec 里同时写
-  // `bodyLevel: 3` 与 `leino: { body: 0 }` 时后者会把体修等级静默打回 0（造出来的档
+  // 顺序铁律：**先 leino 后标量**——`leino.body` 是 `bodyLevel`
+  // 的别名，两者都写时后处理者才算数；不拦的话，spec 里同时写
+  // `bodyLevel: 3` 与 `leino: { body: 0 }` 会把体修等级静默打回 0（造出来的档
   // 看着像 3 级，实际 0 级）。数值冲突直接报错，不静默取一个（调试工具的大忌）。
   const player = spec.player ?? {};
   if (player.leino) {
@@ -174,7 +174,7 @@ function buildFromSpec(spec) {
   }
   // 上限类（max*）**先于**当前值处理：setPlayerField('hp') 会按当时的上限裁剪
   // （p.hp = min(hp, maxHp)）——spec 若 hp 与 maxHp 同写而 hp 先落地，就会被旧上限裁掉
-  // （2026-09-21 实踩：写 hp:70 / maxHp:70 造出来的档是 65/70）。
+  // （如写 hp:70 / maxHp:70 会造出 65/70 的档）。
   const scalarKeys = Object.keys(player).filter(k => k !== 'leino' && player[k] != null)
     .sort((a, b) => Number(b.startsWith('max')) - Number(a.startsWith('max')));
   for (const k of scalarKeys) ops.setPlayerField(run, k, player[k]);
@@ -223,8 +223,8 @@ function buildFromSpec(spec) {
 // 但你多半仍想要「跑到断点为止」的现场。所以：**遇错即停 + 报警 + 用此刻状态造档**
 // （继续往后重放毫无意义：时间线已经分叉，产出的档会撒谎）。
 function buildFromSession(name) {
-  const data = readSession(name);   // { seed, actions: [] }
-  const S = freshState(data.seed);
+  const data = readSession(name);   // { seed, route, actions: [] }
+  const S = freshState(data.seed, { route: data.route ?? 'body' });
   const actions = data.actions ?? [];
   let done = 0;
   for (const a of actions) {

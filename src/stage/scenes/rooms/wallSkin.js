@@ -13,13 +13,13 @@
 
 import * as THREE from 'three';
 import { P, K, shade } from '../kit/index.js';
-import { FLOOR_Y } from '../dungeon3D.js';
+import { FLOOR_Y } from './walls.js';
 import { makeNoise2D } from './terrain.js';
 
 const CELL = 1.6;   // 皮肤格宽：深度图分辨率（特征边缘锯齿/崩边都按此采样）
-export const SKIN_TOP = 120; // 皮肤带高度：视野带内墙面 100% 纯体素（：体素墙不要大长方体），
+export const SKIN_TOP = 120; // 皮肤带高度：视野带内墙面 100% 纯体素（体素墙不要大长方体），
                             // 上方视野外用简单大盒挡光；120 覆盖相机上仰可见范围
-export const SKIN_CAVITY = 1.6; // 皮肤暗腔深：皮肤带内基底墙完全不砌（体素柱 + 背板挡光）
+const SKIN_CAVITY = 1.6; // 皮肤暗腔深：皮肤带内基底墙完全不砌（体素柱 + 背板挡光）
 const TOP = SKIN_TOP;
 
 // 逐格标志（mesher 分派：透穿格跳过，其余按深度 run 合并）
@@ -107,7 +107,7 @@ export function generateWallSkin(rng, cfg, spec) {
   }
 
   // ---- 3) 透穿破洞 + 坍塌咬口：真 opening（切墙露天空），环带锥形崩边收剖面 ----
-  // 左墙破洞 = 月光柱新光源；背墙破洞低频且偏右上半墙；咬口底部接地板瓦砾。
+  // 左墙破洞 = 月光柱光源；背墙破洞低频且偏右上半墙；咬口底部接地板瓦砾。
   const holes = [];      // 真洞口 rect（世界 u/y，含 kind），供切墙 + 立面避让 + 月光柱
   const floorRects = []; // 咬口底部 u 区间（地面瓦砾接续锚点）
   const carveEllipse = (cU, cY, rU, rY, kind) => {
@@ -215,8 +215,7 @@ export function generateWallSkin(rng, cfg, spec) {
 }
 
 // ---- 几何：行 run 贪心合并（等效 greedy meshing）----
-// 同行相邻同深度格并成一条 box：平整墙面整行只有 1~2 条长方体，体素间无缝无色差；
-// 每格独立柱的时代结束（那代的逐块调色/灰缝/0.18 缩格缝全删——"墙面像马赛克"病灶）。
+// 同行相邻同深度格并成一条 box：平整墙面整行只有 1~2 条长方体，体素间无缝无色差（逐格独立柱会读成马赛克）。
 // 柱背 1.35 锚进暗腔、腔底暗背板封缝；透穿格断 run（切墙 rect 露天空）；
 // 全墙同色 P.wall（凹穴也不调色，只靠几何投影读形）。
 const REC_CLAMP = -1.25;

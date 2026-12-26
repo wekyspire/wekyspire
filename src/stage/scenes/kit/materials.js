@@ -5,7 +5,7 @@
 // 材质族即预算口径：单件资产 ≤ 3 族（契约测试按 userData.kitFamily 计数）。
 
 import * as THREE from 'three';
-import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'; // WebGPU 迁移：族单例改 Node 材质（charBurn 等 TSL 特效挂 colorNode/emissiveNode 的前提）
+import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'; // 族单例是 Node 材质（charBurn 等 TSL 特效挂 colorNode/emissiveNode 的前提）
 import { pinGpuResource } from '../../gpuResources.js';
 
 export const FAMILIES = ['stone', 'wood', 'metal', 'glass', 'frost', 'cloth', 'unlit'];
@@ -16,8 +16,8 @@ const DEFS = {
   metal: { kind: 'std', roughness: 0.6, metalness: 0.4 },
   glass: { kind: 'std', roughness: 0.2, metalness: 0.1, transparent: true, opacity: 0.62 },
   // 磨砂玻璃（frost）：**大面积近景透明面**专用。glass 族的低粗糙度是给远景小件（药瓶/
-  // 水洼/窗格）的，用在玩家 zoom-in 正对的大块柜门上会把灯池照成一片白斑（眩光/脏污感，
-  // 售货机玻璃曾因此干扰视觉）。这里 roughness 拉满、metalness 归零
+  // 水洼/窗格）的，用在玩家 zoom-in 正对的大块柜门上会把灯池照成一片白斑（眩光/脏污感）。
+  // 这里 roughness 拉满、metalness 归零
   // = 只留柔和透光渐变、几乎不反高光；透明口径与 glass 族一致。
   frost: { kind: 'std', roughness: 0.95, metalness: 0, transparent: true, opacity: 0.62 },
   cloth: { kind: 'std', roughness: 1, side: THREE.DoubleSide },
@@ -49,8 +49,8 @@ export function materialOf(family) {
 }
 
 /**
- * 旧场景收敛工厂：从族参数派生一个**带颜色**的独立材质（vertexColors 关闭）。
- * 供尚未走顶点色管线的存量场景（dungeon3D 等）把散装 MeshStandardMaterial 迁进族内——
+ * 带颜色独立材质工厂：从族参数派生一个**带颜色**的独立材质（vertexColors 关闭）。
+ * 供不走顶点色管线的调用方（老虎机 rig、陈列页等）建带色材质——
  * 族参数（roughness/metalness/DoubleSide/fog）归 kit 单一来源，颜色留在调用方。
  * 返回克隆（随场景释放，与族单例无关）。
  */

@@ -1,22 +1,19 @@
-// 美术资源包运行期（quest_prompts/ASSET_PACK.md 设计实现）：
+// 美术资源包运行期：
 // 构建期 vite 插件（wekyspire-artpack）把全部位图产物裸拼接成
 // artpack-<md5前8>.bin + dist 根的 artpack-manifest.js（ESM asset）。
 // 此处在预载前拉包：动态 import manifest → 流式 fetch（onProgress 拿**精确**
-// 字节进度，替代旧 HEAD 逐张探测）→ 校验总长 → 逐条 slice→Blob→objectURL。
+// 字节进度）→ 校验总长 → 逐条 slice→Blob→objectURL。
 //
 // resolveArtUrl 是全仓库美术 URL 的唯一换汇点：命中 ENTRIES（按产物文件名）
 // 返回 blob URL，否则原样透传——dev / 缺包 / 拉取失败 / 长度不符时整条链
-// 自动回退逐张旧路径，消费方零感知。
+// 自动回退逐张路径，消费方零感知。
 //
 // ⚠ 内存口径：12MB 级 ArrayBuffer 常驻 + 每条一个 Blob 视图（slice 惰性拷贝）
-// 是「全量预载」架构的等价代价（旧路径把这些字节摊在浏览器 HTTP 缓存里）。
+// 是「全量预载」架构的等价代价（逐张路径把这些字节摊在浏览器 HTTP 缓存里）。
 // blob URL 全局常驻不 revoke（预载语义 = 全局缓存）。膨胀到上百 MB 再升级
-// Range 按需取（设计文档 §6）。
+// Range 按需取。
 
 let urlMap = null;   // Map<产物文件名, blobUrl>；null = 未启用/失败 → 全透传
-
-/** 是否已走包（预载统计口径切换用：包路径字节进度来自流式 fetch）。 */
-export function artPackActive() { return urlMap !== null; }
 
 /** URL 换汇：包内文件换 blob URL，其余（data: 占位 / 未入包 / dev 原路径）透传。 */
 export function resolveArtUrl(url) {

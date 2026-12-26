@@ -1,22 +1,24 @@
 import { allSkills, getSkillDefinition } from '../skills/registry.js';
 import { createSkillRuntime } from '../state/skillRuntime.js';
+import { LEINO_DIMENSIONS } from '../state/runState.js';
+import { weightedPick } from '../state/rng.js';
 import { recordGold } from './runStats.js';
 
-// 战后奖励（RUN_DESIGN §1，卡包制 + 大调 D4）：
+// 战后奖励（RUN_DESIGN §1，卡包制）：
 //   金币固定入账 → 玩家选一个**卡包**（基础包恒开，其余维度需该维度灵脉等级 ≥1）
 //   → 包内技能 3 选 1（或跳过）。
 //
-// 大调 D4（决策记录见 handoffs/REBALANCE_2026_09.md）：
-//   · **灵脉等级与卡包概率脱钩**——分布不再按体系等级取行，改按**来源通道**：
+// 等阶分布：
+//   · **灵脉等级与卡包概率脱钩**——分布按**来源通道**：
 //     normal（普通战后/训练抓牌）= C/B 两档；elite（精英/Boss 战后、老虎机大奖）
 //     = B/A 两档。A 直出只挂精英/Boss，其余只能靠训练场升（升级门禁仍看体系等级，
 //     见 promotion.js——「概率脱钩」只管开包，不管升级）。
-//   · **S 永不入包**（只走事件投放）；D 阶已移除（TIER_RANK 无 D）。
-//   · 通用包注入池构成与非常规卡同口径（跟随同一通道上限，不再按门禁剔除）。
+//   · **S 永不入包**（只走事件投放）；TIER_RANK 无 D 阶。
+//   · 通用包注入池构成与非常规卡同口径（跟随同一通道上限）。
 // Z（诅咒）恒不入池；canSpawnAsReward=false 的衍生牌不入池。
 // 卡包维度表里没有的维度在池子为空时自动隐藏（见 availablePacks）。
 
-export const REWARDS_PLACEHOLDER = {
+const REWARDS_PLACEHOLDER = {
   moneyPerBattle: 10,
   skillChoiceCount: 3,
 };
@@ -30,14 +32,20 @@ export const REWARD_TIER_TABLE = Object.freeze({
   elite: Object.freeze({ B: 65, A: 35 }),
 });
 // 通道 → 池子等阶上限（S 永不入包，不列）
-export const REWARD_TIER_CAP = Object.freeze({ normal: 'B', elite: 'A' });
+const REWARD_TIER_CAP = Object.freeze({ normal: 'B', elite: 'A' });
 
-// 通道的分布表/上限（非法通道回落 normal）
+// 通道的分布表/上限。未登记的通道是配置错误：抛错，不回落。
+function channelEntry(table, channel) {
+  if (!(channel in table)) {
+    throw new Error(`未登记的奖励通道：${channel}（可用：${Object.keys(table).join('/')}）`);
+  }
+  return table[channel];
+}
 export function rewardTierTable(channel = 'normal') {
-  return REWARD_TIER_TABLE[channel] ?? REWARD_TIER_TABLE.normal;
+  return channelEntry(REWARD_TIER_TABLE, channel);
 }
 export function rewardTierCap(channel = 'normal') {
-  return REWARD_TIER_CAP[channel] ?? REWARD_TIER_CAP.normal;
+  return channelEntry(REWARD_TIER_CAP, channel);
 }
 
 // ---- 卡包（维度）定义：id 与 player.leino 的键同名 ----
@@ -60,7 +68,7 @@ export function packOf(def) {
 }
 
 // 卡包等级：体修看隐藏的 player.bodyLevel（跳过进阶 +1），灵脉看 leino[维度]
-export function packLevel(run, packId) {
+function packLevel(run, packId) {
   if (packId === 'body') {
     // 体修门禁 = 隐藏的 player.bodyLevel，**只看它**（体修单立等级，灵脉不反哺）；
     // 灵脉玩家想看体修高阶卡，走「跳过进阶」这条体修快车道。
@@ -69,7 +77,7 @@ export function packLevel(run, packId) {
   return run?.player?.leino?.[packId] ?? 0;
 }
 
-// 某卡包的**升级门禁**上限（晋升专用，与开包概率无关——D4 脱钩后升级仍看体系等级：
+// 某卡包的**升级门禁**上限（晋升专用，与开包概率无关——升级仍看体系等级：
 // lv0→C / lv1→B / lv2+→A；S 不经晋升获得，promotion.js 目标侧另有逐链排除）。
 // 注意：开包上限不走这里，走 REWARD_TIER_CAP（来源制）。
 export function maxRewardTier(run, packId = 'body') {
@@ -92,7 +100,6 @@ export const DEEP_GATES = Object.freeze({
 // **大师**能力（elite 大师皆可开精英深入，但大师深入只认大师）。
 export const MASTER_DEEP_GATES = Object.freeze({
   burst: Object.freeze(['openerGambit']), // 爆炎大师深入：巨火球术/天明火球
-  blaze: Object.freeze(['emberOut']),     // 叠炎大师深入（预留）
 });
 export function deepGateOpen(run, def) {
   if (!def?.deep) return true;
@@ -134,7 +141,7 @@ export const SERIES_DUP_FACTOR = 0.6;
 export function deckRewardWeighter(run) {
   const ownedSeries = new Set();
   for (const rt of run?.player?.deck ?? []) {
-    const s = getSkillDefinition(rt.defId)?.series;
+    const s = getSkillDefinition(rt.defId).series;
     if (s) ownedSeries.add(s);
   }
   return (def) => deckAffinityWeight(run, def)
@@ -146,20 +153,20 @@ export function deckRewardWeighter(run) {
 // 与体系等级脱钩）。
 // **例外：体修卡的出池上限仍看隐藏体修等级**——不走体修
 // （bodyLevel 0）时，通道上限再高，基础包/训练抓牌/老虎机大奖里也只有 C 阶体修卡。
-// 灵脉包保持 D4 脱钩（概率只看来源通道）；通用注入走 'common' 包，不吃此钳制。
+// 灵脉包概率只看来源通道（与体系等级脱钩）；通用注入走 'common' 包，不吃此钳制。
 export function packCardPool(run, packId = 'body', capTier = null) {
   let cap = TIER_RANK[capTier ?? rewardTierCap()];
   if (run && packId === 'body') cap = Math.min(cap, TIER_RANK[maxRewardTier(run, 'body')]);
   return allSkills().filter(def =>
     packOf(def) === packId
+    && !(run?.storyMode && def.endlessOnly)
     && def.canSpawnAsReward !== false && def.tier !== 'Z' && def.tier !== 'S'
     && (TIER_RANK[def.tier] ?? Infinity) <= cap
     && deepGateOpen(run, def)
     && deckGateOpen(run, def));
 }
 
-// 通用注入池：构成与非常规卡同口径（同一通道上限，
-// 原按门禁剔除低阶的规则废除）。
+// 通用注入池：构成与非常规卡同口径（同一通道上限）。
 export function commonPool(run, capTier) {
   return packCardPool(run, 'common', capTier ?? rewardTierCap());
 }
@@ -202,6 +209,13 @@ function dropExcluded(groups, picked) {
   }
 }
 
+// 从一组剩余卡里取一张：有亲和函数走档内加权（权重下限 0），否则均匀；返回该卡在组内的下标。
+function pickFromGroup(run, group, affinityOf) {
+  if (!affinityOf) return run.rng.int(0, group.length - 1);
+  const pick = weightedPick(group.map((d, i) => [i, Math.max(0, affinityOf(d))]), run.rng, { inclusive: true });
+  return pick ? pick[0] : 0; // 亲和全为 0 的退化态取首张
+}
+
 export function rollTiered(run, pool, count, table = REWARD_TIER_TABLE.normal, affinityOf = null) {
   const byTier = new Map(); // tier -> 剩余卡
   for (const def of pool) {
@@ -219,31 +233,10 @@ export function rollTiered(run, pool, count, table = REWARD_TIER_TABLE.normal, a
     //   · 老虎机「超越级卡包」掷出空 choices 的死奖（takeSlotPrize 抛错、pending 卡死）。
     const fallback = entries.length === 0;
     if (fallback) entries = [...byTier.entries()].filter(([, defs]) => defs.length > 0);
-    let tier = entries[entries.length - 1][0];
-    let r;
-    if (fallback) {
-      let total = 0;
-      for (const [, defs] of entries) total += defs.length;
-      r = run.rng.next() * total;
-      for (const [t, defs] of entries) { r -= defs.length; if (r <= 0) { tier = t; break; } }
-    } else {
-      let total = 0;
-      for (const [t] of entries) total += table[t];
-      r = run.rng.next() * total;
-      for (const [t] of entries) { r -= table[t]; if (r <= 0) { tier = t; break; } }
-    }
+    const tier = weightedPick(
+      entries.map(([t, defs]) => [t, fallback ? defs.length : table[t]]), run.rng, { inclusive: true })[0];
     const group = byTier.get(tier);
-    let i;
-    if (affinityOf) { // 档内亲和加权取一张
-      let sum = 0;
-      const ws = group.map(d => { const aw = Math.max(0, affinityOf(d)); sum += aw; return aw; });
-      let rr = run.rng.next() * sum;
-      i = ws.findIndex(aw => { rr -= aw; return rr <= 0; });
-      if (i < 0) i = group.length - 1;
-    } else {
-      i = run.rng.int(0, group.length - 1); // 档内均匀取一张
-    }
-    picks.push(group.splice(i, 1)[0]);
+    picks.push(group.splice(pickFromGroup(run, group, affinityOf), 1)[0]);
     if (!group.length) byTier.delete(tier); // 档抽空 → 整档移出，后续按剩余档归一
     dropExcluded(byTier, picks.at(-1)); // 同链/同名不共包
   }
@@ -262,27 +255,9 @@ function rollWeighted(run, defs, weightOf, count, affinityOf = null) {
   }
   const picks = [];
   while (picks.length < count && classes.size) {
-    let total = 0;
-    for (const w of classes.keys()) total += w;
-    let r = run.rng.next() * total;
-    let chosenW = null;
-    for (const w of classes.keys()) {
-      r -= w;
-      if (r <= 0) { chosenW = w; break; }
-    }
-    if (chosenW == null) chosenW = [...classes.keys()].at(-1);
+    const chosenW = weightedPick([...classes.keys()].map(w => [w, w]), run.rng, { inclusive: true })[0];
     const group = classes.get(chosenW);
-    let i;
-    if (affinityOf) { // 档内亲和加权取一张
-      let sum = 0;
-      const ws = group.map(d => { const aw = Math.max(0, affinityOf(d)); sum += aw; return aw; });
-      let rr = run.rng.next() * sum;
-      i = ws.findIndex(aw => { rr -= aw; return rr <= 0; });
-      if (i < 0) i = group.length - 1;
-    } else {
-      i = run.rng.int(0, group.length - 1); // 档内均匀取一张
-    }
-    picks.push(group.splice(i, 1)[0]);
+    picks.push(group.splice(pickFromGroup(run, group, affinityOf), 1)[0]);
     if (!group.length) classes.delete(chosenW); // 档抽空 → 整档移出，后续按剩余档归一
     dropExcluded(classes, picks.at(-1)); // 同链/同名不共包
   }
@@ -296,7 +271,7 @@ function rollWeighted(run, defs, weightOf, count, affinityOf = null) {
 export function availablePacks(run) {
   const out = [];
   if ((run?.route ?? 'body') === 'body') out.push(PACKS.body);
-  for (const id of ['fire']) {
+  for (const id of LEINO_DIMENSIONS) {
     const unlocked = (run?.player?.leino?.[id] ?? 0) >= 1 || run?.route === id;
     if (unlocked && packCardPool(run, id).length > 0) out.push(PACKS[id]);
   }
@@ -304,7 +279,7 @@ export function availablePacks(run) {
   return out;
 }
 
-// 全量可出卡池（所有可开卡包并集；兼容旧调用与「整池」类断言）
+// 全量可出卡池（所有可开卡包并集；「整池」类断言用）
 export function spawnableCardPool(run = null) {
   const seen = new Set();
   const out = [];
@@ -352,7 +327,17 @@ export function spawnRewards(run, { channel = 'normal' } = {}) {
 //（同一等阶分布口径；不做池内均匀，否则 elite 通道会注入 C）。
 // packId = 所开卡包：'body'（基础包）走 BODY_PACK_INJECT 高浓度参数且命中后可再
 // 换第二张；其余包/训练抓牌（不传）维持 COMMON_INJECT 单张口径。
-export function injectCommon(run, choices, channel = 'normal', packId = null) {
+function injectCommon(run, choices, channel = 'normal', packId = null) {
+  // 肉鸽首胜只替换一个位置，保留本路线的另外两张。训练房不传 packId，照常抽取。
+  if (packId && !run.storyMode && run.floor === 1 && channel === 'normal' && choices.length) {
+    const pool = commonPool(run, rewardTierCap(channel)).filter(def => def.openingChoice);
+    if (pool.length) {
+      const slot = run.rng.int(0, choices.length - 1);
+      choices[slot] = rollTiered(run, pool, 1, rewardTierTable(channel))[0].id;
+      run.commonPity = 0;
+      return { injected: true, slot };
+    }
+  }
   const spec = packId === 'body' ? BODY_PACK_INJECT : COMMON_INJECT;
   const pity = run.commonPity ?? 0;
   const inject = pity + 1 >= spec.pity || run.rng.next() < spec.chance;

@@ -1,6 +1,6 @@
 // 落地烛台（CATALOG #38）：「高杆三枝，枝头蜡烛」——prop 类（metal+stone 蜡+unlit 焰 三族）。
 // 原点=底面中心（y=0 落地）；mount 双宿主 ['floor','smallWallTop']（S 档可上断柱/矮墩顶）。
-// 布光职责：tags 声明 lightSource/fire 即"这里有火"——不私设 PointLight（CATALOG §6），
+// 布光职责：tags 声明 lightSource/fire 即"这里有火"——不私设 PointLight，
 // 火苗用 unlit 族冷白幽火（同 candleStand/wallTorch 语言）。变体走 build(opts)：枝数/杆高/燃灭。
 
 import * as THREE from 'three';

@@ -15,7 +15,7 @@ export const tooltipState = reactive({
   visible: false,
   x: 0,
   y: 0,
-  model: null, // { title, delta?, body, tint? }（tooltipModel 产出）
+  model: null, // { title, body, tint? }（tooltipModel 产出）
 });
 
 let tokenKey = null; // 当前浮层的 token 键（null = 未显示）

@@ -92,10 +92,10 @@ registerRelic({
 // ---- 开局默认（每局自动入手并装备；全渠道不可再获得）----
 
 // 大剑（开局遗物，0 槽）：战斗开始时，向牌库随机位洗入 1 张「斩」。
-// 斩已移出初始卡组——带不带斩进战由玩家装卸本遗物自选（0 槽不占激活位，卸下只失去
+// 带不带斩进战由玩家装卸本遗物自选（0 槽不占激活位，卸下只失去
 // 效果）。acquisition: [] = 不进任何获取渠道（抽取/售货机/古尔帕斯/事件全部排除，
 // 见 draft.js sourcesOf）；一局内唯一由「已拥有即排除」兜底。注入走 AddCardInstruction
-// 的战斗克隆：斩只存在于本场牌库，构筑视图/删卡/升级不再见到它。
+// 的战斗克隆：斩只存在于本场牌库，构筑视图/删卡/升级见不到它。
 registerRelic({
   id: 'greatSword', name: '大剑', rarity: 'C', cost: 0, acquisition: [],
   description: '战斗开始时，向牌库洗入1张斩。',
@@ -109,8 +109,7 @@ registerRelic({
 
 // 龙心组织：第一回合开始时获得 3 行动力。
 // ⚠ 必须挂 T1 回合开始 POST 而不是 onBattleStart：PlayerTurnInstruction stage 0 会把 AP
-// 无条件设回上限（跨回合不保留超出部分）——战斗开始直发会被 T1 回补瞬间抹掉，
-// 与风铃闪避被 T1 蒸发是同一类问题（该 bug 使本遗物自第一批起一直是无声空转）。
+// 无条件设回上限（跨回合不保留超出部分）——战斗开始直发会被 T1 回补瞬间抹掉。
 registerRelic({
   id: 'dragonHeartTissue', name: '龙心组织', rarity: 'A', cost: 1,
   description: '第一回合开始时，获得 3 行动力。',
@@ -470,9 +469,9 @@ registerRelic({
 });
 
 // ====================================================================
-// 第二批：需要「新机制」的那些。
+// 需要「新机制」的遗物。
 // 数值修正统一走「修正 + 运行时重算」：run 级 = runModifiers，本场 = battleModifiers /
-// applyBattleModifier。两者都随生命周期自然消失，故本批**没有一处回滚代码**。
+// applyBattleModifier。两者都随生命周期自然消失，故这类遗物**没有一处回滚代码**。
 // ====================================================================
 
 // ---- 本场资源 / 上限 ----
@@ -609,7 +608,7 @@ registerRelic({
 registerRelic({
   id: 'oldTacticalGoggles', name: '老旧的战术目镜', rarity: 'C', cost: 1,
   // RELICS.md 写的是「易伤 N」，EFFECTS.md 只有「伤残」＝受伤 +层数，按同口径落地
-  // （术语待用户定名；若两者应不同机制，再补一条 EFFECTS.md 定义）。
+  // （术语待定；若两者应是不同机制，再补一条 EFFECTS.md 定义）。
   description: '战斗开始时，随机赋予一名敌人伤残 4（受到的伤害 +4）。',
   flavor: 'cosplay',
   onBattleStart(ctx) {

@@ -7,8 +7,8 @@
 // 铁律承接：MRT 槽位节点在材质上下文求值（materialRoughness/Metalness 属性节点读每材质
 //   常量，twin 上同名属性赋值）；动态循环上界 = 固定 MAX + Break（towerClouds 同款）；
 //   灯表走 DataTexture（TSL uniform 数组不可用）；光强 = color×intensity（无 4π 因子，
-//   AnalyticLightNode 实测）；雾 = FogNode 的 smoothstep(near, far, 视距)。
-// v3 已接：透明件 G-buffer 深度比较（立牌 alphaTestNode 硬 discard / 世界粒子 soft fade，
+//   AnalyticLightNode 同式）；雾 = FogNode 的 smoothstep(near, far, 视距)。
+// 透明件 G-buffer 深度比较（立牌 alphaTestNode 硬 discard / 世界粒子 soft fade，
 //   见 post/gbufDepth.js）+ 点光 tiled 剔除（compute 三连：计数清零→tile z minmax→两遍式
 //   剔除建表；16×16 tile 侧平面 |dot|≤r ×4 + 线性视距重叠；atomic 领表项；光照循环查
 //   grid/list 只遍历本 tile 灯。?dlr=N 可钳半径演示剔除收益）。
@@ -26,7 +26,7 @@ import {
 import { passUV, makeFullScreenPass, renderFullScreenPass, disposeFullScreenPass } from './passes.js';
 import { gbufDepthShared } from './gbufDepth.js';
 
-export const GBUF_LAYER = 6;              // BLOOM_LAYER=7 之外的未占用层位
+const GBUF_LAYER = 6;                      // BLOOM_LAYER=7 之外的未占用层位
 const MAX_LIGHTS = 64;                    // 灯表容量（百盏低亮度小灯是既定路线，容量随之）
 // ---- tiled 灯剔除（compute 两遍式）：16×16 像素 tile，z minmax 还原 tile 视锥，
 // 灯球 vs 侧平面(|dot|≤r)×4 + 线性视距重叠；计数→atomic 领表项→回写索引表 ----
@@ -37,18 +37,17 @@ const MAX_TILES = MAX_TX * MAX_TY;
 const LIST_CAP = MAX_TILES * TILE_CAP;    // 灯索引表容量（最坏情况预分配，约 4MB）
 // 灯半径钳制（?dlr=N，调试/演示用）：culling 收益取决于灯的有效半径——火把 cutoff=145
 // 盖满全屏时圆测试不剔；钳到真实照亮半径可即时看到逐像素灯数下降。0 = 不钳
-const DLR = typeof location !== 'undefined' ? Number(new URLSearchParams(location.search).get('dlr')) || 0 : 0;
+const DLR = Number(new URLSearchParams(location.search).get('dlr')) || 0;
 // 功率推导的紧致剔除半径：irr(R) = I/R^decay = ε 处截尾（ε = 不可见辐照度阈值，
 // 终值半步量化 0.5/255 ÷ 暗墙 albedo/π ≈ 0.1~0.16 的口径，?deps= 可调）。超出部分的
 // 贡献按构造低于可见半步——同时充当剔除半径与视觉窗都安全（窗在 R 处归零）。
 // I=0 的空闲灯 R=0 整灯剔除；小灯自动收紧（I=5/decay1.8 → R≈27）。
-const CULL_EPS = typeof location !== 'undefined'
-  ? Number(new URLSearchParams(location.search).get('deps')) || 0.03 : 0.03;
+const CULL_EPS = Number(new URLSearchParams(location.search).get('deps')) || 0.03;
 const RECIP_PI = 0.3183098861837907;      // 1/π（BRDF_Lambert，与 forward 生成码同值）
 
 // G-buffer 槽位（'output' 槽 = 材质自己的输出 → 附件 0，albedo twin 的 colorNode；
 // 额外槽为全局节点表达式，在每个材质的片元上下文里求值）
-export const GBUF_MRT = mrt({
+const GBUF_MRT = mrt({
   output,
   normal: vec4(normalView, float(1.0)),
   mat: vec4(materialRoughness, materialMetalness, float(0.0), float(0.0)),
@@ -231,7 +230,7 @@ export function createDeferredShading({ scene, roomGroup, moonlight }) {
 
   // 灯表（DataTexture 上传：TSL uniform 数组不可用；NEAREST 逐纹素取值）。
   // 每灯 4 texel：0=视空间位置+截止半径；1=色×强度+decay；2=屏幕 NDC 椭圆（cx,cy,rx,ry，
-  // 灯球的保守屏幕包围，光照循环先做椭圆测试再进 GGX——即逐像素 light culling）
+  // 灯球的保守屏幕包围；当前光照循环与剔除 compute 都不读这一 texel）
   const lightData = new Float32Array(4 * 4 * MAX_LIGHTS);
   const lightTex = new THREE.DataTexture(lightData, 4, MAX_LIGHTS, THREE.RGBAFormat, THREE.FloatType);
   lightTex.magFilter = THREE.NearestFilter;

@@ -1,9 +1,8 @@
-// 云噪声烘焙纹理（性能修复）：塔楼体积云 march 的全部程序噪声
+// 云噪声烘焙纹理：塔楼体积云 march 的全部程序噪声
 // （Worley billow ×3 组格数/种子 + 值噪声）一次性 CPU 烘焙进 64³ RGBA8 3D 纹理——
-// march 单步从 ~110 次 hash 求值降为 ~10 次三线性纹理采样。缘起：WebGPU 迁移后
-// WGSL 程序噪声循环效率较 GLSL 降 2-3 倍，1080p 下 march 占帧耗 82%、4K 跌破 60fps
-//（towerClouds.js 头注性能账；工业界同款手法 = HZD/Nubis 的 128³ 烘焙 Worley）。
-// 观感与实时版统计等价（同公式的平铺 worley/值噪声；周期 = 格数 × 格长，warp 域
+// march 单步约 10 次三线性纹理采样（实时求值要 ~110 次 hash）。WGSL 程序噪声循环慢，
+// 实时求值时 1080p 下 march 占帧耗 82%、4K 跌破 60fps（性能账见 towerClouds.js 头注）。
+// 观感与实时求值统计等价（同公式的平铺 worley/值噪声；周期 = 格数 × 格长，warp 域
 // 扭曲 + 双倍频 + 雾遮蔽下平铺重复不可读）。
 //
 // 通道布局（采样坐标 = 原噪声查询点 q ÷ (格长 × 通道格数)，三轴 Repeat）：
@@ -21,8 +20,7 @@ export const CLOUD_NOISE_SIZE = 64;
 /** 各通道每轴格数（采样坐标换算的另一半在 towerClouds.js）。 */
 export const CLOUD_NOISE_CELLS = Object.freeze({ R: 4, G: 8, B: 8, A: 4 });
 
-// ---- 确定性格点 hash（32 位整数雪崩）——烘焙件只要求统计特性与 shader 版
-// sine-hash 一致，不要求逐值相同 ----
+// ---- 确定性格点 hash（32 位整数雪崩）——噪声只要求统计特性 ----
 function hash1(ix, iy, iz, seed) {
   let h = (Math.imul(ix, 374761393) ^ Math.imul(iy, 668265263)
     ^ Math.imul(iz, 1274126177) ^ Math.imul(seed, 662190137)) >>> 0;
@@ -58,7 +56,7 @@ function makeWorley(N, seed) {
   };
 }
 
-// 平铺值噪声：N³ 点阵 + quintic 三线性插值（与 shader 版 vnoise 同式）
+// 平铺值噪声：N³ 点阵 + quintic 三线性插值
 function makeVnoise(N, seed) {
   const idx = (x, y, z) => hash1(((x % N) + N) % N, ((y % N) + N) % N, ((z % N) + N) % N, seed);
   return (fx, fy, fz) => {

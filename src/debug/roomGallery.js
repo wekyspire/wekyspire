@@ -1,13 +1,12 @@
-// 房型陈列页（handoffs/SCENE_TASKS P3 出口标准的视觉门）：三配方 × 任意种子房间陈列，
+// 房型陈列页（handoffs/SCENE_TASKS 出口标准的视觉门）：全部配方 × 任意种子房间陈列，
 // 相机默认取战斗机位（fov24 / azimuth +34° / elevation 20° / lookAt(0,-15,0)），
-// 肉眼验收三型差异 + keepout + 密度。纯 dev 工具，不进构建、不写测试。
-// 打开：npm run dev 后访问 /roomGallery.html?recipe=ch1&seed=demo。
+// 肉眼验收各型差异 + keepout + 密度。纯 dev 工具，不进构建、不写测试。
+// 打开：npm run dev 后访问 /roomGallery.html?recipe=fortress&seed=demo。
 
 import * as THREE from 'three';
-import { WebGPURenderer } from 'three/webgpu'; // WebGPU 迁移：画廊页同迁（kit 族单例已是 Node 材质）
+import { WebGPURenderer } from 'three/webgpu';
 import { composeRoom } from '../stage/scenes/rooms/composeRoom.js';
 import { RECIPES } from '../stage/scenes/rooms/presets.js';
-import { DUNGEON } from '../stage/scenes/dungeon.js';
 import { createVolumetricMoonlight } from '../stage/scenes/volumetricMoon.js';
 import { applyToneMapping, DEFAULT_TONE_MODE } from '../stage/post/passes.js';
 import { LIGHTING_PRESETS } from '../stage/scenes/rooms/lighting.js';
@@ -75,19 +74,14 @@ function disposeRoom() {
 function build(recipeId, seed) {
   disposeRoom();
   applyLightingTune();
-  if (recipeId === 'dungeon') {
-    room = DUNGEON.build3D(); // 对照组：手工大厅（同管线渲染，隔离变量）
-    document.getElementById('room-info').textContent = 'dungeon · 手工大厅对照';
-  } else {
-    room = composeRoom(recipeId, seed);
-    const fires = room.placements.filter(p => p.tags.some(t => t === 'lightSource' || t === 'fire'));
-    document.getElementById('room-info').textContent =
+  room = composeRoom(recipeId, seed);
+  const fires = room.placements.filter(p => p.tags.some(t => t === 'lightSource' || t === 'fire'));
+  document.getElementById('room-info').textContent =
     `${recipeId} · seed=${seed} ｜ 摆位 ${room.placements.length}（落地 ${
       room.placements.filter(p => !p.onWall && !p.hosted && !p.floating).length
     }/墙面 ${room.placements.filter(p => p.onWall).length}/顶挂 ${
       room.placements.filter(p => p.floating).length
     }）｜ 火源 ${fires.length} ｜ 点光 ${countLights(room.group)}`;
-  }
   scene.add(room.group);
   // 特殊色调（grading 契约）：曝光倍率恒生效；tint 走 composer 合成
   // 色调映射：?tm=none|neutral|aces|reinhard 覆盖、?exp= 再乘一档（A/B 用）
@@ -99,8 +93,7 @@ function build(recipeId, seed) {
   scene.fog = fogDef
     ? new THREE.Fog(fogDef.color, fogDef.near, fogDef.far)
     : new THREE.Fog(0x060a14, 165, 310);
-  if (room.moonlight && typeof renderer.setRenderTarget === 'function'
-      && !new URLSearchParams(location.search).has('nocomposer')) {
+  if (room.moonlight && !new URLSearchParams(location.search).has('nocomposer')) {
     composer = createVolumetricMoonlight({ light: room.moonlight, tint: grading?.tint });
     composer.resize(window.innerWidth, window.innerHeight);
   }
@@ -153,7 +146,7 @@ canvas.addEventListener('wheel', e => {
 
 // ---- 配方/种子选择 ----
 const recipeSelect = document.getElementById('recipe-select');
-for (const name of [...Object.keys(RECIPES), 'dungeon']) {
+for (const name of Object.keys(RECIPES)) {
   const opt = document.createElement('option');
   opt.value = name; opt.textContent = name;
   recipeSelect.appendChild(opt);

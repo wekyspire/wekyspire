@@ -1,9 +1,9 @@
 // 陶瓮（CATALOG #33）：「圆胖大口陶瓮，肩宽带纹」——prop 类（陶器 stone + 瓮口 unlit 双族）。
-// 原点=底面中心（y=0 落地）；mount 双宿主 ['floor','smallWallTop']（S 档常上柱顶/基座顶，
-// 宿主准入见 CATALOG §1.2）。变体走 build(opts)：丰满度/微歪。
+// 原点=底面中心（y=0 落地）；mount 双宿主 ['floor','smallWallTop']（S 档常上柱顶/基座顶）。
+// 变体走 build(opts)：丰满度/微歪。
 
 import * as THREE from 'three';
-import { P, K, shade } from '../kit/index.js';
+import { P, K } from '../kit/index.js';
 
 // 瓮身轮廓（lathe profile：小圈足→鼓腹→收肩→直颈→外撇大口），高约 2.35，腹径约 2.1
 const BODY = [

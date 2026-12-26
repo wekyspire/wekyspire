@@ -1,5 +1,5 @@
 // 章2 小怪（南孚宫，12~21 层普通池）。
-// 设计卡 = battle_gameplay/ENEMIES_2.md；数值 = v2 固定面板；主题战编成见
+// 设计卡 = battle_gameplay/ENEMIES_2.md；数值 = 固定面板；主题战编成见
 // floorEnemyGenerator.js；效果定义一律以 battle_gameplay/skills/EFFECTS.md 为准。
 // 阵营三线：公司系（刺客/保安/间谍/杀手/新兵）× 宫廷系（护卫/铁卫/灵御/士兵/见习/机器人）
 // × 妖蝶系（妖蝶/巨型妖蝶）+ 军队系（大队战士/狙击手/军号手）。
@@ -10,9 +10,9 @@ import { registerEnemy, getEnemyDefinition } from '../../enemies/registry.js';
 import { DealDamageInstruction, GainShieldInstruction } from '../../instructions/combat.js';
 import { AddEffectInstruction } from '../../instructions/effects.js';
 import { UnitSpawnInstruction } from '../../instructions/units.js';
-import { AddCardInstruction, BurnCardInstruction, LockCardsInstruction } from '../../instructions/cards.js';
+import { AddCardInstruction, LockCardsInstruction } from '../../instructions/cards.js';
 import { PlayerTurnEndInstruction } from '../../instructions/turn.js';
-import { aliveEnemies, zoneOf, DEFAULT_MAX_ENEMIES } from '../../state/battleState.js';
+import { aliveEnemies, enemySlotCap } from '../../state/battleState.js';
 import { lockedCardsSettleReact, hasCardModifier } from '../../skills/cardModifiers.js';
 
 // ---- 手牌锁定（间谍/狙击手；无人战体同款口径：锁定不影响打出，玩家回合结束仍在手则焚毁，
@@ -54,7 +54,7 @@ function strayFire(actx, times) {
 // 两拍循环：攻 16 → 攻 5 + 洗 2 粘液。
 function bigSlimeCanSummon(unit, battleState, atTurn = battleState.turn.count) {
   const noSlimelet = !aliveEnemies(battleState).some(e => e.defId === 'slimeletA' || e.defId === 'slimeletB');
-  const hasSlot = aliveEnemies(battleState).length < (battleState.config?.maxEnemies ?? DEFAULT_MAX_ENEMIES);
+  const hasSlot = aliveEnemies(battleState).length < enemySlotCap(battleState);
   const notSummonedLastTurn = unit.lastSummonTurn !== atTurn - 1;
   return noSlimelet && hasSlot && notSummonedLastTurn;
 }
@@ -279,7 +279,18 @@ recruitGunnerDef('recruitGunner', 0);
 recruitGunnerDef('recruitGunnerB', 1);
 recruitGunnerDef('recruitGunnerC', 2);
 
-// ---- 南孚妖蝶（节奏骚扰）：出场闪避 2。三拍循环 洗 2 虚无 → 盾 10 → 滞气 3。
+// 蝶群共享禁抽间隔。旧版单只三拍叠滞气 3，空手时永久无法抽牌，母蝶错拍也能续锁。
+const NYMPH_POWDER = '滞气1。蝶群每两回合限一次，重复时改为自身护盾5';
+function scatterPowder({ battleState: bs, player, unit, kernel }) {
+  if (bs.turn.count - (bs.scratch.lastPowder ?? -1) < 2) {
+    kernel.submitInstruction(new GainShieldInstruction({ target: unit, amount: 5 }));
+    return;
+  }
+  bs.scratch.lastPowder = bs.turn.count;
+  kernel.submitInstruction(new AddEffectInstruction({ target: player, effectId: 'stall', stacks: 1 }));
+}
+
+// ---- 南孚妖蝶（节奏骚扰）：出场闪避 2。三拍循环 洗 2 虚无 → 盾 10 → 撒粉。
 // B：第一拍改为攻 3×3；C：第三拍改为攻 12；D：仅以 1-2 两拍循环。血量 21-29 随机。----
 const NYMPH_FAMILY = new Set(['nymph', 'nymphB', 'nymphC', 'nymphD']);
 function nymphDef(id, { b1Attack = false, b3Attack = false, twoBeat = false } = {}) {
@@ -314,9 +325,7 @@ function nymphDef(id, { b1Attack = false, b3Attack = false, twoBeat = false } = 
           source: unit, target: actx.player, amount: 12 + unit.getStat('attack'),
         }));
       } else {
-        actx.kernel.submitInstruction(new AddEffectInstruction({
-          target: actx.player, effectId: 'stall', stacks: 3,
-        }));
+        scatterPowder(actx);
       }
     },
     getIntention: (unit) => {
@@ -328,7 +337,7 @@ function nymphDef(id, { b1Attack = false, b3Attack = false, twoBeat = false } = 
       if (phase === 1) return { kinds: ['defend'], shield: 10, note: '护盾+10' };
       return b3Attack
         ? { kinds: ['attack'], hits: 1, damage: 12 + atk }
-        : { kinds: ['strongDebuff'], note: '赋予玩家滞气3（下回合无法抽牌）' };
+        : { kinds: ['strongDebuff'], note: NYMPH_POWDER };
     },
   });
 }
@@ -642,7 +651,7 @@ registerEnemy({
 // 任何时候（场上无南孚妖蝶族 + 上回合未召唤 + 有空位）随机召唤一只妖蝶变体。----
 function motherNymphCanSummon(unit, battleState, atTurn = battleState.turn.count) {
   const noNymph = !aliveEnemies(battleState).some(e => NYMPH_FAMILY.has(e.defId));
-  const hasSlot = aliveEnemies(battleState).length < (battleState.config?.maxEnemies ?? DEFAULT_MAX_ENEMIES);
+  const hasSlot = aliveEnemies(battleState).length < enemySlotCap(battleState);
   const notSummonedLastTurn = unit.lastSummonTurn !== atTurn - 1;
   return noNymph && hasSlot && notSummonedLastTurn;
 }
@@ -681,9 +690,7 @@ registerEnemy({
         source: unit, target: actx.player, amount: 10 + unit.getStat('attack'),
       }));
     } else {
-      actx.kernel.submitInstruction(new AddEffectInstruction({
-        target: actx.player, effectId: 'stall', stacks: 1,
-      }));
+      scatterPowder(actx);
     }
   },
   getIntention: (unit, battleState) => {
@@ -695,6 +702,6 @@ registerEnemy({
     const phase = (unit.actionIndex - 1) % 3;
     if (phase === 0) return { kinds: ['debuff'], note: '将 2 张「虚无」洗入你的牌库' };
     if (phase === 1) return { kinds: ['attack'], hits: 1, damage: 10 + atk };
-    return { kinds: ['strongDebuff'], note: '赋予玩家滞气1（下回合无法抽牌）' };
+    return { kinds: ['strongDebuff'], note: NYMPH_POWDER };
   },
 });

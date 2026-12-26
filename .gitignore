@@ -77,9 +77,6 @@ out/
 .nuxt/
 .nuxt-dist/
 
-# Gatsby files
-.cache/
-
 # vuepress build output
 .vuepress/dist/
 

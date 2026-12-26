@@ -1,7 +1,7 @@
 // 火球施术模板（火球链/蓄热火球链/先发火弹系）：卡面起手（橙脉冲）→ 火弹从
 // 主角手上弧线掷向目标（错峰 shots 发）。**末发离手即 notify**——落点爆炸在伤害
-// 节拍驱动（damageFx 的 fireburst），投射物逐发 track 登记，伤害拍 await 真实抵达
-// （不再猜 impactDelayMs），读感即「弹到 → 炸」。命中侧不在此类。
+// 节拍驱动（damageFx 的 fireburst），投射物逐发 track 登记，伤害拍 await 真实抵达，
+// 读感即「弹到 → 炸」。命中侧不在此类。
 import { cardFlare, arcProjectile } from './blocks.js';
 
 export const fireballCast = {
@@ -9,9 +9,9 @@ export const fireballCast = {
     color: [1.0, 0.42, 0.14],   // 火弹晕环色（线性）
     hot: [1.0, 0.86, 0.62],     // 热核色（暖白）
     core: 0xffb066,             // 卡面起手脉冲（hex）
-    size: 5.2, projMs: 300, arcH: 6,   // 战场 1 单位≈7.4px：5.2≈38px 球体（原 2.4≈18px 只有几像素亮核）
+    size: 5.2, projMs: 300, arcH: 6,   // 战场 1 单位≈7.4px：5.2≈38px 球体（2.4≈18px 只有几像素亮核）
     shots: 1, staggerMs: 120,   // 连发：同目标错峰多发（伤害节拍逐发爆炸白送）
-    notifyAfterMs: 90,          // 末发离手后的停顿（命中定时归抵达门，不再靠此处压拍）
+    notifyAfterMs: 90,          // 末发离手后的停顿（命中定时归抵达门，不靠此处压拍）
   },
   build(p) {
     const prm = { ...this.defaults, ...p };

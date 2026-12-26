@@ -1,6 +1,6 @@
 // 烛泪残台（CATALOG2 编号 45）：「燃尽烛泪塔+黑芯」——prop 类（stone 蜡 + unlit 焦坑/黑芯/残焰 双族）。
 // 原点=底面中心（y=0 落地）；mount 双宿主 ['floor','smallWallTop']（S 档可上桌沿/断柱顶）。
-// 布光职责：tags 声明 lightSource/fire——不私设 PointLight（CATALOG §6）；残焰=unlit
+// 布光职责：tags 声明 lightSource/fire——不私设 PointLight；残焰=unlit
 // 压暗冷白小锥（同 candleStand 语言，比常焰更暗更小，读作将尽）。变体走 build(opts)：
 // 泪环数 tiers / 垂泪舌数 drips / 残焰 ember / 伴烧残头 stub。
 

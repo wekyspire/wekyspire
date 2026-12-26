@@ -106,11 +106,11 @@ export function gainCard(ctx, defId, { source = '' } = {}) {
  * @param targetId 分叉目标（缺省且多分叉时按 run.rng 随机取一条，同 promoteCard）
  * @returns 晋升后的 runtime；无可用目标（内容缺省/被等阶门禁挡下）返回 null，内容自行叙述
  */
-export function upgradeCard(ctx, uniqueID, targetId = null, { source = '' } = {}) {
+export function upgradeCard(ctx, uniqueID, targetId = null, { source = '', myth = false } = {}) {
   const rt = ctx.run.player.deck.find(s => s.uniqueID === uniqueID);
   if (!rt) throw new Error(`卡组中不存在该卡：${uniqueID}`);
   const fromDefId = rt.defId;
-  const next = promoteCard(ctx.run, uniqueID, targetId);
+  const next = promoteCard(ctx.run, uniqueID, targetId, { myth });
   if (!next) return null;
   const fromName = getSkillDefinition(fromDefId).name;
   const toDef = getSkillDefinition(next.defId);

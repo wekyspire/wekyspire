@@ -18,7 +18,7 @@
 // 穿帮）；地环挂 _rig（假透视水平椭圆必须随 yaw 对准相机——长轴与立牌底边
 // 平行才读「一圈环坐地上」，固定世界朝向会歪斜；rig 只 yaw 不 pitch 故仍贴地；
 // 不挂 _standee 是不吃姿态通道——squash/lean 会把贴地环掀离地面）。
-// TSL 纪律照 shaders.js 头注 + tsl-fn-pitfalls：颜色烘常量 vec3、smoothstep 正向、
+// TSL 纪律照 spells/shaders.js 头注：颜色烘常量 vec3、smoothstep 正向、
 // 多次引用的中间量一律 .toVar()（stasisShell 验证过的安全写法）、无控制流。
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
@@ -246,7 +246,6 @@ function buildGroundColorNode(u, tint, hot) {
 export function makeShieldDome(layer, {
   tint = [0.45, 0.68, 1.05], hot = [0.85, 1.05, 1.45], onGone = null,
 } = {}) {
-  if (typeof document === 'undefined') return null;
   const unit = layer.unit;
   const bodyMesh = unit._body;
   const mid = tint.map((c, i) => c * 0.5 + hot[i] * 0.5); // 内晕色 = 主色热色对半

@@ -40,7 +40,7 @@ export const intentText = (u) => {
     defend: '防御', buff: '强化', strongBuff: '强大强化', debuff: '削弱', strongDebuff: '强大削弱',
     summon: '召唤', unknown: '未知', stun: '晕眩',
   }[k] ?? k)).join('+');
-  // 多段攻击附总额——「攻击 9×2」要自己心算 18 是 P0 的血线误判源（R8-A）
+  // 多段攻击附总额——「攻击 9×2」要自己心算 18 是血线误判源
   const dmg = it.damage ? ` ${it.damage}${it.hits > 1 ? `×${it.hits}（共${it.damage * it.hits}）` : ''}` : '';
   return kind + dmg + (it.note ? `（${it.note}）` : '');
 };
@@ -98,7 +98,7 @@ export function slotResultText(p) {
 }
 
 // takeSlotPrize 的结果回执（与上面的「停轮揭示」不同——这是领取落账后的人话清单；
-// 原样 JSON.stringify 会把内部结构糊玩家一脸，试玩实报）。
+// 原样 JSON.stringify 会把内部结构糊玩家一脸）。
 export function slotOutcomeText(out) {
   const bits = [];
   if (out.money != null) bits.push(`金币+${out.money}`);

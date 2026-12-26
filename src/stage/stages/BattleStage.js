@@ -1,8 +1,8 @@
-// BattleStage：单场战斗的场景组装（§4 各基座模块的黏合层）。
+// BattleStage：单场战斗的场景组装（各基座模块的黏合层）。
 // 职责：
 //   1. reconcile：显示状态快照 → 建/销/更新 CardObject、UnitObject、ZonePileObject、按钮。
-//      快照只在 ANIM_STATE_SYNC 节拍应用（见下）；STATE_DIRTY 不再直接驱动场景
-//   2. 视觉模型（继承老版 animationSequencer + 两套状态设计的精髓）：
+//      快照只在 ANIM_STATE_SYNC 节拍应用（见下）。
+//   2. 视觉模型（两套状态设计）：
 //      **后端状态与前端显示状态分离，显示状态只在 ANIM_STATE_SYNC 节拍推进**——
 //      sync 是专有动画指令（tags:['state']），与动画节拍的相对入队位置表达时序：
 //      效果类先动画后 sync（演完再变数字）、入场类先 sync 后动画（先转移再播）、
@@ -14,15 +14,15 @@
 //   3. 输入：Picker hover（tooltip/手牌撑开）+ 双模式出牌 + 结算期输入（点选候选卡 → respond）
 //      + 区域图标点击（开/关查看器）。出牌交互按投影 targetMode 分流：
 //      'enemy'（需选目标）= 杀戮尖塔式瞄准——卡留手牌高亮+撑开，曲线箭头追随指针，
-//      松手在存活敌人身上才打出（否则取消）；'none'（免目标）= 旧拖拽——卡随指针走，
+//      松手在存活敌人身上才打出（否则取消）；'none'（免目标）= 拖拽——卡随指针走，
 //      拖过 PLAY_LINE_Y 松手=打出。
 // 不做：日志、tooltip 渲染（Shell/调试页消费 bus 事件）、rest 阶段。
 //
 // 布局（世界坐标，z=0 平面屏幕高≈100，y 向上，相机抬眼高斜视，16:9 世界宽≈177.8）：
 //   手牌 y=-40 居中扇形（压低给战场让位；咏唱卡激活态住手牌扇形，边缘流光表达）；
 //   单位脚底锚定场景水平地板（scene.battleLine y=FLOOR_Y，slotTransform 换算）；
-//   按钮纵列（主/换卡）x=74 y=-4/-12；牌库图标 (80,-55)；出牌线 y=-20；
-//   背景 = 程序化 3D 场景（dungeon3D）。
+//   按钮纵列（主/弃牌）x=74 y=-20/-28；牌库图标 (80,-55)；出牌线 y=-20；
+//   背景 = 房型配方层 PCG 3D 场景（scenes/rooms，契约见 composeRoom）。
 
 import * as THREE from 'three';
 import { EventNames } from '../../bridge/events.js';
@@ -30,13 +30,12 @@ import { dispatchAnimBeat } from './battleBeats.js';
 import { unitBeats } from './battleBeats/units.js';
 import { inputBeats, ARROW_Z } from './battleBeats/input.js';
 import { syncBeats } from './battleBeats/sync.js';
-import { cardBeats, PILE_POSITIONS, CARD_BURN_MS, HELD_ANCHOR } from './battleBeats/cards.js';
+import { cardBeats, PILE_POSITIONS, HELD_ANCHOR } from './battleBeats/cards.js';
 import { DisplayModel } from '../../bridge/displayModel.js';
 import { CardObject } from '../objects/CardObject.js';
-import { UnitObject } from '../objects/UnitObject.js';
 import { BubbleLayer } from '../objects/BubbleLayer.js';
 import { ZonePileObject } from '../objects/ZonePileObject.js';
-import { DeckChipObject, isDeckChipHit } from '../objects/DeckChipObject.js';
+import { DeckChipObject } from '../objects/DeckChipObject.js';
 import { CapacityBeadsObject } from '../objects/CapacityBeadsObject.js';
 import { CardGalleryObject } from '../objects/CardGalleryObject.js';
 import { PlayerStatusObject, PLAYER_STATUS_POS } from '../objects/PlayerStatusObject.js';
@@ -54,7 +53,7 @@ import { bakeBoldText } from '../objects/textBakers.js';
 import { StageAnimator, gsapTween } from '../animator/StageAnimator.js';
 import { HandSprings } from '../animator/HandSprings.js';
 import { Picker } from '../picker/Picker.js';
-import { PanelObject, PANEL_ABOVE_Z } from '../objects/PanelObject.js';
+import { PanelObject } from '../objects/PanelObject.js';
 import { createStagePickerKit } from '../stagePickerKit.js';
 import { installPanelHost } from '../panelHost.js';
 import { PANEL_BUILDERS } from '../panels/index.js';
@@ -63,11 +62,10 @@ import { bakeButtonFace } from '../richtext/buttonFace.js';
 import { makeCardFaceBaker } from '../richtext/cardFaceDefaults.js';
 import { sharedCardArtCache } from '../art/cardArtCache.js';
 import { sharedUnitArtCache, playerSwordVariant, PLAYER_SWORD_TIERS } from '../art/unitArt.js';
-import { getScene, slotTransform } from '../scenes/index.js';
+import { getScene } from '../scenes/index.js';
 import { createVolumetricMoonlight } from '../scenes/volumetricMoon.js';
 import { createDeferredShading } from '../post/deferredShading.js';
 import { runScript } from '../fx/script.js';
-import { AuraHost } from '../fx/aura.js';
 import { createChantSceneFx } from '../fx/chantSceneFx.js';
 import { Cast } from '../fx/cast.js';
 import { createProjectileTracker } from '../fx/spells/projectileTrack.js';
@@ -75,27 +73,22 @@ import { cardReactMode } from '../fx/cardBodyFx.js';
 import { getScript } from '../fx/scripts/index.js';
 import { createNotifyHub } from '../fx/notify.js';
 import { warmCharBurn } from '../fx/charBurn.js';
-// 卡面世界尺寸：权威定义在 objects/cardMetrics.js（休息阶段面板共用同一尺寸源）；
-// 此处再导出以保持既有引用（测试 / ZonePileObject 取参）不破。
+// 卡面世界尺寸：权威定义在 objects/cardMetrics.js（休息阶段面板共用同一尺寸源）
 import { CARD_WIDTH, CARD_HEIGHT } from '../objects/cardMetrics.js';
-export { CARD_WIDTH, CARD_HEIGHT };
 
 const PICK_SCALE = 0.62; // 选卡覆盖层的卡缩放（比手牌略大，便于点选）
 const PICK_HINT_SCALE = 0.19; // 目标提示行的逻辑像素→世界单位（fontPx 17 ≈ 屏上 24px）
 
 const BUTTON_SIZE = { w: 15, h: 6 };
-// 按钮纵列：主按钮（结束回合/确认）在上，换卡按钮在下（右下自由区，避让人群与手牌扇）
-export const BUTTON_POSITIONS = {
+// 按钮纵列：主按钮（结束回合/确认）在上，弃牌按钮（swap）在下（右下自由区，避让人群与手牌扇）
+const BUTTON_POSITIONS = {
   main: { x: 74, y: -20 },
   swap: { x: 74, y: -28 },
 };
 // 手牌悬浮/瞄准提拉目标：整牌（含 liftScale 放大）拉入屏内 + 2 单位余量。
-// 由卡高与放大系数推导（旧固定值 -46.5 是 27 高卡时代遗留，卡面 ×1.3 后下缘重新出屏）
+// 由卡高与放大系数推导（固定值在卡高变大后会让整牌下缘出屏）
 const HAND_LIFT_Y = UI_CAMERA_LOOK_AT_Y - WORLD_HEIGHT / 2
   + (CARD_HEIGHT * HAND_FAN_MECHANICS.liftScale) / 2 + 2;
-// 玩家状态栏摆放位：与地图舞台共享的契约，定义见 PlayerStatusObject.js
-export { PLAYER_STATUS_POS };
-
 // 角色头顶的对话/思索泡泡：锚点抬到头顶之上（单位立牌高 ~26 世界单位，原点在脚底）
 const BUBBLE_HEAD_DY = 30;
 // 手牌满被挡下时骑士的自语（思索泡泡而非飘字）
@@ -105,85 +98,76 @@ export class BattleStage {
   /**
    * @param {object} options
    *   bridge: createBridge 产物
-   *   stageManager: StageManager
-   *   bus: UI 事件出口（tooltip/card-hover），缺省 bridge.frontendBus
-   *   bakeFace(cardProjection) / bakeLabel(text)：烘焙函数，缺省浏览器 canvas 实现（可注入 fake）
-   *   tween: StageAnimator 的 tween 工厂（缺省 gsap，测试注入手动版）
+   *   stageManager: StageManager（已 attach）
+   *   scene / sceneSeed / roomOverride：场景 id（'pcg:<配方 id>'）、房间种子、Boss 房覆写，
+   *     口径见 scenes/index.js 的 getScene
+   *   displayModel: run 级显示状态（runController 传入；单场调试页与观战页省略）
    */
-  constructor({ bridge, stageManager, bus = null, bakeFace = null, bakeLabel = null, tween = undefined, scene = 'dungeon', sceneSeed = 'dev', displayModel = null, roomOverride = null }) {
+  constructor({ bridge, stageManager, scene, sceneSeed, displayModel = null, roomOverride = null }) {
     // ====== 装配：渲染与场景（双 scene / PCG 场景 / 雾 / 体积月光 composer / 素材缓存与烘焙） ======
     this.bridge = bridge;
     this.name = 'battle';
     this.scene = new THREE.Scene();   // 3D 世界 pass：场景/单位/粒子（与地板正确深度交互）
     this.uiScene = new THREE.Scene(); // UI pass：卡牌/按钮/图标/资源点（清深度后渲染，不被地板 z-test 裁掉）
-    this._bus = bus || bridge.frontendBus;
+    this._bus = bridge.frontendBus;
     // roomOverride：Boss 把房间改成自己的主题房（敌人 def roomOverride，经 runController 收集传入）
     this._sceneDef = getScene(scene, sceneSeed, roomOverride);
-    // 素材缓存 = 应用级共享单例（跨场/跨舞台复用已解码图，预取也进同一份）：
-    // node 单测注入 fake bakeFace 时不走卡图链路，缓存保持 null
-    this._artCache = (!bakeFace && typeof document !== 'undefined')
-      ? sharedCardArtCache
-      : null;
+    // 素材缓存 = 应用级共享单例（跨场/跨舞台复用已解码图，预取也进同一份）
+    this._artCache = sharedCardArtCache;
     // 立牌缓存同理：异步到图后补挂纹理（订阅挂在构造尾部的 _unsubs）
-    this._unitArt = (typeof document !== 'undefined')
-      ? sharedUnitArtCache
-      : null;
-    this._bakeFace = bakeFace || makeCardFaceBaker({ cardArt: this._artCache, unitArt: this._unitArt });
+    this._unitArt = sharedUnitArtCache;
+    this._bakeFace = makeCardFaceBaker({ cardArt: this._artCache, unitArt: this._unitArt });
     // 小字号文本（HP/效果行/资源点）：烘焙 scale 3 供更干净的 mipmap 链，
     // 并开各向异性过滤（效果行随 billboard 与俯视相机成斜角，aniso 防斜向模糊/闪烁）
-    this._bakeLabel = bakeLabel || ((text) => {
+    this._bakeLabel = (text) => {
       const out = renderRichTextBlock(text, { maxWidth: 220, scale: 3, style: { fontSize: 16, lineHeight: 20 } });
       out.texture.anisotropy = Math.min(8, this._smMaxAnisotropy());
       return out;
-    });
+    };
     // 单位 billboard 文本（HP 数值/效果行/盾徽 chip）专用大字号烘焙：敌排在
     // z≈-50 视距下屏幕像素密度仅 ~9px/wu，22px 字号屏上仅 ~20px 高——纹理密度
     // 已是屏上 4 倍（scale4），瓶颈不在分辨率而在小字号的 mip 缩小采样发灰：
     // 深描边（bakeBoldText 同语言，宽 = 20% 字号）保对比度。玩家状态栏/顶栏
     // 走 16px 通用烘焙（近景视距，不加描边）。
-    this._bakeUnitLabel = bakeLabel || ((text) => {
+    this._bakeUnitLabel = (text) => {
       const out = renderRichTextBlock(text, {
         maxWidth: 320, scale: 4, style: { fontSize: 22, lineHeight: 28 },
         textStroke: { width: 4.4, color: 'rgba(5, 7, 12, 0.9)' },
       });
       out.texture.anisotropy = Math.min(8, this._smMaxAnisotropy());
       return out;
-    });
+    };
 
-    // 程序化 3D 场景（低多边形 + 灯光 + 氛围粒子锚点），node 单测同样可建
-    this._scene3D = this._sceneDef.build3D ? this._sceneDef.build3D() : null;
-    if (this._scene3D) {
-      this.scene.add(this._scene3D.group);
-      // 雾：远景没入永夜蓝黑但保留墙/窗剪影（相机 (0,30,235) 斜视；立牌材质 fog:false 不受影响）。
-      // 前后排布局后场景纵深拉长（敌排 z≈-50、远墙 z=-80），雾距拉近让远排沉进暗部强化纵深。
-      // PCG 房型配方可自带雾处方（火把章没有体积光 wash 抵消雾，需远推）——有则用之。
-      const fogDef = this._scene3D.recipe?.fog;
-      this.scene.fog = fogDef
-        ? new THREE.Fog(fogDef.color, fogDef.near, fogDef.far)
-        : new THREE.Fog(0x060a14, 165, 310);
-    }
-    // 体积月光 composer（ray marching，场景带投影月光且 renderer 支持 RT 时接管世界 pass；
-    // 单测假 renderer 无 setRenderTarget → null，StageManager 回退直接渲染）
+    // 房型配方层 3D 场景（墙地/道具/灯光 + 氛围粒子锚点），契约见 composeRoom 尾部 return
+    this._scene3D = this._sceneDef.build3D();
+    this.scene.add(this._scene3D.group);
+    // 雾：远景没入永夜蓝黑但保留墙/窗剪影（相机 (0,30,235) 斜视；立牌材质 fog:false 不受影响）。
+    // 前后排布局后场景纵深拉长（敌排 z≈-50、远墙 z=-80），雾距拉近让远排沉进暗部强化纵深。
+    // PCG 房型配方可自带雾处方（火把章没有体积光 wash 抵消雾，需远推）——有则用之。
+    const fogDef = this._scene3D.recipe.fog;
+    this.scene.fog = fogDef
+      ? new THREE.Fog(fogDef.color, fogDef.near, fogDef.far)
+      : new THREE.Fog(0x060a14, 165, 310);
+    // 体积月光 composer（ray marching，场景带投影月光时接管世界 pass）
     const renderer = stageManager._renderer;
-    if (this._scene3D?.moonlight && renderer && typeof renderer.setRenderTarget === 'function') {
+    if (this._scene3D.moonlight) {
       // 混合 deferred 实验路径（?deferred=1）：pass 1 由 deferredShading 接管
-      this._deferred = (typeof location !== 'undefined'
-        && new URLSearchParams(location.search).get('deferred') === '1')
+      this._deferred = new URLSearchParams(location.search).get('deferred') === '1'
         ? createDeferredShading({
           scene: this.scene, roomGroup: this._scene3D.group, moonlight: this._scene3D.moonlight,
         }) : null;
       this._composer = createVolumetricMoonlight({
         light: this._scene3D.moonlight,
-        march: stageManager.getRenderQuality?.(),
+        march: stageManager.getRenderQuality(),
         scenePass: this._deferred,
       });
       this.composeScene = ({ scene, camera }) => this._composer.render(renderer, scene, camera);
       this.composeResize = (w, h) => this._composer.resize(w, h);
-      this.composeResize(stageManager.viewSize.width || 2, stageManager.viewSize.height || 2);
+      this.composeResize(stageManager.viewSize.width, stageManager.viewSize.height);
     }
     // 烧毁覆写的着色器在**入场黑幕期**编好（Boss 房才有转段焚化）：延到用的那一拍
-    // 现场重编译，实测在转段爆发那一帧冻住主线程 715ms（演出中段「跃变」的元凶）。
-    if (this._sceneDef?.id === 'pcg:boss') {
+    // 现场重编译会在转段爆发那一帧冻住主线程（约 715ms，演出中段「跃变」的元凶）。
+    if (this._sceneDef.id === 'pcg:boss') {
       warmCharBurn({ renderer, scene: this.scene, camera: stageManager.camera });
     }
     this._tintScratch = new THREE.Color();
@@ -195,7 +179,7 @@ export class BattleStage {
     // 外倾共同压缩满 10 张所需空间。机制参数（挤开/提拉放大/z 抬升）见 LayoutEngine。
     this.layout.registerContainer('hand', {
       minX: -40.5, maxX: 58.5,        // 横界：满手外缘不压牌库图标（中心 9 不变）
-      baseY: -51.3,                   // 随卡高放大（保持已验收的下潜比例 ≈9% 卡高）
+      baseY: -51.3,                   // 随卡高放大（保持下潜比例 ≈9% 卡高）
       minStep: 13.5, maxStep: 27.3,   // 步长随卡宽 ×1.3（重叠率 ≈52% 可见）
       radius: 95,
       // 总弧角（度）：≤4 张恒 5°（近乎放平），第 4 张起线性增至满手 52°
@@ -205,17 +189,17 @@ export class BattleStage {
     // 咏唱无槽区：咏唱卡住手牌扇形（激活态 = isActivated 边缘流光），与普通卡同布局。
     this.layout.setNamedAnchor('deck', PILE_POSITIONS.deck);
 
-    this.animator = new StageAnimator({ tween });
+    this.animator = new StageAnimator();
     // 手牌/咏唱静息姿态的弹簧跟随层：布局锚点只当目标，逐帧软收敛（见 HandSprings）
     this.springs = new HandSprings({ animator: this.animator });
-    // FX tween（overlay 脉冲等不进注册表、不阻塞队列的小动画）：与 animator 同源可注入
-    this._tweenFactory = tween ?? gsapTween;
+    // FX tween（overlay 脉冲等不进注册表、不阻塞队列的小动画）：与 animator 同一份 gsapTween 工厂
+    this._tweenFactory = gsapTween;
     this.picker = new Picker({ stageManager, bus: this._bus });
     this._sm = stageManager;
 
     // ====== 装配：显示状态与视图登记（DisplayModel / _views / _units / 快照 / 输入态字段） ======
     // 显示状态权威 = run 级 DisplayModel（与共享 sequencer 对等，跨场景存活）；
-    // BattleStage 只是它的战斗视图。此处未注入则自建（单场测试/headless 用）。
+    // BattleStage 只是它的战斗视图。此处未注入则自建（单场调试页与观战页省略）。
     this.model = displayModel ?? new DisplayModel();
     this.model.beginBattle(); // 战斗边界：卡牌面按场清空（模型本身跨场存活）
     // zone 单门：模型每次 zone 迁移（sync 对账与节拍直写）都在此做视图随动
@@ -241,8 +225,7 @@ export class BattleStage {
     this._hoveredCardId = null;
     this._overCardId = null;    // 指针当前压着的卡（整卡或卡面 token 皆算；Shift 详情触发面）
     this._altObj = null;        // 当前处于 Shift 详情态的卡视图（至多一张）
-    this._shiftDown = false;    // Shift 键盘态镜像（生效走 CardObject 通用件；单测直调 setShiftDown）
-    this._dragging = null;     // 免目标卡（targetMode 'none'）旧式拖拽 { id }
+    this._dragging = null;     // 免目标卡（targetMode 'none'）拖拽 { id }
     this._aiming = null;       // 选目标卡（targetMode 'enemy'/'ally'）瞄准中 { id, mode }：卡留手牌，箭头指指针
     this._dragTargetId = null; // 拖牌/瞄准指定的高亮目标（存活敌人）
     // 区域查看器（点牌库图标开）：卡牌画廊——渲染/拾取/悬浮/tooltip 与战斗同一套栈
@@ -257,15 +240,14 @@ export class BattleStage {
     // ====== 装配：粒子与全屏演出（GPU 池 v2 + 飘字组件 / 震荡 / 渐晕 / fx 剧本池 / aura / cast / notify） ======
     // GPU 粒子池 v2（PARTICLE_SYSTEM_V2）：世界空间实例（燃烧火星等常驻联动，经
     // createBurnLink 接 aura recipes 的 gpuEmit）+ UI 空间实例（资源消耗汇聚特效）。
-    // 非 WebGPU 后端返回 null——燃烧联动与汇聚特效静默跳过
     this.particles2World = createParticlePool(stageManager._renderer, { space: 'world', name: 'particles2World' });
-    if (this.particles2World) this.scene.add(this.particles2World.points);
-    this._burnLink = createBurnLink(this.particles2World); // null-safe（池缺位 → null）
+    this.scene.add(this.particles2World.points);
+    this._burnLink = createBurnLink(this.particles2World);
     this.particles2Ui = createParticlePool(stageManager._renderer, { space: 'ui', name: 'particles2Ui' });
-    if (this.particles2Ui) this.uiScene.add(this.particles2Ui.points);
+    this.uiScene.add(this.particles2Ui.points);
     // this.particles = 组合门面（fx/gpu/burstFx.js）：一次性爆发 spawn 落 GPU 池 burst
     // （懒登记 uber 类型）；伤害数字等文本/贴图粒子与剧本 emitter 由 floatFx 承接
-    // （同容器名 points/sprites/spritesUI，场景挂载与既有调用点零改动）
+    // （容器名 points/sprites/spritesUI）
     this.particles = createBurstFacade(this.particles2World, () => this._sm.camera);
     this.scene.add(this.particles.sprites);     // 世界内贴图粒子层（3D 场景演出）
     this.uiScene.add(this.particles.spritesUI); // 读数文本粒子层（前景，恒定屏幕尺寸）
@@ -285,14 +267,14 @@ export class BattleStage {
     // 在途 fx 协程剧本（伤害命中等节拍本体）：dispose 时统一 kill（结构化取消，
     // 防舞台拆除后残段继续改对象）；promise 必达，节拍 finish 链不会断
     this._fxScripts = new Set();
-    // 舞台寿命钩子（fx Phase 5）：剧本的**常驻**效果（场景覆写/余烬/烧痕）挂这里——
+    // 舞台寿命钩子：剧本的**常驻**效果（场景覆写/余烬/烧痕）挂这里——
     // runScript 的 onKill 在正常收尾也会触发，挂它会误收常驻演出；dispose 统一回调
     this._fxDisposeHooks = new Set();
     // 单位常驻 aura（fx/aura.js）：uniqueID → AuraHost。由显示状态 diff 驱动
     // （_syncUnits 里对账），观战端经同一份 state sync 自动一致
     this._unitAuras = new Map();
     // 命名寻址注册表（fx/cast.js）：剧本/相机经名字拿句柄。战斗内登记
-    // unit:<uniqueID> 与 role:player；anchor/light 由场景层登记（Phase 3+）
+    // unit:<uniqueID> 与 role:player。
     this._cast = new Cast();
     // 咏唱场景演出（fx/chantSceneFx.js）：激活咏唱把战场推向体系氛围（火系 =
     // 暖调+余烬+息旋涡壳；体修 = 贴身气流粒子环绕）。快照对账驱动（isActivated），
@@ -308,39 +290,37 @@ export class BattleStage {
       enemyIds: () => (this._snapshot?.enemies ?? []).map((e) => e.uniqueID),
     });
     // 投射物抵达追踪（fx/spells/projectileTrack.js）：施术拍登记、伤害拍 await
-    // 真实抵达（CPU 权威，取代 impactDelayMs 猜测）
+    // 真实抵达（CPU 权威）
     this._projectiles = createProjectileTracker();
     // PCG 道具被动响应（fx/notify.js）：带 behaviors 的场景件登记为 prop:<name>，
     // 重击等事件经 notify 单向分发（fire-and-forget，不进节拍、不读回值）
     this._notifyHub = createNotifyHub({ cast: this._cast });
     this.notify = this._notifyHub.notify;
-    for (const n of this._scene3D?.notifiables ?? []) {
+    for (const n of this._scene3D.notifiables) {
       this._cast.register(`prop:${n.name}`, n);
     }
     // 场景交互世界接线：燃烧世界接世界粒子池（sceneFire 类型 + 提案清零尾钩子）
-    if (this._scene3D?.combust) this._scene3D.combust.bindPool(this.particles2World);
+    this._scene3D.combust.bindPool(this.particles2World);
     // 场景布光登记（Boss 剧本光照覆写寻址用）：light:hemi / light:dir<i> / light:point<i>
     // + light:root（lighting 门面本体）+ light:mood（氛围乘子句柄——强度唯一落笔点是
     // lighting.update，剧本调光强必须推 mood，直推 light.intensity 会被每帧覆盖）。
     // 灯位语义由 lighting.js 预设决定，这里只按类型枚举
     {
-      const lg = this._scene3D?.lighting;
-      if (lg?.group) {
-        this._cast.register('light:root', lg);
-        if (lg.mood) this._cast.register('light:mood', lg.mood);
-        let di = 0, pi = 0;
-        for (const l of lg.group.children) {
-          if (l.isHemisphereLight) this._cast.register('light:hemi', l);
-          else if (l.isDirectionalLight) this._cast.register(`light:dir${di++}`, l);
-          else if (l.isPointLight) this._cast.register(`light:point${pi++}`, l);
-        }
+      const lg = this._scene3D.lighting;
+      this._cast.register('light:root', lg);
+      this._cast.register('light:mood', lg.mood);
+      let di = 0, pi = 0;
+      for (const l of lg.group.children) {
+        if (l.isHemisphereLight) this._cast.register('light:hemi', l);
+        else if (l.isDirectionalLight) this._cast.register(`light:dir${di++}`, l);
+        else if (l.isPointLight) this._cast.register(`light:point${pi++}`, l);
       }
     }
 
     // Boss 演出光池（light:fx0 / light:fx1 / light:fx2）：**入场即挂在场景里、强度 0**。
     // 为什么必须是池：演出中途 new PointLight + add = 前向渲染器重编译全部受光材质
-    // （PCG 房实测 1.2s 主线程长任务，画面冻住、收尾弹栈的机位硬切全部被吞进冻结里
-    // ——09-24「卡达斯转段相机跃变」的根因）。剧本一律 `cast.get('light:fxN')` 借灯，
+    // （PCG 房 1.2s 量级的主线程长任务，画面冻住、收尾弹栈的机位硬切全部被吞进冻结里
+    // ——转段相机跃变的根因）。剧本一律 `cast.get('light:fxN')` 借灯，
     // 只推强度/换色/挪位（重挂到单位不改变场景灯数，不触发重编译）。
     // fx0 = 常驻 Boss 灯；fx1 = 瞬态 punch/枪口频闪；fx2 = 飞行投射物携灯。
     this._fxLightPool = [];
@@ -440,9 +420,9 @@ export class BattleStage {
     this._buttonSigs = {};
     this._btnData = {};   // 每个按钮最近一次的数据（悬停态变化时据此重烘）
     this._btnHover = {};  // 每个按钮的悬停态（直接挂舞台的按钮需要自己喂）
-    // 弃牌模式（D3 一键全弃：点弃牌按钮进入 = 全选所有手牌，
+    // 弃牌模式（一键全弃：点弃牌按钮进入 = 全选所有手牌，
     // 主按钮变「弃掉全部N张」作确认步（兼误触防护）；阶梯费照旧付一次。
-    // 诅咒/状态卡的卡手设计靠这条流程重新生效）
+    // 诅咒/状态卡的卡手设计靠这条流程生效）
     this._dumpMode = false;
     this._dumpSel = new Set();
     this._cardPreview = null; // 卡面预览目标 { cardId, targetId }（拖牌/瞄准掠过敌人，见 sync.js）
@@ -472,7 +452,7 @@ export class BattleStage {
     // （后端其实是同步结算完的，只是在放动画），点完立刻上灰，直到**下一回合开始**的
     // 快照落定才解锁——避免"动画没放完就点不动按钮，只能干等"。
     // 这枚标记同时是**手牌交互锁**——点击之后到下一回合快照落定之前，
-    // 整手压灰、打牌/换卡全部关闭（后端早已推进到下一回合的 WAIT，不锁就能"抢着"打出
+    // 整手压灰、打牌/弃牌全部关闭（后端早已推进到下一回合的 WAIT，不锁就能"抢着"打出
     // 下一回合的牌：结算没错，但画面还在放上一回合的动画，纯误操作）。
     this._endTurnRequested = false;
     this._endTurnLockKey = null; // 点击那一快照的回合 key（'player:N'）；解锁只认**新的玩家回合**
@@ -483,8 +463,8 @@ export class BattleStage {
     this.uiScene.add(this._arrow);
 
     // 玩家状态栏（左下角，概念图语言）：骑士徽章 + 魏启晶粒 + AP 金币；
-    // _resources 引用不变（reconcile/tick/测试均照旧），只是父级从 uiScene 换成状态栏
-    this._statusBar = new PlayerStatusObject({ bakeLabel: this._bakeLabel, unitArt: this._unitArt });
+    // _resources = AP 金币与魏启晶粒的引用（reconcile/tick/测试照此取用），父级是状态栏而不是 uiScene
+    this._statusBar = new PlayerStatusObject({ unitArt: this._unitArt });
     this._statusBar.position.set(PLAYER_STATUS_POS.x, PLAYER_STATUS_POS.y, PLAYER_STATUS_POS.z);
     this.uiScene.add(this._statusBar);
     // 顶端居中资源行（金币数值 + 遗物槽；与地图层同物同位，runController 喂值）
@@ -492,7 +472,7 @@ export class BattleStage {
     this._topBar.attachDeckChip(this._deckChip);
     this.uiScene.add(this._topBar);
     this._resources = { ap: this._statusBar.apCoin, mana: this._statusBar.manaCrystal };
-    // 资源消耗汇聚特效（fx/gpu/resourceDrainFx.js；池缺位时 null，调用点静默跳过）。
+    // 资源消耗汇聚特效（fx/gpu/resourceDrainFx.js）。
     // host = 光珠宿主：uiScene 挂面片 + 舞台寿命剧本口（节拍由光珠真到达驱动）
     this._drainFx = createResourceDrainFx(this.particles2Ui, {
       manaPos: () => this._resources.mana.getWorldPosition(new THREE.Vector3()),
@@ -505,7 +485,7 @@ export class BattleStage {
 
     // ====== 装配：总线订阅与键盘（frontendBus 全量节拍 / 素材回调 / Shift 监听，dispose 统一摘除） ======
     // mitt 的 on() 不返回退订函数——必须自持 handler 引用走 off()。
-    // （旧写法把 on() 返回值当 off 用，实际是 undefined：'*' 监听跨场泄漏，
+    // （把 on() 返回值当 off 用实际是 undefined：'*' 监听跨场泄漏，
     //   幽灵舞台继续处理节拍并污染共享 DisplayModel → 下一场"白卡"）
     const onBus = (bus, type, handler) => {
       bus.on(type, handler);
@@ -516,8 +496,8 @@ export class BattleStage {
       onBus(this._bus, EventNames.CARD_HOVER, ({ uniqueID }) => this._setHoveredCard(uniqueID)),
       onBus(this._bus, EventNames.CARD_LEAVE, () => this._setHoveredCard(null)),
       // 共享素材缓存的加载完成订阅（到图补挂/重烘）：与总线退订同律，dispose 一并摘除
-      this._artCache?.addOnLoad(() => this._rebakeCardFaces()),
-      this._unitArt?.addOnLoad(() => {
+      this._artCache.addOnLoad(() => this._rebakeCardFaces()),
+      this._unitArt.addOnLoad(() => {
         this._applyUnitArt();
         this._rebakeCardFaces(); // 魏启水晶等舞台素材到图后，卡面开销徽章补真图
       }),
@@ -527,7 +507,7 @@ export class BattleStage {
 
   // ========== reconcile：显示状态快照 → 场景对象 ==========
 
-  // 焚烧帧驱动（onTick / 测试手动泵）：推进所有燃烧中的卡至燃尽
+  // 焚烧帧驱动（onTick）：推进所有燃烧中的卡至燃尽
   _updateBurning(dt) {
     for (const object of this._burning) object.updateBurn(dt);
   }
@@ -558,8 +538,6 @@ export class BattleStage {
   }
 
   get panel() { return this._panel; }
-  /** 面板按钮可用性查询（与 MapStage 同名：测试/宿主可读）。 */
-  _buttonActionsOf(id) { return this._panel?._buttonActions?.get(id) ?? null; }
 
   _removePanel() {
     // 面板收起 = 全屏选卡界面也不该留在屏幕上；**只 close 不 dispose**（实例复用，
@@ -575,7 +553,7 @@ export class BattleStage {
   _setDumpMode(on) {
     if (this._dumpMode === on || !this._snapshot) return;
     this._dumpMode = on;
-    // D3 一键全弃：进模式即全选当前手牌——主按钮的「弃掉全部N张」
+    // 一键全弃：进模式即全选当前手牌——主按钮的「弃掉全部N张」
     // 是确认步（误触防护）；窗口中途手牌变动由快照对账摘除（见 syncSnapshot）。
     // 只选自由牌（激活咏唱不可弃）；迷你卡照常入选——迷你只管手牌
     // 计数（计 0 张容量），与弃牌无关（两者解耦）
@@ -590,7 +568,7 @@ export class BattleStage {
 
   // 立牌纹理补挂：缓存命中才设置，未命中等共享缓存订阅回调统一补
   _applyUnitArtTo(obj) {
-    const img = this._unitArt?.get(obj._defId, obj.side, obj.artVariant);
+    const img = this._unitArt.get(obj._defId, obj.side, obj.artVariant);
     if (img && !obj.hasArt) obj.setArt(img);
   }
 
@@ -631,9 +609,9 @@ export class BattleStage {
   // 状态栏头像补挂：骑士用专用徽章头像（knight_avatar.png，概念图圆形肖像）；
   // 瑞米用专用圆像（remi_avatar.png，素材已预翻转）。缓存未命中等 onLoad 统一补
   _applyAvatar() {
-    const knight = this._unitArt?.getFile('knight_avatar.png');
+    const knight = this._unitArt.getFile('knight_avatar.png');
     if (knight) this._statusBar.setAvatar(knight, { crop: 'full', mirror: true }); // 近方肖像整图入圆，朝向对齐概念图
-    const remi = this._unitArt?.getFile('remi_avatar.png');
+    const remi = this._unitArt.getFile('remi_avatar.png');
     if (remi) this._statusBar.setRemiAvatar(remi);
   }
 
@@ -645,20 +623,17 @@ export class BattleStage {
    * 战场就绪信号（幕间黑幕预载用）：共享缓存在途加载（含预取尚未落定的）全部
    * 落定 + 至少渲染两帧（首帧渲染触发着色器编译与纹理上传——揭幕后不再有编译
    * 卡顿），带超时兜底。前提：调用前已 applyProjection 建好视图（否则缓存无在途
-   * 加载，本信号空转立即兑现）。node/假 renderer 环境（无 document/rAF）立即兑现。
-   * @param {object} options  timeoutMs: 超时兜底（默认 2500）
+   * 加载，本信号空转立即兑现）。
    */
-  whenReady({ timeoutMs = 2500 } = {}) {
+  whenReady() {
     const arts = Promise.all([
-      this._unitArt?.whenIdle() ?? Promise.resolve(),
-      this._artCache?.whenIdle() ?? Promise.resolve(),
+      this._unitArt.whenIdle(),
+      this._artCache.whenIdle(),
     ]);
-    const frames = (typeof requestAnimationFrame === 'function')
-      ? new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-      : Promise.resolve();
+    const frames = new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     return Promise.race([
       Promise.all([arts, frames]),
-      new Promise(resolve => setTimeout(resolve, timeoutMs)),
+      new Promise(resolve => setTimeout(resolve, 2500)),
     ]);
   }
 
@@ -675,8 +650,8 @@ export class BattleStage {
       request,
       ids,
       mode: request.source === 'hand' ? 'hand' : 'instantiate',
-      min: request.min ?? request.count ?? 1,
-      max: request.max ?? request.count ?? 1,
+      min: request.min ?? 1,
+      max: request.max ?? 1,
       selection: [],
       temp: new Map(), // pickerId -> { object, uniqueID }
     };
@@ -709,9 +684,9 @@ export class BattleStage {
       this._buttons.swap.position.z = 35;
       const anchors = this._pickAnchors(ids.length);
       // 标题口径（去冗余——不写卡名+效果复述，一行道出数量）：
-      // 「选择 N 张卡牌」（min=max）/「选择 N 到 M 张卡牌」（区间）。request.reason 被
-      // 此口径取代——逐卡手写文案（「攻杀控火术：发现一张控火术」）是 UI 文字冗余。
-      if (typeof document !== 'undefined' && anchors.length) {
+      // 「选择 N 张卡牌」（min=max）/「选择 N 到 M 张卡牌」（区间）。不用 request.reason——
+      // 逐卡手写文案（「攻杀控火术：发现一张控火术」）是 UI 文字冗余。
+      if (anchors.length) {
         const lo = pick.min, hi = pick.max;
         const title = lo === hi ? `选择 ${lo} 张卡牌` : `选择 ${lo} 到 ${hi} 张卡牌`;
         const t = bakeBoldText(title, { fontPx: 17, tint: '#f2f2f2' });
@@ -742,7 +717,7 @@ export class BattleStage {
         this.picker.addPickable(pickerId, obj, { kind: 'card', cardObject: obj, space: 'ui' });
         pick.temp.set(pickerId, { object: obj, uniqueID: uid, baseY: a.y, baseScale: a.scale ?? PICK_SCALE });
       });
-    } else if (typeof document !== 'undefined') {
+    } else {
       // 手牌多选覆盖层（候选 = 手牌扇自身，无候选阵）：提示悬在手牌扇上方——
       // z 40 盖过悬浮抬升的手牌（静息 ≤15 / 抬升 ≤36），不与 instantiate 分支共用锚点
       // 结算中的发动卡（held 展示位 z=60）同样压到候选网格（z=30）之下——打出的卡
@@ -762,7 +737,7 @@ export class BattleStage {
         new THREE.MeshBasicMaterial({ map: t.texture, transparent: true, depthWrite: false, depthTest: false, fog: false }),
       );
       hint.name = 'pickHint';
-      // y：候选网格最顶行上缘（yTop≈8 + 半卡高≈7）再留空——低会与卡阵叠字（glm 实测）
+      // y：候选网格最顶行上缘（yTop≈8 + 半卡高≈7）再留空——低会与卡阵叠字
       hint.position.set(0, 30, 40);
       hint.renderOrder = 50;
       this.uiScene.add(hint);
@@ -805,7 +780,7 @@ export class BattleStage {
    *  ⚠ 锚点必须带 z（=30，候选层深度，在遮罩 28 之上）与 rotation（=0）——手牌模式
    *  覆盖层的弹簧目标也吃这份锚点，而 HandSprings 驱动 x/y/z/scale/rotation 五通道：
    *  缺 z 或 rotation 会把 position.z / rotation.z 写成 undefined → 矩阵 NaN →
-   *  射线拾取全灭（万变拳 S 阶实测病根；手牌多选覆盖层的历史潜伏 bug）。 */
+   *  射线拾取全灭。 */
   _pickAnchors(count) {
     const scale = count > 18 ? 0.42 : (count > 10 ? 0.52 : PICK_SCALE);
     const cols = Math.min(count > 10 ? 8 : 5, Math.max(1, count));
@@ -882,8 +857,7 @@ export class BattleStage {
         this._entering.delete(id);
         const anchor = this.layout.getAnchor(id);
         if (anchor) {
-          // 守卫（onStage.has）已保证 id ∈ orderedHand（onStage 由它构建且不再变更）——
-          // 旧三元式的 orderedChant 支不可达（且该名全库无定义，可达即抛错），已删。
+          // 守卫（onStage.has）已保证 id ∈ orderedHand（onStage 由它构建且不再变更）。
           const idx = orderedHand.indexOf(id);
           this._cardFlight(id, anchor, {
             fade: 'in',
@@ -896,7 +870,7 @@ export class BattleStage {
         }
       }
       if (!onStage.has(id)) continue; // 牌库/坟堆/停留位：无视觉态管理
-      // 视觉态优先级：瞄准中（高亮）> 结算期选卡（候选高亮/其余压灰）> 换卡模式（可换手牌高亮）
+      // 视觉态优先级：瞄准中（高亮）> 结算期选卡（候选高亮/其余压灰）> 弃牌模式（选中态由将弃红框表达）
       // > 手牌可发动性（不可发动淡灰白）> normal
       const pending = proj.pendingInput?.request;
       if (this._pick) {
@@ -911,11 +885,11 @@ export class BattleStage {
       } else if (pending?.candidates) {
         view.setVisualState(pending.candidates.includes(id) ? 'highlighted' : 'disabled');
       } else if (this._dumpMode && zone === 'hand') {
-        // 弃牌模式（D3 一键全弃）：选中态由将弃红框表达（doom 标记），C0 不再提暖——
+        // 弃牌模式（一键全弃）：选中态由将弃红框表达（doom 标记），C0 不提暖——
         // 提暖（亮）与「要离开了」（沉）语义相冲
         view.setVisualState('normal');
       } else if (this._endTurnRequested && zone === 'hand') {
-        // 回合过渡锁（点了结束回合、下一回合快照未落）：整手压灰——锁定期打牌/换卡全关
+        // 回合过渡锁（点了结束回合、下一回合快照未落）：整手压灰——锁定期打牌/弃牌全关
         // （放在结算期分支之后：应答输入的候选高亮不受锁影响）
         view.setVisualState('disabled');
       } else if (zone === 'hand' && !pending) {
@@ -925,7 +899,7 @@ export class BattleStage {
       }
     }
     // 选卡覆盖层的临时候选（instantiate 模式不在 _views）：选中态 = C0 高亮 + **放大
-    // 抬升**（高亮单独太弱——均亮只 +11/255，像素差分实测读不出「哪张被选了」）；
+    // 抬升**（高亮单独太弱——均亮只 +11/255，读不出「哪张被选了」）；
     // 基准（baseY/baseScale）在 _openPick 建卡时记账，取消选中回基准
     if (this._pick) {
       for (const e of this._pick.temp.values()) {
@@ -978,12 +952,10 @@ export class BattleStage {
   // 单位世界坐标（含偏移）→ UI 世界坐标：伤害/治疗读数文本走 uiScene 前景层
   // （恒定屏幕尺寸、不被场景遮挡）。桥接路径：世界相机投影到屏幕像素 →
   // UI 相机反投影到 z=70 平面（spawnText 缺省 z=70，恰落在该平面上，无深度差）。
-  // 单测 StageManager 无视口尺寸（viewWidth=0）时退化为世界坐标直用，保数值有限。
   _unitToUI(unit, dx = 0, dy = 0) {
     const sm = this._sm;
     const wx = unit.position.x + dx;
     const wy = unit.position.y + dy;
-    if (!sm.viewSize.width) return { x: wx, y: wy };
     const px = sm.worldToScreen(wx, wy, unit.position.z, sm.camera);
     return sm.screenToWorld(px.x, px.y, 70, sm.uiCamera);
   }
@@ -991,8 +963,7 @@ export class BattleStage {
   // 通用剧本节拍（fx 架构 ANIM_SCRIPT 闸口）：core 只报「剧本 id + 标量参数」，
   // 内容全在 fx/scripts/ 注册表。默认阻塞节拍——剧本跑完才 finish；剧本可提前调
   // releaseBeat() 放行（起手演出半途 → 后续命中拍先入队并行播，剧本余段继续，
-  // 扫射/飞行类演出用）。未知 id 静默回落收拍（观战端/旧档遇到新剧本 id 不炸队列，
-  // 铁律同 hitFx 注册表）。
+  // 扫射/飞行类演出用）。未知 id 静默回落收拍（观战端/旧档遇到新剧本 id 不炸队列）。
   _scriptBeat(payload, finish) {
     const fn = getScript(payload?.script);
     if (!fn) {
@@ -1033,7 +1004,7 @@ export class BattleStage {
       shake: this.shake,
       vignette: this._vignette,
       camera: this._sm.cameraDirector,
-      renderCamera: this._sm?.camera ?? null,   // 真渲染相机（世界空间雷电面片朝向）
+      renderCamera: this._sm.camera,   // 真渲染相机（世界空间雷电面片朝向）
       notify: this.notify,
       onStageDispose: (fn) => this.onFxDispose(fn),
       runScript: (body) => this._fxRunScript(body),
@@ -1046,7 +1017,7 @@ export class BattleStage {
   onFxDispose(fn) { this._fxDisposeHooks.add(fn); return () => this._fxDisposeHooks.delete(fn); }
 
   // 舞台寿命剧本：常驻渐升/常驻演出的锚——与节拍同池追踪（dispose 统一 kill），
-  // 但寿命独立：节拍剧本收尾不会连带杀它（ctx.spawn 会，pyroP2 曾因此冻结渐升）。
+  // 但寿命独立：节拍剧本收尾不会连带杀它（ctx.spawn 会）。
   _fxRunScript(body) {
     const h = runScript(body, { animator: this.animator });
     this._fxScripts.add(h);
@@ -1063,8 +1034,6 @@ export class BattleStage {
       .find(u => u.uniqueID === unitId)?.shield ?? 0;
   }
 
-  // 牌面脉冲（non-blocking FX）：overlay 发光片从放大缩回原位后隐藏，不进注册表、不占队列
-  /** 手牌压力提示（抽不下 / 咏唱发动被挡）：整手牌红脉冲 + 骑士头顶文字。 */
   /**
    * 让某单位冒一个**对话/思索泡泡**（通用接口：位置 + 文本 + 持续时间 + 类型）。
    * 位置由单位锚定（头顶自动跟随），文本纯文本（自动折行，不做富文本）。
@@ -1099,6 +1068,7 @@ export class BattleStage {
     this.say(proj.player.uniqueID, { text, kind: 'thought', duration: 2.8, tint: 0xe8ecfa });
   }
 
+  // 牌面脉冲（non-blocking FX）：overlay 发光片从放大缩回原位后隐藏，不进注册表、不占队列
   _pulseCard(id, color, opts = {}) {
     this._views.get(id)?.fx.pulse({ color, ...opts }); // 特效层时间线，回程由每帧 updateFx 推进
   }
@@ -1246,9 +1216,7 @@ export class BattleStage {
   // ========== 指针输入（调用方传屏幕像素坐标） ==========
 
   _bakeButtonFace(data) {
-    // 浏览器：圆角风格化按钮（10px/wu ↔ 15x6 世界，与牌面同约定）；
-    // 单测注入的 fake bakeLabel 直接透传
-    if (typeof document === 'undefined') return this._bakeLabel(data.label);
+    // 按钮牌面（10px/wu ↔ 15x6 世界，与牌面同约定）
     return bakeButtonFace(data, { width: BUTTON_SIZE.w * 10, height: BUTTON_SIZE.h * 10, scale: 3 });
   }
 
@@ -1300,9 +1268,9 @@ export class BattleStage {
     this._pickerKit.rebakeCards();
   }
 
-  // 渲染端支持的最大各向异性（假 renderer/无 WebGL 环境回退 1）
+  // 渲染端支持的最大各向异性
   _smMaxAnisotropy() {
-    return this._sm?._renderer?.capabilities?.getMaxAnisotropy?.() ?? 1;
+    return this._sm._renderer.getMaxAnisotropy();
   }
 
   dispose() {
@@ -1325,7 +1293,7 @@ export class BattleStage {
     this.animator.cancelAll();
     for (const obj of this._units.values()) obj.dispose();
     this._units.clear();
-    for (const pile of Object.values(this._piles ?? {})) pile?.dispose?.();
+    for (const pile of Object.values(this._piles)) pile.dispose();
     this._piles = {};
     for (const btn of Object.values(this._buttons ?? {})) btn.dispose();
     this._buttons = {};

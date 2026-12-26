@@ -1,6 +1,6 @@
 // 立式火把（CATALOG2 编号 36）：「落地铁杆+油盘+单焰」——照明类 prop/floor（metal 杆盘 + unlit 油面火苗 双族）。
 // 原点=底面中心（y=0 落地），全高约 8（占地小、竖向高件）。
-// 布光职责：tags 声明 lightSource/fire 即「这里有火」——不私设 PointLight（CATALOG §6 横切约定）；
+// 布光职责：tags 声明 lightSource/fire 即「这里有火」——不私设 PointLight；
 // 火苗用 unlit 冷白双锥（外锥压暗+内芯微降，同 wallTorch/candleStand/brazierFire 语言）。
 // 变体走 build(opts)：杆高 poleH/燃灭 lit/焰高 flameH。
 

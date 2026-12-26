@@ -32,3 +32,20 @@ export function createRng(seed = 1) {
     setState(s) { a = s >>> 0; },
   };
 }
+
+/**
+ * 加权抽取：entries = [[值, 权重], ...]，按权重和归一后取随机落点所在的条目，返回该条目。
+ * 权重和 ≤ 0 → 返回 null 且不消耗 rng（回落由调用方决定）。
+ * inclusive：落点扣完某条权重后恰为 0 时算不算命中该条（调用点各自的边界口径，默认不算）。
+ */
+export function weightedPick(entries, rng, { inclusive = false } = {}) {
+  let total = 0;
+  for (const [, w] of entries) total += w;
+  if (total <= 0) return null;
+  let roll = rng.next() * total;
+  for (const entry of entries) {
+    roll -= entry[1];
+    if (inclusive ? roll <= 0 : roll < 0) return entry;
+  }
+  return entries[entries.length - 1];
+}

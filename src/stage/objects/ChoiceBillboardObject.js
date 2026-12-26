@@ -1,12 +1,11 @@
 // ChoiceBillboardObject：休息房里"几件东西摆在机器前、点选其一"的通用演出件
-// （通用化自 GiftChoiceObject：老虎机离房安慰奖「可乐 / 鸡腿」二选一 → 银行机恶魔 roll
-// 「三个词条」三选一，两个使用者共用同一份"色块 billboard + 点选 + 飞出"的骨架）。
+// （老虎机离房安慰奖「可乐 / 鸡腿」二选一在用："色块 billboard + 点选 + 飞出"的骨架）。
 //
 // 规格：一件 = 色块 billboard（`tint`）+ 边框 + 名称（白字黑边，印在色块上）+ 可选的副标题
 // （如恶魔词条的「黑色级」）；整组面向相机（billboard，每帧对齐）、轻微浮动与自转；
 // hover 抬起放大；选中后：选中件轻沉淡出、其余缩没，播完回调宿主。
 //
-// 美术未到位 → 纯色块占位（先占位纯色块）。结算与获得物特写都在宿主侧。
+// 美术未到位 → 纯色块占位。结算与获得物特写都在宿主侧。
 
 import * as THREE from 'three';
 import { P, shade } from '../scenes/kit/index.js';
@@ -50,33 +49,31 @@ export class ChoiceBillboardObject extends THREE.Group {
       // ③ 名称（白字黑边，与操纵条同一口径）+ 可选副标题
       // ⚠ 名字长度不定（「可乐」两字 vs「浑浑噩噩」四字），固定缩放会让长名字溢出卡片
       //   甚至盖到隔壁卡上——按卡片宽度**自动收缩放**（等比，居中不变形）
-      if (typeof document !== 'undefined') {
-        const inner = size * 0.88;   // 卡片可用宽度（留边）
-        const fit = (baked, baseScale, capH) => Math.min(
-          baseScale,
-          inner / Math.max(0.001, baked.width / 10),
-          (size * capH) / Math.max(0.001, baked.height / 10),
+      const inner = size * 0.88;   // 卡片可用宽度（留边）
+      const fit = (baked, baseScale, capH) => Math.min(
+        baseScale,
+        inner / Math.max(0.001, baked.width / 10),
+        (size * capH) / Math.max(0.001, baked.height / 10),
+      );
+      const label = bakeBoldText(it.name ?? '', { fontPx: 64, tint: '#ffffff', stroke: 'rgba(0,0,0,0.95)' });
+      const text = new THREE.Mesh(
+        new THREE.PlaneGeometry(label.width / 10, label.height / 10),
+        new THREE.MeshBasicMaterial({ map: label.texture, transparent: true }),
+      );
+      // ⚠ 烘 64px 再**缩到 ~0.22**（不是把烘焙逻辑像素直接当世界尺寸：那样 44px 的字
+      // 有 4.4wu 高，比货块还大，整块屏被字糊住）
+      text.scale.setScalar(fit(label, 0.22, 0.34));
+      text.position.set(0, size * (it.sub ? 0.06 : -0.06), 0.01);
+      g.add(text);
+      if (it.sub) {
+        const sub = bakeBoldText(it.sub, { fontPx: 44, tint: '#ffe6ad', stroke: 'rgba(0,0,0,0.95)' });
+        const subMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(sub.width / 10, sub.height / 10),
+          new THREE.MeshBasicMaterial({ map: sub.texture, transparent: true }),
         );
-        const label = bakeBoldText(it.name ?? '', { fontPx: 64, tint: '#ffffff', stroke: 'rgba(0,0,0,0.95)' });
-        const text = new THREE.Mesh(
-          new THREE.PlaneGeometry(label.width / 10, label.height / 10),
-          new THREE.MeshBasicMaterial({ map: label.texture, transparent: true }),
-        );
-        // ⚠ 烘 64px 再**缩到 ~0.22**（不是把烘焙逻辑像素直接当世界尺寸：那样 44px 的字
-        // 有 4.4wu 高，比货块还大，整块屏被字糊住）
-        text.scale.setScalar(fit(label, 0.22, 0.34));
-        text.position.set(0, size * (it.sub ? 0.06 : -0.06), 0.01);
-        g.add(text);
-        if (it.sub) {
-          const sub = bakeBoldText(it.sub, { fontPx: 44, tint: '#ffe6ad', stroke: 'rgba(0,0,0,0.95)' });
-          const subMesh = new THREE.Mesh(
-            new THREE.PlaneGeometry(sub.width / 10, sub.height / 10),
-            new THREE.MeshBasicMaterial({ map: sub.texture, transparent: true }),
-          );
-          subMesh.scale.setScalar(fit(sub, 0.15, 0.24));
-          subMesh.position.set(0, -size * 0.2, 0.01);
-          g.add(subMesh);
-        }
+        subMesh.scale.setScalar(fit(sub, 0.15, 0.24));
+        subMesh.position.set(0, -size * 0.2, 0.01);
+        g.add(subMesh);
       }
       g.userData.item = it;
       g.userData.block = block;

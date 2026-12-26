@@ -1,6 +1,5 @@
 // TextBlockObject：一行/一块文本的 Three 面片（UI pass 空间）。
-// 烘焙器注入（与 MapStage 的 bakeLabel 同一契约：text → {texture,width,height}），
-// node 无 document 时退化为 1x1 占位——面板对象因此可在 headless 下构造（契约测试前提）。
+// 烘焙器可注入（text → {texture,width,height}），缺省 bakeAutoLine。
 //
 // 坐标：纹理 width/height 是**逻辑像素**，按全局 10px/世界单位 约定换算（textBakers 同律）。
 // 锚点：默认左对齐到 (x, y)（面板的行流布局用左锚最省心）。
@@ -73,15 +72,7 @@ export class TextBlockObject extends THREE.Mesh {
   }
 }
 
-// 缺省烘焙：浏览器走 bakeAutoLine（**含 markup 的行走富文本**——/card{} /named{} 渲染成
-// 图标 + 特征色名称，不再原样印出 markup；纯文本行与 bakeBoldText 同观感）；
-// node 无 document 退化为纯尺寸占位（不产 canvas）。
+// 缺省烘焙：bakeAutoLine。
 function defaultBakeText(text, { fontPx = 16, tint = '#ffffff' } = {}) {
-  if (typeof document === 'undefined') {
-    const texture = new THREE.Texture();
-    texture.needsUpdate = true;
-    // 占位尺寸按字符数粗估，保证 headless 下布局有合理非零值
-    return { texture, width: Math.max(1, fontPx * 0.7 * String(text).length), height: fontPx * 1.4 };
-  }
   return bakeAutoLine(text, { fontPx, tint });
 }

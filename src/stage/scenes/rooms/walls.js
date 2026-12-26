@@ -2,28 +2,29 @@
 // 纯 kit 图元（顶点色管线），与道具同一 mergeStatic 合批口径；
 // 立面装饰（wallStructure/wallDecor 道具挂墙）由 composeRoom 的 L2 摆放器在墙身之上进行。
 //
-// 几何约束继承 STAGE_DESIGN 三铁律 + dungeon3D 调试实录：
+// 房间几何常量（墙厚/墙顶/左墙/背墙/地板范围/地板高度）定义在本文件顶部，配方层各模块由此取用。
+//
+// 几何约束（STAGE_DESIGN 三铁律）：
 //   墙厚 12（> 2 个 shadow texel，防 PCF 漏光）、墙顶 +460（遮蔽越顶亮楔，体积光不糊）、
-//   左墙 z∈[-115,125]（堵月光侧漏）。窗洞为矩形洞 + 尖拱石框视觉收尖（dungeon3D 手法）。
+//   左墙 z∈[-115,125]（堵月光侧漏）。窗洞为矩形洞 + 尖拱石框视觉收尖。
 
 import * as THREE from 'three';
 import { P, K, shade, createRng, materialOf, paint } from '../kit/index.js';
-import { FLOOR_Y } from '../dungeon3D.js';
-import { generateWallSkin, buildWallSkin, SKIN_TOP, SKIN_CAVITY } from './wallSkin.js';
+import { generateWallSkin, buildWallSkin, SKIN_TOP } from './wallSkin.js';
 
+export const FLOOR_Y = -30;                // 水平地板高度（世界坐标）：单位站位/摆件/牌桌 UI 都以此为地面参照
 export const WALL_TH = 12;                 // 墙厚铁律
-export const WALL_TOP_Y = FLOOR_Y + 460;   // 墙顶铁律：高出画
+const WALL_TOP_Y = FLOOR_Y + 460;   // 墙顶铁律：高出画
 export const LEFT_WALL_X = -95;            // 左墙（月光墙）中心 x
 export const BACK_WALL_Z = -80;            // 背墙（敌人身后）内侧面 z
 export const FLOOR_X0 = LEFT_WALL_X + WALL_TH / 2; // -89：地板左缘 = 左墙内侧面
 export const FLOOR_X1 = 140;               // 地板右缘（伸出画外）
 export const FLOOR_Z0 = BACK_WALL_Z;       // 地板远端 = 背墙
 export const FLOOR_Z1 = 105;               // 地板近端（伸出画面底缘）
-export const WALL_Z0 = -115;               // 左墙 z 覆盖铁律
-export const WALL_Z1 = 125;
+const WALL_Z0 = -115;                // 左墙 z 覆盖铁律
+const WALL_Z1 = 125;
 
-// 尖拱轮廓（哥特窗/门）：底部矩形 + 两侧二次曲线收尖。原点在底部中心（复制自 dungeon3D
-// 的私有实现——老场景不回迁，此处为配方层独立拷贝）。
+// 尖拱轮廓（哥特窗/门）：底部矩形 + 两侧二次曲线收尖。原点在底部中心。
 function pointedArch(w, h) {
   const springY = h * 0.55;
   const s = new THREE.Shape();
@@ -125,7 +126,7 @@ function segmentsAroundOpenings(u0, u1, y0, yTop, openings) {
   return segs;
 }
 
-// 砖面补丁：一片逐砖抖动的错缝砖（dungeon3D 手法，顶点色路径重建）。
+// 砖面补丁：一片逐砖抖动的错缝砖（顶点色路径）。
 function brickPatch(rng, axis, fixed, x0, y0, cols, rows) {
   const g = new THREE.Group();
   for (let r = 0; r < rows; r++) {
@@ -142,7 +143,7 @@ function brickPatch(rng, axis, fixed, x0, y0, cols, rows) {
   return g;
 }
 
-// ---- 墙面大起伏处方（反馈：三面光板 + 小挂件太无趣）----
+// ---- 墙面大起伏处方 ----
 // 扶壁肋（沿墙每 20~28 一根全高肋，rng 断残）+ 双腰线檐口（洞口处分段避让）：
 // 纯 kit 图元程序化生成，与墙身同批合批（每墙十几个 box，零负担），
 // 保证无论立面道具 roll 如何，墙面自带纵向节奏与凸出阴影。
@@ -173,7 +174,7 @@ function wallRelief(rng, axis, face, u0, u1, openings) {
   // 墙裙：贴地横带（压暗、出挑），把墙面从地板里"锚"出来，也给墙根道具一道靠背线
   {
     // 只避让真正与墙裙带（0..5.5）相交的开口（门洞全交→完全绕开；高窗不交→连续通过）
-    // 【病灶实录】曾把开口伪造成 {sill:0.3,top:4.8} 再硬摆满高 5.5：分段被无视，门洞被墙裙封死
+    // 若把开口伪造成 {sill:0.3,top:4.8} 再硬摆满高 5.5，分段会被无视、门洞被墙裙封死
     const bandY0 = FLOOR_Y; const bandY1 = FLOOR_Y + 5.5;
     const relevant = openings
       .filter(o => FLOOR_Y + o.sill < bandY1 && FLOOR_Y + o.top > bandY0)
@@ -211,7 +212,7 @@ function wallRelief(rng, axis, face, u0, u1, openings) {
 
 /**
  * 左墙（月光墙，x=-95，沿 z 走向，内侧面朝 +x）。
- * @param windows [{z0,z1,sill,top}] sill/top 为地板相对高度（如 dungeon3D winA/winB）
+ * @param windows [{z0,z1,sill,top}] sill/top 为地板相对高度
  * @param skinCfg 配方 wallSkin 段（null = 关皮肤层）
  * @param wallTh  墙厚（默认 12 铁律；隔层等配方可减薄——内侧面不动，外侧面收）
  * @returns {group, windowRects, relief, skin} skin={holes,floorRects,depthAt}（洞 rect 已并入切墙）

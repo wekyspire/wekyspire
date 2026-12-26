@@ -1,4 +1,4 @@
-// 章1 小怪演出内容注册（2026-10-15 敌人演出批）：
+// 章1 小怪演出内容注册：
 // 逐敌登记 act 起手拍（enemyAct）、命中主题（enemyHitFx）、死亡/复苏覆写
 // （enemyLifeFx）。通用体态走 families.js 族模板（参数化配色/力度）；种族签名动作
 // （甲虫啃食、蟾蜍鼓气、静电链、苔球蔓延、爆囊自爆、穿山甲卷甲）在本文实现。
@@ -27,9 +27,9 @@ const isBuf = (kinds) => kinds.some(isBuffKind);
 
 // ====== 种族签名动作 ======
 
-// 史莱姆弹性打击（ENEMY_FX.md 迭代#1，1016 二次返简）：老 blob 的节奏骨架
-// （快压缩 → 拔长预备）+ 跳扑本体语言。纯姿态演出——地面胶涌与弹射绿闪已按
-// 用户反馈删除（闪烁读噪）；高频基础攻击要快而少元素。
+// 史莱姆弹性打击（见 ENEMY_FX.md）：blob 的节奏骨架
+// （快压缩 → 拔长预备）+ 跳扑本体语言。纯姿态演出——不加地面胶涌与弹射绿闪
+// （闪烁读噪）；高频基础攻击要快而少元素。
 async function gelCompress({ ctx, unit }) {
   await ctx.custom(unit.uniqueID, {
     durationMs: 150, ease: 'power2.in',
@@ -101,7 +101,7 @@ function slimePounce() {
 
 // 史莱姆命中主题「墨色胶冠溅」：等 approach 抵近（110ms ≈ 突进 140ms 的锋尖帧）
 // 再放——punchImpact 灰黑换肤 + gooCrown 墨色液冠 + 双层灰胶珠（gravity 落）。
-// 色彩事实源：史莱姆 = 灰黑（2026-10-16 用户定），无绿。
+// 色彩事实源：史莱姆 = 灰黑，无绿。
 function slimeGooImpact() {
   return async (ctx, deps, args) => {
     await ctx.wait(110);
@@ -180,15 +180,15 @@ async function pufferInflate({ ctx, deps, unit, player }) {
 // 静电链（staticPuff 电击拍）：毛球到玩家一道电弧（zapArc shader 形体：折点跳变
 // 热核 + 电晕 + 行进脉冲波 + 端点亮斑）——主弧 + 错峰伴弧成束（主弧抵达后伴弧
 // 才起弧 = 读「连闪两记」）+ 借池灯 punch + 蓄势起手。
-// 攻击拍本体演出（noLunge——身体语言全在电上）。**高频基础攻击预算**（ENEMY_FX.md
-// 迭代#19）：到命中 ≈235ms、弧全程 ≈605ms、同时在场元素 ≤3——靶端迸溅统一归
-// 受击主题（enemyHitFx garnish），本拍不再补第二份。
+// 攻击拍本体演出（noLunge——身体语言全在电上）。**高频基础攻击预算**（见 ENEMY_FX.md）：
+// 到命中 ≈235ms、弧全程 ≈605ms、同时在场元素 ≤3——靶端迸溅统一归
+// 受击主题（enemyHitFx garnish），本拍不补第二份。
 async function zapChainFx({ ctx, deps, unit, player }) {
   const { scene, particles } = deps;
   if (typeof document === 'undefined' || !scene) return;
   const from = { x: unit.position.x, y: unit.position.y + unitH(unit) * 0.52, z: unit.position.z ?? 0 };
-  // 靶锚 0.62H = 骑士立牌视觉胸口（4.5v 复核两帧实锤 0.55 落腰腹——立牌头身比
-  // 与毛球不同，胸口占比更高）
+  // 靶锚 0.62H = 骑士立牌视觉胸口（0.55 会落在腰腹——立牌头身比与毛球不同，
+  // 胸口占比更高）
   const to = player && !player._dead
     ? { x: player.position.x, y: player.position.y + unitH(player) * 0.62, z: player.position.z ?? 0 }
     : null;
@@ -259,7 +259,7 @@ async function wingDust({ ctx, deps, unit, player }) {
   });
 }
 
-// 甲虫啃食起手（carrionBeetle 啃牌拍，ENEMY_FX.md 迭代#2）：两记触角点叩
+// 甲虫啃食起手（carrionBeetle 啃牌拍，见 ENEMY_FX.md）：两记触角点叩
 // （朝玩家——要动你的牌了）→ 仰身张颚候餐（卡从上方牌库来）。正餐（焚卡飞口
 // 咬碎）由 ANIM_CARD_BURNT 的 _gnawOut 接手。出口轻度候餐位（焚毁被斩 veto
 // 时残留不可读为 bug）。
@@ -356,9 +356,7 @@ function blastDeath(stage, unit, payload, finish) {
   return undefined;
 }
 
-// 史莱姆融化死亡（slime/slimeB）：塌软成滩而非倒牌——缓慢下塌（squash 到底）→
-// 液滴四溅 → 原地液化淡出（材质褪湿色 + alpha 侵蚀收干）。
-// 史莱姆融化死亡（灰黑）：塌软成滩而非倒牌——缓慢下塌（squash 到底）+ 湿色浸染
+// 史莱姆融化死亡（slime/slimeB，灰黑）：塌软成滩而非倒牌——缓慢下塌（squash 到底）+ 湿色浸染
 // （深灰）+ 轮廓边缘坠落的深色胶珠（融化从摊开的边缘掉珠，非基座喷点）→
 // 原地蒸干淡出。
 function slimeMeltDeath(stage, unit, payload, finish) {
@@ -445,7 +443,7 @@ async function runBlastBurst(ctx, stage, at, s) {
 // ====== 逐敌注册 ======
 
 export function registerChapter1EnemyFx() {
-  // -- 史莱姆族（胶质：弹性打击全套，ENEMY_FX.md 迭代#1；bigSlime 为章2 接线，
+  // -- 史莱姆族（胶质：弹性打击全套，见 ENEMY_FX.md；bigSlime 为章2 接线，
   //    同一物种同一语言）--
   for (const id of ['slime', 'slimeB', 'slimeletA', 'slimeletB', 'bigSlime']) {
     registerEnemyAct(id, async (a) => {
@@ -454,7 +452,7 @@ export function registerChapter1EnemyFx() {
       if (isDeb(kinds)) return spitGlob({
         color: [0.55, 0.62, 0.58], hot: [0.88, 0.96, 0.92], size: 4.0, ms: 460, arcH: 3.2,
         trailColor: 0x565c58, impactColor: 0x6e7671, impactCount: 12, muzzleK: 0.52,
-      })(a); // 塞粘液（灰黑史莱姆本色；迭代#4 液弹彗星）
+      })(a); // 塞粘液（灰黑史莱姆本色；液弹彗星）
       if (has(kinds, 'buff')) return gelBrace(a); // 蓄势拍（纯姿态）
       if (has(kinds, 'defend')) return hunkerFx({ depth: 0.85 })(a);
       return 'generic';
@@ -505,9 +503,9 @@ export function registerChapter1EnemyFx() {
       return 'generic';
     });
     registerEnemyNoLunge(id); // 苔球贴地蠕动，不扑人
-    // 命中主题「湿苔迸裂」（ENEMY_FX.md 迭代#17）：湿重植物团被打碎——形体件
+    // 命中主题「湿苔迸裂」（见 ENEMY_FX.md）：湿重植物团被打碎——形体件
     // mossBurst（湿苔块重坠 + 断须 + 底部溅幕 + 深绿湿核）＋ 定向双层粒子。
-    // 色系与 mossCreep v2 同源：深湿绿派生 + 湿亮边窄用，pal 同步压暗。
+    // 色系与 mossCreep 同源：深湿绿派生 + 湿亮边窄用，pal 同步压暗。
     registerEnemyHitTheme(id, {
       // rim 一并压成湿绿（底盘缺省 rim 是暖橙——留橙会在绿冲击上叠一条脏边）
       pal: { color: [0.20, 0.32, 0.15], hot: [0.45, 0.62, 0.30], rim: [0.35, 0.50, 0.28], sparkColor: 0x5a7a42 },
@@ -632,7 +630,7 @@ export function registerChapter1EnemyFx() {
       if (isDeb(kinds)) return spitGlob({
         color: [0.35, 0.75, 0.30], hot: [0.7, 1.05, 0.55], size: 4.6, ms: 480, arcH: 3.8,
         trailColor: 0x5a9a40, impactColor: 0x7aba50, impactCount: 14,
-      })(a); // 毒液（迭代#4 液弹彗星）
+      })(a); // 毒液（液弹彗星）
       return 'generic';
     });
     if (id !== 'thornWeedT') registerEnemySpawnGarnish(id, springBudGarnish); // T 类无复苏
@@ -685,8 +683,8 @@ export function registerChapter1EnemyFx() {
     registerEnemyNoLunge(id); // 远程电击不突进
     registerEnemyHitTheme(id, {
       pal: { color: [0.55, 0.75, 1.30], hot: [1.0, 1.15, 1.5], rim: [0.5, 0.7, 1.2], sparkColor: 0xbfe0ff },
-      // 受击拍（迭代#19）：贴身残弧（主形体，「电流还挂在身上」）+ 迸闪双层火花
-      // （快层迸射 / 慢层滞留），旧版双层同色重复收敛。
+      // 受击拍：贴身残弧（主形体，「电流还挂在身上」）+ 迸闪双层火花
+      // （快层迸射 / 慢层滞留）。
       garnish: (c, d, { at, unit }) => {
         // 残弧独立短协程：命中 beat 收尾会触发父 ctx 的 onKill，挂父 ctx 会被提前
         // 摘除（同 mossBurst 接法）。两小段竖向电弧错开 40ms 快闪即灭。
@@ -795,7 +793,7 @@ export function registerChapter1EnemyFx() {
       return spitGlob({
         color: [0.4, 0.7, 0.35], hot: [0.75, 1.0, 0.55], size: 5.0, ms: 510, arcH: 4.2,
         trailColor: 0x5a8a4a, impactColor: 0x7aba5a, impactCount: 18,
-      })(a); // 毒雾（迭代#4 大弹彗星——雾弹体积更大）
+      })(a); // 毒雾（大弹彗星——雾弹体积更大）
     }
     if (isAtk(kinds)) return strikeWindup('crouch', { color: 0x7a9a5a, heavy: true })(a);
     if (has(kinds, 'defend')) return hunkerFx({ depth: 1.1 })(a);

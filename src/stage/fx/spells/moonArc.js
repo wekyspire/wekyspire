@@ -44,7 +44,7 @@ export function buildMoonMesh({
   spanW = 56, color = [0.45, 0.60, 1.0], hot = [3.6, 3.9, 4.8], name = 'spellFx:moonArc',
 } = {}) {
   // R 由弦宽反推：x 两端 = 弧心 ± spanW/2（spanW 是弦全宽口径——x 探出由调用方
-  // 锚定战场，杜绝穿墙）；纵深随 θ=2.2 自带 R×0.55 的弧深
+  // 锚定战场，杜绝穿墙）；纵深随 θ=1.8 自带 R×0.38 的弧深
   const R = (spanW / 2) / Math.sin(ARC_LEN / 2);
   const geo = moonArcGeometry(R * 0.62, R);
   geo.computeBoundingSphere();   // 手烘几何必须显式算球（视锥剔除/透明排序都读它）

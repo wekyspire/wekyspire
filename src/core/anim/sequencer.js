@@ -1,4 +1,4 @@
-// 通用动画指令队列（自 bridge/sequencer.js 抽出，S1 去战斗化）：
+// 通用动画指令队列：
 // - 指令 { id, status, tags, waitTags, durationMs, start, meta, wire }
 // - wire：可选的「指令描述符」——指令的可序列化投影（{ event, payload }），供
 //   直播推流读取（tools/broadcast.mjs 的流式 tap）。本队列自身完全不碰它，

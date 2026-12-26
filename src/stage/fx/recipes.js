@@ -1,10 +1,10 @@
-// 伤害演出配方表（fx 架构「配方」筐的首个落地）：
-// 高频同构演出（每次伤害命中）走查表，不再在 BattleStage 里写内联魔法数。
+// 伤害演出配方表：
+// 高频同构演出（每次伤害命中）走查表。
 // 决议链：BASE（主级默认 = 现行暖红模板）
 //   → TAG 主题覆写（payload.tags 首个命中：burn/poison/thorns/blood/miracle…）
 //   → SERIES 主题覆写（payload.skillDefId → 技能注册表反查 series，如刀法银白斩痕）
 //   → MINOR 降规格覆写（payload.type==='minor'：小数字、无击退、无震荡、无闪红、
-//     短节拍——附级伤害「减法即丰富」，hit-fx 方案第 1 层落地）
+//     短节拍——附级伤害「减法即丰富」）
 //   → KILL 加重覆写（payload.killed：震荡加成、数字放大）
 // 调视觉参数只改本文件；新增体系/标签主题 = 表里加一行。
 import { getSkillDefinition } from '../../core/skills/registry.js';
@@ -15,7 +15,7 @@ import { makeStunStars } from './stunStars.js';
 import { makeFuseGlow } from './fuseGlow.js';
 import gsap from 'gsap';
 
-// 主级默认模板（与 _damageHit 现行参数逐项对齐——默认路径零回归）
+// 主级默认模板（与 _damageHit 现行参数逐项对齐）
 const BASE = {
   flash: 0xff2222,
   sparks: [
@@ -35,7 +35,7 @@ const BASE = {
 // 附级降规格覆写（燃烧/中毒/荆棘 tick、终止群伤、瑞米协战……）
 const MINOR = {
   flash: null,          // 不翻红
-  sparks: null,         // null = 用标签单色小火花（由 _minorSparks 生成）
+  sparks: null,         // null = 用标签单色小火花（由 minorSparks 生成）
   number: {
     base: 20, per: 0.8, max: 30,
     ttlBase: 0.7, ttlPer: 0, ttlMax: 0.8,
@@ -130,18 +130,18 @@ export function resolveDamageRecipe(payload = {}) {
   return r;
 }
 
-// ============ 常驻 aura 配方（fx 架构「附件」筐，Phase 2）============
+// ============ 常驻 aura 配方 ============
 // 单位的常驻状态 FX（buff 光环等）同样查表：效果投影 → aura 定义。
 // aura 定义挂进 AuraHost（fx/aura.js）——状态机/过渡纪律见该文件；这里只产数据。
 // 铁律：aura 由**显示状态 diff** 驱动（sync 节拍对账），不订阅 core 事件——
 // 观战端经同一份 state sync 自动一致。enter/exit 是 fire-and-forget 短过渡，不进节拍。
 
-// 单位 aura 主题表（VFX 结构大更新 Phase 2，升级为层级/槽位声明）：
+// 单位 aura 主题表（层级/槽位声明）：
 // effectId → { layer, build, levelOf, body?, emitter? }。aura def 退化成纯「槽位导演」——
 // 建件收件全在 UnitFxLayer（一效果一槽位，key = effectId），def 的 enter/update/exit
 // 只推 level 标量。字段口径：
 //   layer   目标层级 1|2|3（L0 本体层无几何件，经 body 键推 uniform）
-//   build   建件器 (layer) => 句柄|null（headless 返 null，幂等挂层）
+//   build   建件器 (layer) => 句柄（幂等挂层）
 //   levelOf 层数 → 强度标量（stacks 缺席按 1 计；enter/update 共用此口径）
 //   body    可选：level 同时推 L0 本体补丁的同名 uniform（burn→uBurn / poison→uPoison）
 //   bodyCalm 可选：燃烧专属——deps.calm（火焰亲和在场）推 L0 的 uCalm（可控的火）
@@ -149,8 +149,9 @@ export function resolveDamageRecipe(payload = {}) {
 //           燃烧 0.7/0.9：碳化扩张 + 火舌 stagger；凝滞 0.55/0.7：结晶前锋扫掠/消退；
 //           中毒 0.6/0.7：浸润前锋漫升/退潮 + 毒雾逐股浮现；眩晕 0.4/0.5：星星逐颗
 //           弹入/缩没。各件的过渡造型由 level 标量在 shader/tick 里派生）
-//   emitter 可选：附带点粒子发射参数（粒子进全局 Points 池；gravity 为正 = 上飘，
-//           yOff = 发射位相对单位脚底的抬升，radius = 发射位抖动）
+//   emitter 可选：常驻点粒子发射参数（经 particles.spawnEmitter 进 GPU 池的 ambientMotes
+//           桥；gravity 为正 = 上飘，yOff = 发射位相对单位脚底的抬升，
+//           radius = 发射位抖动）
 //   gpuEmit 可选：GPU 粒子池联动（'burn' = 燃烧图集发射，见 fx/gpu/burnSparks.js）——
 //           GPU 池就位时优先于 emitter（emitter 字段留作能力降级的回退路径）
 const UNIT_AURA_THEMES = {
@@ -206,13 +207,13 @@ const UNIT_AURA_THEMES = {
   },
 };
 
-// 通用 aura 工厂（Phase 2）：主题声明 → 槽位导演 def。enter 渐升 / update 追层数
+// 通用 aura 工厂：主题声明 → 槽位导演 def。enter 渐升 / update 追层数
 // （AuraHost 的 set() 只管增删，存续 aura 的强度由同步侧逐个调 def.update）/
 // exit 渐熄（teardown 时 dispose 归零收尸）。
 function makeAuraDef(effectId, theme, { particles, unit, calm, gpu }) {
   const fxLayer = unit._fxLayer; // UnitFxLayer（UnitObject 构造时自建）
   // GPU 粒子联动：gpuEmit 主题且 GPU 池就位时走 GPU 发射（燃烧火星
-  // 从火缘起飞、随风飘散）；否则回退旧 CPU emitter（能力降级/headless 假 renderer）
+  // 从火缘起飞、随风飘散）；否则走 emitter 字段（无 GPU 池时 spawnEmitter 为无操作句柄）
   const useGpu = !!theme.gpuEmit && !!gpu;
   const spawnAt = theme.emitter && !useGpu
     ? () => particles.spawnEmitter(
@@ -261,7 +262,7 @@ function makeAuraDef(effectId, theme, { particles, unit, calm, gpu }) {
       if (theme.bodyCalm) fxLayer.body.uCalm.value = calm ? 1 : 0;
       rampLevel(aura, aura.data.target, 0.35);
     },
-    // exit 打断重挂（aura 纪律②）：emitter 已 stop 需重建；level 直接回 target
+    // exit 打断重挂（AuraHost 的 exit 可被重入打断）：emitter 已 stop 需重建；level 直接回 target
     reenter(aura) {
       fxLayer.overlay(effectId, theme.layer, theme.build);
       if (useGpu) gpu.burnAddUnit(unit); // 幂等

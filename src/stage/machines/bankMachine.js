@@ -6,7 +6,7 @@ export function createBankMachine(ctx) {
   return {
     kinds: ['bank'],
     createRig: (entry) => createBankMachineRig({ object: entry.object, parts: entry.parts }),
-    panel: (name, snap) => buildBankPanel(snap, { sceneChoice: true }),
+    panel: (name, snap) => buildBankPanel(snap),
 
     /** 银行机屏幕文本：**恒显示储蓄额度**（存款额），不是玩家携带的金币——机器讲的是
      * 账户余额，携带金币在顶端资源行。存款为 0 时也要显示「存款 0」。 */

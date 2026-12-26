@@ -7,5 +7,4 @@ const reg = createRegistry('效果');
 export const registerEffect = reg.register;
 export const getEffectDefinition = reg.get;
 export const hasEffect = reg.has;
-export const clearEffectRegistry = reg.clear;
 export const allEffects = reg.all;

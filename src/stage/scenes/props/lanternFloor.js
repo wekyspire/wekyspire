@@ -2,7 +2,7 @@
 // 原点=底面中心（y=0 落地搁置）；厚底盘+四角柱+顶框+四棱锥顶+顶钮，全高约 3（S 档）。
 // 罩内亮片=两片 unlit 冷白十字交叉薄片（lanternWall 先例，各角度可读）+笼内立烛小焰；
 // 提环=四段铁条围成的立式吊环。布光职责：tags 声明 lightSource/fire 即「这里有火」——
-// 不私设 PointLight（CATALOG §6）。变体走 build(opts)：燃灭/搁置微倾。
+// 不私设 PointLight。变体走 build(opts)：燃灭/搁置微倾。
 
 import * as THREE from 'three';
 import { P, K, shade } from '../kit/index.js';

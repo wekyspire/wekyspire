@@ -14,7 +14,7 @@ import { handLimitOf } from '../../skills/helpers.js';
 registerEnemy({
   difficulty: { base: 8, floorMin: 34, floorMax: 43 },
   id: 'tomeWarden', name: '禁书守卫',
-  createUnit: () => new Enemy({ defId: 'tomeWarden', name: '禁书守卫', maxHp: 40 }),
+  createUnit: () => new Enemy({ defId: 'tomeWarden', name: '禁书守卫', maxHp: 94 }),
   onBattleStart(ctx, unit) {
     ctx.kernel.submitInstruction(new AddEffectInstruction({
       target: unit, effectId: 'defense', stacks: 3 }));
@@ -48,7 +48,7 @@ registerEnemy({
 registerEnemy({
   difficulty: { base: 5, floorMin: 34, floorMax: 43 },
   id: 'bookWorm', name: '蛀书虫',
-  createUnit: () => new Enemy({ defId: 'bookWorm', name: '蛀书虫', maxHp: 14 }),
+  createUnit: () => new Enemy({ defId: 'bookWorm', name: '蛀书虫', maxHp: 38 }),
   act(actx) {
     const atk = actx.unit.getStat('attack');
     if (actx.unit.actionIndex % 2 === 0) {
@@ -79,7 +79,7 @@ registerEnemy({
 registerEnemy({
   difficulty: { base: 7, floorMin: 34, floorMax: 43 },
   id: 'dustkeeper', name: '掸尘者',
-  createUnit: () => new Enemy({ defId: 'dustkeeper', name: '掸尘者', maxHp: 20 }),
+  createUnit: () => new Enemy({ defId: 'dustkeeper', name: '掸尘者', maxHp: 52 }),
   act(actx) {
     const { unit, battleState: bs } = actx;
     const phase = unit.actionIndex % 3;
@@ -111,7 +111,7 @@ registerEnemy({
 });
 
 // ============ 第四章高压敌（特色战斗三族 + 机制四件套）============
-// 设计总纲（第四轮设计稿定稿）：每场战斗是一个有「破解方程」的谜题——
+// 设计总纲：每场战斗是一个有「破解方程」的谜题——
 //   族A 玻璃连炮：开局重压（合计 40+ 直伤）+ 持续中压 + 异常轮转；弱点是分体（杀一只
 //     少一份伤害与异常源），破解=以攻为守、爆发削员。血量终值 50+（基准 20-30）。
 //   族B 巨兽渐强：超级血牛（终值 200+，基准 40-44）+ 持续塞牌干扰 + 威胁随回合陡增；
@@ -120,7 +120,7 @@ registerEnemy({
 //     破解=认出镜子改节奏，或纯爆发掀桌。
 //   机制四件套：初始大盾（抗首回合爆发）/ 闪避 / 大口径多段 / 群体增益（盾+力量）。
 // 数值口径：章4 楼层 D=18-21；玩家通关局基线 HP 84-90、盾 20-40、成型输出 40-60/回合。
-// 红线：前 2 拍合计 ≤ 25（A1 典礼方阵的 45 直伤为用户点名的例外）、单回合峰值 30-40、
+// 红线：前 2 拍合计 ≤ 25（A1 典礼方阵的 45 直伤为例外）、单回合峰值 30-40、
 // 滚雪球 6-8 回合进不可挡区、多源爆发错拍、一切大伤害意图预告可见。
 
 // ---- 族A · 玻璃连炮 ----
@@ -131,7 +131,7 @@ registerEnemy({
 registerEnemy({
   difficulty: { base: 4, floorMin: 34, floorMax: 43 },
   id: 'wardStatue', name: '守像',
-  createUnit: () => new Enemy({ defId: 'wardStatue', name: '守像', maxHp: 30 }),
+  createUnit: () => new Enemy({ defId: 'wardStatue', name: '守像', maxHp: 48 }),
   act(actx) {
     const { unit, battleState: bs } = actx;
     const kin = bs.enemies.filter(e => e.defId === 'wardStatue');
@@ -176,12 +176,12 @@ registerEnemy({
 });
 
 // ② 音叉灵（A2 音叉双鸣）：大振 → 失谐 2 拍（仅自盾）→ 更大振，五拍循环。成对出场时
-// 第二只由生成器塞 wakeDelay=1 + 难度 -1（石茧惯例）——两台大振恒错 2 拍，任意回合
+// 第二只由生成器塞 wakeDelay=1——两台大振恒错 2 拍，任意回合
 // 最多一次大振。失谐窗口 = 白给的输出回合，破解=记拍子。
 registerEnemy({
   difficulty: { base: 6, floorMin: 34, floorMax: 43 },
   id: 'tuningFork', name: '音叉灵',
-  createUnit: () => new Enemy({ defId: 'tuningFork', name: '音叉灵', maxHp: 20 }),
+  createUnit: () => new Enemy({ defId: 'tuningFork', name: '音叉灵', maxHp: 88 }),
   act(actx) {
     const { unit } = actx;
     const wakeDelay = unit.wakeDelay ?? 0;
@@ -212,7 +212,7 @@ registerEnemy({
 registerEnemy({
   difficulty: { base: 4, floorMin: 34, floorMax: 43 },
   id: 'candleSpirit', name: '烛灵',
-  createUnit: () => new Enemy({ defId: 'candleSpirit', name: '烛灵', maxHp: 22 }),
+  createUnit: () => new Enemy({ defId: 'candleSpirit', name: '烛灵', maxHp: 60 }),
   act(actx) {
     const burn = 8 + 2 * actx.unit.actionIndex + actx.unit.getStat('attack');
     actx.kernel.submitInstruction(new DealDamageInstruction({
@@ -233,7 +233,7 @@ registerEnemy({
 registerEnemy({
   difficulty: { base: 12, floorMin: 36, floorMax: 43 },
   id: 'archiveColossus', name: '档案馆巨像',
-  createUnit: () => new Enemy({ defId: 'archiveColossus', name: '档案馆巨像', maxHp: 40 }),
+  createUnit: () => new Enemy({ defId: 'archiveColossus', name: '档案馆巨像', maxHp: 232 }),
   act(actx) {
     const { unit } = actx;
     const t = unit.actionIndex;
@@ -267,7 +267,7 @@ registerEnemy({
 registerEnemy({
   difficulty: { base: 10, floorMin: 36, floorMax: 43 },
   id: 'bookDevourer', name: '噬书巨虫',
-  createUnit: () => new Enemy({ defId: 'bookDevourer', name: '噬书巨虫', maxHp: 44 }),
+  createUnit: () => new Enemy({ defId: 'bookDevourer', name: '噬书巨虫', maxHp: 170 }),
   act(actx) {
     const { unit, battleState: bs } = actx;
     const phase = unit.actionIndex % 3;
@@ -306,7 +306,7 @@ registerEnemy({
 registerEnemy({
   difficulty: { base: 11, floorMin: 36, floorMax: 43 },
   id: 'inkTideCore', name: '墨海母核',
-  createUnit: () => new Enemy({ defId: 'inkTideCore', name: '墨海母核', maxHp: 42 }),
+  createUnit: () => new Enemy({ defId: 'inkTideCore', name: '墨海母核', maxHp: 168 }),
   act(actx) {
     const { unit, player } = actx;
     if (unit.actionIndex % 2 === 0) {
@@ -336,7 +336,7 @@ registerEnemy({
 registerEnemy({
   difficulty: { base: 8, floorMin: 36, floorMax: 43 },
   id: 'oracleOrb', name: '占卜水晶球',
-  createUnit: () => new Enemy({ defId: 'oracleOrb', name: '占卜水晶球', maxHp: 16 }),
+  createUnit: () => new Enemy({ defId: 'oracleOrb', name: '占卜水晶球', maxHp: 94 }),
   act(actx) {
     const { unit, kernel } = actx;
     const beat = unit.actionIndex % 4;
@@ -373,7 +373,7 @@ registerEnemy({
 registerEnemy({
   difficulty: { base: 7, floorMin: 36, floorMax: 43 },
   id: 'censorScribe', name: '禁阅抄录员',
-  createUnit: () => new Enemy({ defId: 'censorScribe', name: '禁阅抄录员', maxHp: 14 }),
+  createUnit: () => new Enemy({ defId: 'censorScribe', name: '禁阅抄录员', maxHp: 118 }),
   act(actx) {
     const { unit, battleState: bs } = actx;
     const phase = unit.actionIndex % 3;
@@ -414,7 +414,7 @@ registerEnemy({
 registerEnemy({
   difficulty: { base: 7, floorMin: 36, floorMax: 43 },
   id: 'ledgerImp', name: '账房墨灵',
-  createUnit: () => new Enemy({ defId: 'ledgerImp', name: '账房墨灵', maxHp: 15 }),
+  createUnit: () => new Enemy({ defId: 'ledgerImp', name: '账房墨灵', maxHp: 114 }),
   act(actx) {
     const { unit, battleState: bs } = actx;
     if (unit.actionIndex % 2 === 1) {
@@ -450,7 +450,7 @@ registerEnemy({
 registerEnemy({
   difficulty: { base: 8, floorMin: 36, floorMax: 43 },
   id: 'acadMonitor', name: '学术监察',
-  createUnit: () => new Enemy({ defId: 'acadMonitor', name: '学术监察', maxHp: 17 }),
+  createUnit: () => new Enemy({ defId: 'acadMonitor', name: '学术监察', maxHp: 86 }),
   act(actx) {
     const { unit, battleState: bs } = actx;
     const phase = unit.actionIndex % 3;
@@ -491,7 +491,7 @@ registerEnemy({
 registerEnemy({
   difficulty: { base: 5, floorMin: 36, floorMax: 43 },
   id: 'shieldBearer', name: '持盾像',
-  createUnit: () => new Enemy({ defId: 'shieldBearer', name: '持盾像', maxHp: 34 }),
+  createUnit: () => new Enemy({ defId: 'shieldBearer', name: '持盾像', maxHp: 92 }),
   onSpawn(unit, enemies) {
     for (const e of enemies) if (!e.isDead()) e.shield += 14; // 开局群体大盾：抗爆发
   },
@@ -524,7 +524,7 @@ registerEnemy({
 registerEnemy({
   difficulty: { base: 5, floorMin: 36, floorMax: 43 },
   id: 'riteAltar', name: '仪典祭坛',
-  createUnit: () => new Enemy({ defId: 'riteAltar', name: '仪典祭坛', maxHp: 26 }),
+  createUnit: () => new Enemy({ defId: 'riteAltar', name: '仪典祭坛', maxHp: 78 }),
   act(actx) {
     const { unit } = actx;
     if (unit.actionIndex % 2 === 0) {
@@ -548,7 +548,7 @@ registerEnemy({
 registerEnemy({
   difficulty: { base: 8, floorMin: 36, floorMax: 43 },
   id: 'galeGolem', name: '风刃魔像',
-  createUnit: () => new Enemy({ defId: 'galeGolem', name: '风刃魔像', maxHp: 20 }),
+  createUnit: () => new Enemy({ defId: 'galeGolem', name: '风刃魔像', maxHp: 58 }),
   act(actx) {
     const { unit } = actx;
     if (unit.actionIndex % 2 === 0) {
@@ -573,7 +573,7 @@ registerEnemy({
 registerEnemy({
   difficulty: { base: 9, floorMin: 36, floorMax: 43 },
   id: 'repeaterBallista', name: '连环弩台',
-  createUnit: () => new Enemy({ defId: 'repeaterBallista', name: '连环弩台', maxHp: 22 }),
+  createUnit: () => new Enemy({ defId: 'repeaterBallista', name: '连环弩台', maxHp: 68 }),
   act(actx) {
     const { unit } = actx;
     const phase = unit.actionIndex % 3;
@@ -606,7 +606,7 @@ registerEnemy({
 registerEnemy({
   difficulty: { base: 8, floorMin: 36, floorMax: 43 },
   id: 'binderPython', name: '装订巨蟒',
-  createUnit: () => new Enemy({ defId: 'binderPython', name: '装订巨蟒', maxHp: 36 }),
+  createUnit: () => new Enemy({ defId: 'binderPython', name: '装订巨蟒', maxHp: 116 }),
   act(actx) {
     const { unit } = actx;
     if (unit.actionIndex === 0) {

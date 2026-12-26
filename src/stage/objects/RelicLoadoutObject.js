@@ -1,5 +1,5 @@
 // RelicLoadoutObject：战前准备面板的**背囊遗物栏**（纯背包——已装备的在顶部资源行，
-// 面板内不再设「已装备」区与容量条；容量条上移成顶部槽位条 RelicSlotMeterObject）。
+// 容量条是顶部槽位条 RelicSlotMeterObject）。
 //
 //   · 遗物显示 = 图标（有立绘 = 直出立绘无底无框；无立绘 = 方角厚描边底片 +
 //     特征字 + 稀有度描边，烘焙缓存）——hover 出效果详情（token 热区走全局 tooltip，
@@ -13,7 +13,6 @@
 //   背囊区（drop target 反向上行用）→ 恒生效行（不占槽，只读）→ 操作提示行。
 // 宿主契约（MapStage 侧接线，见 _bindLoadout）：
 //   bindStage({ picker, screenToLocal, getDropRectLocal }) + 指针三事件 + update(dt)。
-// 纯 node 退化：无 document → 图标回落色块、文本回落 TextBlockObject 占位烘焙。
 import * as THREE from 'three';
 import { TextBlockObject } from './TextBlockObject.js';
 import { sharedRelicArtCache } from '../art/relicArt.js';
@@ -34,15 +33,13 @@ const DRAG_THRESHOLD = 6;    // px：超过即判拖拽（否则算点击）
 const C = {
   zoneGlow: 0xcfcfcf,       // 拖拽悬停亮边
   zoneBad: 0xe85a5a,        // 放不下/不可装备（语义红）
-  empty: 0x232323,
 };
 
 const rarityColor = (r) => RARITY_COLORS[r] ?? RARITY_COLORS.C;
 
-// ---- 图标烘焙（模块级缓存：同一遗物跨面板重建不重烘；node 无 document 回落 null）----
+// ---- 图标烘焙（模块级缓存：同一遗物跨面板重建不重烘）----
 const _iconCache = new Map();
 function iconTexture(relic) {
-  if (typeof document === 'undefined') return null;
   const key = `${relic.id}|${relic.canUse ? 1 : 0}`;
   if (_iconCache.has(key)) return _iconCache.get(key);
   const S = 3, W = 160;
@@ -106,7 +103,6 @@ let _seq = 0;
 // drop-target 区的「描边」烘焙（中间全透明、只有方角厚边线；颜色由材质运行时调）
 const _edgeTexCache = new Map();
 function zoneEdgeTexture(w, h) {
-  if (typeof document === 'undefined') return null;
   const key = `${Math.round(w * 10)}x${Math.round(h * 10)}`;
   if (_edgeTexCache.has(key)) return _edgeTexCache.get(key);
   const S = 3, Wpx = Math.round(w * 20), Hpx = Math.round(h * 20);
@@ -130,7 +126,7 @@ export class RelicLoadoutObject extends THREE.Group {
   /**
    * @param {object} opts
    *   relics（prep 快照原样——本对象只取其中「背囊 = 槽位式且未装备」与「恒生效」两组）/
-   *   fireIntent(action)：上行意图（equip——与旧按钮同一条链）
+   *   fireIntent(action)：上行意图（equip）
    *   bakeText：文本烘焙（面板注入；缺省 TextBlockObject 自带）
    *   widthWu：区内宽（anchored 面板内宽 22.6）
    */
@@ -165,12 +161,10 @@ export class RelicLoadoutObject extends THREE.Group {
         if (k.startsWith(`${e.relic.id}|`)) { _iconCache.delete(k); t.dispose(); }
       }
       const fresh = iconTexture(e.relic);
-      if (fresh) {
-        e.mat.map = fresh;
-        e.mat.color.set(0xffffff);
-        e.mat.opacity = 1;
-        e.mat.needsUpdate = true;
-      }
+      e.mat.map = fresh;
+      e.mat.color.set(0xffffff);
+      e.mat.opacity = 1;
+      e.mat.needsUpdate = true;
     }
   }
 
@@ -303,7 +297,7 @@ export class RelicLoadoutObject extends THREE.Group {
     const g = new THREE.Group();
     const tex = iconTexture(relic);
     const mat = new THREE.MeshBasicMaterial({ transparent: true });
-    if (tex) { mat.map = tex; } else { mat.color.set(C.empty); mat.opacity = 0.95; }
+    mat.map = tex;
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
     mesh.name = 'tile';
     g.add(mesh);

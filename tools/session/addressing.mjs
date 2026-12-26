@@ -4,8 +4,8 @@
 // 为什么要卡名：**出牌（尤其带抽牌）后手牌编号会整体前移**，一次批处理里连用编号几乎必然错位。
 // 卡名是不漂移的意图；编号只在单次调用时可靠。
 //
-// 卡名匹配是**精确匹配**（2026-09-26 三轮试玩定调）：旧版 actual.startsWith(given) 的前缀
-// 容错会把「盾」静默打到「盾墙」上——不同的卡被无声打出去比报错危险得多。找不到时的报错
+// 卡名匹配先精确、再前缀容错（口径见 nameMatches）：前缀多义时若不报错，「盾」会被静默
+// 打到「盾墙」上——不同的卡被无声打出去比报错危险得多。找不到时的报错
 // 尽量把路铺好：相近名建议、等阶后缀（火球C/拆招B）、升级改名提示（点火→烈焰）。
 //
 // 约定：不用 uniqueID（其含随机后缀）。
@@ -25,7 +25,7 @@ const stripChantTag = (s) => String(s ?? '').replace(/^咏唱[0-9]+·/, '');
 
 export function nameMatches(given, actual) {
   const g = stripChantTag(given);
-  // 前缀容错保留（2026-09-26 全量会话回放实测：前缀简写是玩家高频习惯——防住→防住！、
+  // 前缀容错（前缀简写是玩家高频习惯——防住→防住！、
   // 控火术→控火术：燃；收紧成精确匹配会炸掉成批历史会话与肌肉记忆）。安全性靠两条兜住：
   // ①唯一命中才自动采用（多义必报错列候选）；②回执点名实际打出的卡名。
   return g === actual || actual.startsWith(g);
@@ -33,20 +33,24 @@ export function nameMatches(given, actual) {
 
 // 名字找不到时的补救提示（报错里直接给路，别让玩家盲猜）：
 //  ①相近名：手牌里互为前缀的卡（「点火」→「点火术」这类）；②升级链：玩家报的是旧名、
-//  手里已是升级后继（三轮实报：点火→烈焰 后 play 点火 静默失败连丢两发没察觉）。
+//  手里已是升级后继（否则点火→烈焰 后 play 点火 会静默失败、连丢两发没察觉）。
 function notFoundHint(list, want, nameOf, idOf) {
   const parts = [];
   const near = list.map((c, i) => ({ i, n: nameOf(c) })).filter(h => h.n.startsWith(want) || want.startsWith(h.n));
   if (near.length) parts.push(`相近：「${near.map(h => `${h.n}（第${h.i + 1}张）`).join('、')}」——请用完整卡名`);
   const wantDef = allSkills().find(d => d.name === want);
-  for (let d = wantDef, hops = 0; d && hops < 8; d = d.promotesTo ? getSkillDefinition(d.promotesTo) : null, hops++) {
-    const i = list.findIndex(c => idOf(c) === d.id);
-    if (i >= 0) { parts.push(`「${want}」可能已升级为「${d.name}」（手牌第 ${i + 1} 张）`); break; }
+  // 升级链逐层查后继：promotesTo 是单个 id 或 id 数组（分支链），任一层任一后继已在手里即命中
+  const successorsOf = (d) => (d.promotesTo ? [].concat(d.promotesTo).map(getSkillDefinition) : []);
+  let frontier = wantDef ? successorsOf(wantDef) : [];
+  for (let hops = 0; frontier.length && hops < 8; hops++) {
+    const i = list.findIndex(c => frontier.some(d => idOf(c) === d.id));
+    if (i >= 0) { parts.push(`「${want}」可能已升级为「${defOf(list[i]).name}」（手牌第 ${i + 1} 张）`); break; }
+    frontier = frontier.flatMap(successorsOf);
   }
   return parts.length ? `。${parts.join('；')}` : '';
 }
 
-// 等阶后缀拆解：「火球C」「拆招B」是玩家对着设计稿的自然写法（三轮实报高频）。
+// 等阶后缀拆解：「火球C」「拆招B」是玩家对着设计稿的自然写法。
 // 卡名全中文（HeLiCoPtEr 之类不含尾缀字母 C/B/A/S），尾缀拉丁字母必为等阶意图。
 const TIER_CHARS = new Set(['C', 'B', 'A', 'S']);
 function splitTierSuffix(want) {
@@ -121,9 +125,9 @@ export function resolveHandStrict(list, idxArg, nameArg, what = '手牌') {
   return i;
 }
 
-// play/swap 的手牌定位：优先「编号+卡名」双重确认；**编号与卡名不符（含编号越界）时改按
-// 卡名定位**（卡名是不漂移的意图，编号会随抽牌前移——三轮试玩的第一高频摩擦；
-// 越界回落 2026-09-26 增：编号彻底过期时卡名仍可救）。
+// play 的手牌定位：优先「编号+卡名」双重确认；**编号与卡名不符（含编号越界）时改按
+// 卡名定位**（卡名是不漂移的意图，编号会随抽牌前移；
+// 编号彻底过期（越界）时卡名仍可救）。
 // 返回 { skill, note }；note 用于回执里说明发生过回落。
 export function pickHandCard(hand, idxOrName, nameArg, byIndex) {
   if (byIndex && nameArg != null) {

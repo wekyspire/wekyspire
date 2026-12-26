@@ -12,7 +12,6 @@ import { WORLD_HEIGHT, UI_CAMERA_LOOK_AT_Y } from '../StageManager.js';
 import { scheduleGpuDestroy } from '../gpuResources.js';
 
 const HALF_UI_W = ((WORLD_HEIGHT * 16) / 9) / 2; // UI pass 固定 16:9 取景（与 PlayerStatusObject 同推导）
-const UI_TOP = UI_CAMERA_LOOK_AT_Y + WORLD_HEIGHT / 2;
 const UI_BOTTOM = UI_CAMERA_LOOK_AT_Y - WORLD_HEIGHT / 2;
 
 const BG_Z = 80;   // 模态层深度缺省：高于手牌扇（静息 z≤15）、图标（z=5）、状态栏（z=6）
@@ -28,18 +27,16 @@ export class CardGalleryObject extends THREE.Group {
    *   cardWidth/cardHeight: 卡面世界尺寸（与战场同参传入）
    *   bakeFace: 卡面烘焙（与战场同一函数，卡面/热区所见即所得）
    *   picker:   拾取器（卡/背板注册进同一拾取协议；可不传=纯展示）
-   *   bakeText: 标题烘焙 (text, {fontPx, tint}) => {texture,width,height}，缺省 bakeAutoLine
    *   idPrefix: 拾取 id 前缀（战斗牌堆查看器 'viewer:' 与 kit 卡组视图 'deckview:' 互不撞车）
    *   bgZ:      模态层深度（牌堆查看器 80；卡组视图要压过全屏选卡/面板模态 → 170）
    */
-  constructor({ cardWidth, cardHeight, bakeFace, picker = null, bakeText = null,
+  constructor({ cardWidth, cardHeight, bakeFace, picker = null,
     idPrefix = 'viewer:', bgZ = BG_Z } = {}) {
     super();
     this._cardWidth = cardWidth;
     this._cardHeight = cardHeight;
     this._bakeFace = bakeFace;
     this._picker = picker;
-    this._bakeText = bakeText || defaultBakeText;
     this._idPrefix = idPrefix;
     this._bgId = `${idPrefix}bg`;
     this._bgZ = bgZ;
@@ -79,7 +76,7 @@ export class CardGalleryObject extends THREE.Group {
     this._opened = true;
     this.zone = zone;
 
-    // 模态背板：盖满整条取景带（含底部手牌区——旧版只盖 -50~50，手牌扇从背板下露出）
+    // 模态背板：盖满整条取景带（含底部手牌区）
     this._bg = new THREE.Mesh(
       new THREE.PlaneGeometry(HALF_UI_W * 2, WORLD_HEIGHT),
       new THREE.MeshBasicMaterial({ color: 0x0a0b10, transparent: true, opacity: 0.86 }),
@@ -222,7 +219,7 @@ export class CardGalleryObject extends THREE.Group {
 
   _addText(text, opts) {
     if (!text) return;
-    const { texture, width, height } = this._bakeText(text, { fontPx: opts.fontPx, tint: opts.tint });
+    const { texture, width, height } = bakeAutoLine(text, { fontPx: opts.fontPx, tint: opts.tint });
     const mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(width / 10, height / 10),
       new THREE.MeshBasicMaterial({ map: texture, transparent: true }),
@@ -231,14 +228,4 @@ export class CardGalleryObject extends THREE.Group {
     this.add(mesh);
     this._texts.push(mesh);
   }
-}
-
-// 标题烘焙缺省：粗体白字+深描边（textBakers 同语言）；node 无 document 走占位尺寸
-function defaultBakeText(text, { fontPx = 20, tint = '#ffffff' } = {}) {
-  if (typeof document === 'undefined') {
-    const texture = new THREE.Texture();
-    texture.needsUpdate = true;
-    return { texture, width: Math.max(1, fontPx * text.length * 0.7), height: fontPx * 1.4 };
-  }
-  return bakeAutoLine(text, { fontPx, tint });
 }

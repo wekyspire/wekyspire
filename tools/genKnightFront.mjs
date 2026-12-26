@@ -1,6 +1,6 @@
 // 骑士正面立牌（ComfyUI · Qwen Image 2.1 · **纯 txt2img**）：
-// 概念图/背面图是**样貌参考**（用户 2026-09-25 明确：不是 img2img 底图——构图会被锚图继承，
-// 首批拿概念图当底 → 产物全是动态特写白雾环境，全废）。样貌经视觉专家从两图提炼成规格书
+// 概念图/背面图是**样貌参考**（不是 img2img 底图——构图会被锚图继承，
+// 拿概念图当底产物会全是动态特写白雾环境）。样貌经视觉专家从两图提炼成规格书
 // （见 PROMPT），构图由 prompt 全权定义：黑底、正面全身站像、整人在框内留边。
 // 产物 art_src/knight_front/cand_<i>_<seed>.png → 亮度抠透+内容框 → unit_player_front.webp。
 // 用法：node tools/genKnightFront.mjs [--count=N]
@@ -28,7 +28,6 @@ function buildWorkflow(seed) {
     '459': { class_type: 'EmptyLatentImage', inputs: { width: 1024, height: 1024, batch_size: 1 } },
   };
 }
-// 接线修正：KSampler latent_image 指向空 latent
 async function waitDone(promptId) {
   for (let i = 0; i < 150; i++) {
     await new Promise(r => setTimeout(r, 2000));

@@ -15,7 +15,7 @@ import gsap from 'gsap';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
   Fn, uniform, uv, texture,
-  vec2, vec3, vec4, float,
+  vec2, vec3, vec4,
   mix, dot, exp, abs, length, smoothstep, oneMinus,
 } from 'three/tsl';
 import { TextBlockObject } from '../objects/TextBlockObject.js';
@@ -148,8 +148,6 @@ export function playFloorClearRow({ chrome, marker, encounter, boss = false, uni
   const handle = {
     done: false,
     total: entries.length,
-    _entries: entries,   // 探针面（验收断言读 rec.clear/fade；生产不消费）
-    _group: group,
     _t: 0,
     // 视觉落定回执（末敌崩解完，不含灰尾）：爬升指令的节拍闸——本层有房间时
     // 相机不爬，靠它把「房间切幕」压到崩解演完之后

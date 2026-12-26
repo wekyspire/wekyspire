@@ -8,7 +8,7 @@
 // 链路：chantSceneFx（qiFlow 主题）→ createQiOrbitLink(pool).start/setAnchor/setLevel。
 import {
   Fn, If, uniform,
-  uint, int, float, vec3, vec4,
+  int, float, vec3, vec4,
   fract, sin, cos, clamp, mix,
   select, instanceIndex,
 } from 'three/tsl';
@@ -144,7 +144,7 @@ export const QI_ORBIT = defineParticleType({
 
 /**
  * qiFlow 环绕门面（chantSceneFx 用）：start/stop 控持续发射，setAnchor 每帧跟人，
- * setLevel 推包络（密度走 rateScale、速度/亮暗走 uLevel）。池缺位（非 WebGPU）返回 null。
+ * setLevel 推包络（密度走 rateScale、速度/亮暗走 uLevel）。池缺位返回 null。
  * @param {object|null} pool 世界 GPU 池
  * @param {{ radiusK?: number }} cfg radiusK = 环绕半径占立牌高的比例
  */

@@ -9,7 +9,7 @@
 //   ｜ 布光 knob 同 roomGallery：?hemi=&moon=&fill=&ba=&bb=&glow=&glowd=&cf=&cfd=&fire=&fired=&lamp=&lampd=
 
 import * as THREE from 'three';
-import { WebGPURenderer } from 'three/webgpu'; // WebGPU 迁移：画廊页同迁（kit 族单例已是 Node 材质）
+import { WebGPURenderer } from 'three/webgpu';
 import { composeRoom } from '../stage/scenes/rooms/composeRoom.js';
 import { RECIPES } from '../stage/scenes/rooms/presets.js';
 import { createVolumetricMoonlight } from '../stage/scenes/volumetricMoon.js';
@@ -18,7 +18,7 @@ import { LIGHTING_PRESETS } from '../stage/scenes/rooms/lighting.js';
 import { createSlotMachineRig } from '../stage/scenes/interactive/slotMachineRig.js';
 import { createBankMachineRig } from '../stage/scenes/interactive/bankMachineRig.js';
 import { createVendingMachineRig } from '../stage/scenes/interactive/vendingMachineRig.js';
-import { FLOOR_Y } from '../stage/scenes/dungeon3D.js';
+import { FLOOR_Y } from '../stage/scenes/rooms/walls.js';
 import { MachineMarkerObject } from '../stage/objects/MachineMarkerObject.js';
 
 const params = new URLSearchParams(location.search);
@@ -69,7 +69,7 @@ let room = null;
 let composer = null;
 let time = 0;
 const rigs = new Map();      // name -> rig（老虎机/银行机的动画驱动）
-const markerRings = [];      // name -> 地面光环（hover 提亮）
+const markerRings = [];      // name -> 浮标条目 { name, marker, entry }（hover 提亮）
 let focused = null;          // 当前聚焦的机器名
 const camTween = { active: false, t: 0, dur: 0.85, from: null, to: null };
 // 摇杆次数计数器（吞噬进度）：正式流程里来自 panelSnapshot.snap.slot.devour，调试门里本地模拟
@@ -213,7 +213,7 @@ function focusMachine(name) {
   const fwd = new THREE.Vector3(Math.sin(m.entry.ry), 0, Math.cos(m.entry.ry));
   startCamTween(sp.clone().addScaledVector(fwd, dist), sp.clone());
   // 焦点布光：zoomin 时外围压暗、**正面补光**把机器中央屏幕区打亮。
-  // 光心就落在屏幕中心（不许抬高——抬高会变顶光，正面屏幕反而照不亮，用户报障）。
+  // 光心就落在屏幕中心（不许抬高——抬高会变顶光，正面屏幕反而照不亮）。
   room.lighting?.setFocus(sp.clone(), { strength: 1 });
   rig?.setFocus(true);                    // 怼脸时抑制机体抖动（近景里同样位移看起来更剧烈）
 
@@ -345,7 +345,7 @@ function rebuild() {
   scene.fog = fogDef
     ? new THREE.Fog(fogDef.color, fogDef.near, fogDef.far)
     : new THREE.Fog(0x070a12, 165, 310);
-  if (room.moonlight && typeof renderer.setRenderTarget === 'function' && !params.has('nocomposer')) {
+  if (room.moonlight && !params.has('nocomposer')) {
     composer = createVolumetricMoonlight({ light: room.moonlight, tint: room.grading?.tint });
     composer.resize(window.innerWidth, window.innerHeight);
   }
@@ -382,8 +382,8 @@ function rebuild() {
       ]);
       rig.setDisplay?.('余额 30');
     }
-    // 头顶浮标 = **一枚跳动的发光箭头**（与正式房间同一件对象；
-    // 去掉地面光环与光柱，只留箭头）——⚠ 底在房间地平（FLOOR_Y），箭尖指着机器顶
+    // 头顶浮标 = **一枚跳动的发光箭头**（与正式房间同一件对象，无地面光环与光柱）
+    // ——⚠ 底在房间地平（FLOOR_Y），箭尖指着机器顶
     const topY = new THREE.Box3().setFromObject(entry.object).max.y;
     const marker = new MachineMarkerObject({ size: Math.max(1, entry.scale * 0.52) });
     marker.position.set(entry.x, FLOOR_Y + Math.max(4, topY - FLOOR_Y + 1.3), entry.z);

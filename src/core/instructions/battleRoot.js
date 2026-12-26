@@ -1,20 +1,20 @@
 import BattleInstruction from '../kernel/BattleInstruction.js';
 import { cloneSkillRuntime } from '../state/skillRuntime.js';
 import { moveCard, aliveEnemies } from '../state/battleState.js';
+import { initGuard, PLAYER_TURN_SHIELD } from '../state/guard.js';
 import { enterBattle } from '../skills/helpers.js';
-import { getSkillDefinition } from '../skills/registry.js';
 import { keywordsOf } from '../skills/cardModifiers.js';
 import { getAbilityDefinition } from '../abilities/registry.js';
 import { getRelicDefinition } from '../relics/registry.js';
 import { activeRelics, refreshRunModifiers } from '../run/prep.js';
-import { withMomentumBonus } from './aiAct.js';
+import { refreshIntentions } from './aiAct.js';
 import { AddEffectInstruction } from './effects.js';
 import { applyPendingDebuffsToBattle } from '../run/rooms/bank.js';
 import { getEnemyDefinition } from '../enemies/registry.js';
 import { getAllyDefinition } from '../allies/registry.js';
 import { DrawCardsInstruction } from './cards.js';
 import { TurnStartInstruction } from './turn.js';
-import { DealDamageInstruction, ClearShieldInstruction } from './combat.js';
+import { DealDamageInstruction, ClearShieldInstruction, GainShieldInstruction } from './combat.js';
 import { ConsumeManaInstruction } from './resources.js';
 
 // 战斗根指令：完成 = 战斗结束。子节点固定为 战前 → 回合循环 → 战后。
@@ -91,10 +91,9 @@ export class PreBattleInstruction extends BattleInstruction {
           ctx.kernel.addSubscription({ window: 'battle', ...sub, owner: `relic:${relicId}` });
         }
       }
-      // 防御效果化：defense 不是角色数值——数值面板显示不出，
-      // 改走效果轨（EFFECTS.md「防御」词条对齐）。各单位 base 防御在 PreBattle 统一转为
-      // 「防御」效果：敌人 createUnit 的 defense、遗物 runModifiers（龙鳞碎片=战斗开始
-      // 防御2）**零改动自动入轨可见**；此后对防御的一切增减一律 AddEffect（不再直改字段）。
+      // 防御走效果轨（EFFECTS.md「防御」词条对齐）：defense 不是角色数值，数值面板显示不出。
+      // 各单位 base 防御在 PreBattle 统一转为「防御」效果：敌人 createUnit 的 defense、遗物 runModifiers
+      // （龙鳞碎片=战斗开始防御2）；此后对防御的一切增减一律 AddEffect。
       for (const unit of [player, ...aliveEnemies(battleState), ...battleState.allies]) {
         if (unit.defense > 0) {
           ctx.kernel.submitInstruction(new AddEffectInstruction({
@@ -107,7 +106,8 @@ export class PreBattleInstruction extends BattleInstruction {
       // def.onBattleStart(ctx, unit)：此时内核活着（本指令执行中），一切世界变更
       // 一律提交指令（AddEffect / GainShield……），PRE 修饰与播报同管线——不直改字段。
       for (const unit of aliveEnemies(battleState)) {
-        getEnemyDefinition(unit.defId)?.onBattleStart?.(ctx, unit);
+        initGuard(unit, runState.storyMode);
+        getEnemyDefinition(unit.defId).onBattleStart?.(ctx, unit);
       }
 
       // 玩家最后攻击目标追踪（瑞米索敌口径：跟随主角最后攻击过的敌人）。
@@ -129,11 +129,9 @@ export class PreBattleInstruction extends BattleInstruction {
       //   -50      = 本订阅（清盾）
       //   ≤ -100   = 回合开始的「出现类」效果（如「第二回合开始时获得12护盾」的光滑小圆盾）——
       //              它们必须排在清盾之后，否则刚发的盾会被立刻清掉。
-      // 首回合不清：PreBattle 已把护盾置 0，而"战斗开始时获得护盾"的遗物刚发下来，
-      // 清掉等于白给（黑山岩/拟钢碎片）。
       // 首回合豁免只给**玩家**：玩家的开局盾来自遗物（黑山岩/拟钢碎片），若在自己第一回合开始就清，
       // 等于白给。**敌方首回合照清**——敌方开局盾是设计好的"只护住玩家第一回合"
-      // （沼泽伏击者 18 盾），清早了才是对的（既有用例「开局自带盾18」即此意图）。
+      // （沼泽伏击者 20 盾），清早了才是对的。
       ctx.kernel.addSubscription({
         when: TurnStartInstruction,
         phase: 'post',
@@ -151,6 +149,22 @@ export class PreBattleInstruction extends BattleInstruction {
         },
         owner: 'core:shieldReset',
       });
+      // 回合开始的持续伤害、清盾之后才起新盾。首回合遗物盾照常叠加。
+      if (!runState.storyMode) {
+        // 抽牌、弃牌等被动伤害也可能破防，不能只等出牌结束时刷新意图。
+        ctx.kernel.addSubscription({
+          when: AddEffectInstruction, phase: 'post', owner: 'core:guardIntent',
+          filter: i => i.source === 'guardBreak',
+          react: (_, c) => refreshIntentions(c),
+        });
+        ctx.kernel.addSubscription({
+          when: TurnStartInstruction, phase: 'post', priority: -75,
+          owner: 'core:turnShield',
+          filter: instr => instr.side === 'player',
+          react: (instr, c) => c.kernel.submitInstruction(
+            new GainShieldInstruction({ target: c.player, amount: PLAYER_TURN_SHIELD }), instr),
+        });
+      }
 
       // 本回合魏启消耗台账（余热系列「每消耗过 N 蓝回 M 蓝」的读数源）：只记实付
       // （result.consumed，X 费/透支/减免后均为 clamp 真值），回合开始随
@@ -167,23 +181,15 @@ export class PreBattleInstruction extends BattleInstruction {
       });
 
       // 初始意图预览**不能在这里算**——上方 onBattleStart 提交的效果（如静电毛球的
-      // 电动）还是待执行子指令，此刻读面板会漏（T1 意图曾显示「友军0名：攻击+0」）。
+      // 电动）还是待执行子指令，此刻读面板会漏。
       // 挪到 stage 1：子指令落地后再算，所见即所算。
       ctx.presenter?.battleStart?.({ battleState, runState });
       return false;
     }
     if (this._stage === 1) {
-      const { battleState } = ctx;
-      // 初始意图预览（getIntention 第二参传 battleState：读场面状态的意图要用）；
-      // 盟友（瑞米等）同规则——AIUnit 意图不是敌方专利
-      for (const e of battleState.enemies) {
-        const def = getEnemyDefinition(e.defId);
-        e.intention = def.getIntention ? withMomentumBonus(e, def.getIntention(e, battleState)) : { kinds: ['unknown'] };
-      }
-      for (const a of battleState.allies) {
-        const def = getAllyDefinition(a.defId);
-        a.intention = def.getIntention ? withMomentumBonus(a, def.getIntention(a, battleState)) : { kinds: ['unknown'] };
-      }
+      // 初始意图：战前子指令落地后全量刷新——读场面状态的意图所见即所算，
+      // 晕眩单位（战前遗物等赋予）预告跳过
+      refreshIntentions(ctx);
       ctx.kernel.submitInstruction(
         new DrawCardsInstruction({ count: ctx.battleState.config.initialDraw }), this);
       return false;

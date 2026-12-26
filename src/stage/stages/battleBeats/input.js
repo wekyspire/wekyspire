@@ -1,8 +1,8 @@
 // 指针输入域（BattleStage 原型混入，this = BattleStage 宿主）：
-import { setCardShiftDown } from '../../objects/CardObject.js';
 import { isDeckChipHit } from '../../objects/DeckChipObject.js';
 // hover/拖拽/瞄准/Shift 详情/滚轮 + 目标池与判定。App.vue 指针路由进 handlePointer*；
-// 输入态存宿主字段（_hoveredCardId/_dragging/_aiming/_shiftDown 等），与视图/同步域共享。
+// 输入态存宿主字段（_hoveredCardId/_dragging/_aiming 等），与视图/同步域共享。
+// Shift 键态由 CardObject 模块级通用件监听 window，各卡面自行合成详情态。
 
 /** 出牌线（世界 y）：拖拽过此线松手 = 打出（免目标卡）。 */
 export const PLAY_LINE_Y = -20;
@@ -62,14 +62,14 @@ export const inputBeats = {
     if (this._panel) { this._panel.onHover(hit); this._syncButtonHover(null); return; }
     this._syncButtonHover(hit);
     this._setOverCard(hit);
-  }
+  },
 
   /**
-   * 战斗常驻按钮（结束回合 / 换卡）的悬停态。这两枚是**直接挂在舞台上**的 CardObject，
-   * 不像休息房面板按钮那样走 `PanelObject.onHover → ButtonObject.setHovered` —— 漏喂就完全
-   * 没有 hover 反馈。悬停走按钮面的 active 主题（淡蓝底），与整套 `bakeButtonFace`
-   * 按钮同一套语言；传 null 清空（模态/拖拽/瞄准期间不该留高亮）。
-   */,
+   * 战斗常驻按钮（结束回合 / 弃牌）的悬停态。这两枚是**直接挂在舞台上**的 CardObject，
+   * 不走 `PanelObject.onHover → ButtonObject.setHovered`，漏喂就没有 hover 反馈。
+   * 悬停走按钮面的 active 主题（亮灰底），与整套 `bakeButtonFace` 按钮同一套语言；
+   * 传 null 清空（模态/拖拽/瞄准期间不该留高亮）。
+   */
   _syncButtonHover(hit) {
     const id = hit?.kind === 'button' ? hit.id : null;
     this._setButtonHover('main', id === 'btn:main');
@@ -113,7 +113,7 @@ export const inputBeats = {
       // 于后端（动画积压期）时，玩家看到什么就是什么，不可能"抢先"后端出牌
       const displayPlayable = this._views.get(hit.id)?.visualState !== 'disabled';
       if (displayPlayable && this.bridge.intents.canPlayCard(hit.id)) {
-        // 按投影 targetMode 分流：选目标卡进瞄准（卡留手牌），免目标卡旧式拖拽（卡随指针）。
+        // 按投影 targetMode 分流：选目标卡进瞄准（卡留手牌），免目标卡拖拽（卡随指针）。
         // **可选目标只剩一个时不进瞄准**：退化成免目标卡的拖拽交互（拖过出牌线即打出，
         // 目标自动取那唯一的候选人）——单目标也**不要**"点一下就出牌"，出牌手势必须
         // 一致（"点按"在手牌里没有语义，误触代价太大）。
@@ -218,7 +218,7 @@ export const inputBeats = {
       return;
     }
     if (hit.kind === 'card' && this._dumpMode) {
-      // D3 一键全弃：弃牌模式下点手牌无逐张挑选语义（进模式已全选）；
+      // 一键全弃：弃牌模式下点手牌无逐张挑选语义（进模式已全选）；
       // 确认走主按钮，取消走再点弃牌按钮。回合过渡锁期间模式已退，这里是兜底
       return;
     }
@@ -227,7 +227,7 @@ export const inputBeats = {
       // 灰按钮必须真的点不动，杜绝"显示灰但后端已可结算"的抢先操作
       if (!this._buttons.main.cardData?.enabled) return;
       if (this._dumpMode) {
-        // 弃牌提交：付一次阶梯费弃掉全部手牌（D3 一键全弃）；失败保持模式便于重试
+        // 弃牌提交：付一次阶梯费弃掉全部手牌（一键全弃）；失败保持模式便于重试
         if (this.bridge.intents.dumpCards([...this._dumpSel])) this._setDumpMode(false);
       } else if (this._pick) this.bridge.interaction.respond([...this._pick.selection]);
       else if (pending?.kind === 'confirm') this.bridge.interaction.respond(true);
@@ -253,8 +253,7 @@ export const inputBeats = {
       return;
     }
     if (hit.kind === 'card' && pending?.kind?.startsWith('select')) {
-      // 手牌单选：点牌即应答。多选不在这里（已由 _pick 覆盖层接管，见 _openPick——
-      // 「逐张累加再点确认」的私有通道已删，它只认旧 count 字段，是二重花刀卡死的根因）
+      // 手牌单选：点牌即应答。多选不在这里（由 _pick 覆盖层接管，见 _openPick）。
       if (!pending.candidates || pending.candidates.includes(hit.id)) {
         const lo = pending.min ?? 1; const hi = pending.max ?? lo;
         if (lo === 1 && hi === 1) this.bridge.interaction.respond([hit.id]);
@@ -291,13 +290,13 @@ export const inputBeats = {
   _targetableAimId(hit, mode) {
     if (hit?.kind !== 'unit') return null;
     return this._targetPool(mode).some(u => u.uniqueID === hit.id) ? hit.id : null;
-  }
+  },
 
   /**
    * 目标选择模式下的**唯一候选**：恰有一个存活目标时返回它的 uniqueID，否则 null。
    * 用途：① 单目标时把选目标卡退化成免目标卡的拖拽交互（松手时自动补上这个目标）；
    * ② 判断是否需要进入瞄准流程（多目标才需要）。
-   */,
+   */
   _soloTargetId(mode) {
     const pool = this._targetPool(mode);
     return pool.length === 1 ? pool[0].uniqueID : null;
@@ -316,16 +315,10 @@ export const inputBeats = {
     this._hoveredCardId = uniqueID;
     this._layoutAndTrack(); // 弹簧层软收敛到新目标，无 kill/重启的顿挫
     this._updatePendingPips();
-  }
+  },
 
   // ========== Shift 详情卡面（应用描述 ↔ 未应用描述临时切换） ==========
 
-  /** Shift 键态入口（单测直调；window 监听已由 CardObject 模块级通用件接管）。 */,
-  setShiftDown(on) {
-    on = !!on;
-    this._shiftDown = on;   // 本地镜像（排查读数用），生效走全局通用态
-    setCardShiftDown(on);
-  },
   // 指针压卡跟踪：整卡或卡面 token 都算"压着"——详情态悬到 S 方标（token）上也不得闪切回
   _setOverCard(hit) {
     const id = (hit?.kind === 'card' || hit?.kind === 'token') ? hit.id : null;
@@ -334,10 +327,5 @@ export const inputBeats = {
     this._refreshShiftFace();   // 喂悬停（详情面由卡内 shift×hover 合成）
     // 容量珠 hover 联动：指针压着的卡 → slot 按 card 主匹配，它占用的珠/迷你竖线改 HDR 色
     this._capacityBeads.setHover(id);
-  }
-
-  /**
-   * 卡 → 容量珠足迹：按快照手牌序走一遍占用账（激活咏唱按权重占蓝珠段、
-   * 迷你卡占幻影竖线、其余占绿珠），返回该卡的落位；不在手牌（查看器画廊等）→ null。
-   */,
+  },
 };

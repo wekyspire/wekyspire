@@ -1,14 +1,12 @@
 <script setup>
 // 游戏中弹出菜单（Esc 呼出）：继续/查看存档/设置（音效开关）/回到主菜单。
 // 存档为检查点制（层首/终局自动落盘），此处只读展示。
-import { computed, inject } from 'vue';
+import { computed } from 'vue';
 import { settings, toggleSound, setVolume, toggleFxPost, setRenderQuality, setMaxRenderRes } from '../settings.js';
 import { readSave } from '../saves.js';
 
 const props = defineProps({ ctrl: { type: Object, required: true } });
 const emit = defineEmits(['close', 'toTitle']);
-// App.vue 挂载的全局共享 popup，菜单内需要提示时直接调用（如读档失败等）
-const showMenuPopup = inject('showMenuPopup', null);
 
 const save = readSave(props.ctrl.run.storyMode); // 只看当前模式自己的存档槽
 const savedAtText = computed(() => save ? new Date(save.savedAt).toLocaleString() : '');

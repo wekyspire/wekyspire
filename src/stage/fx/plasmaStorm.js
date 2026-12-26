@@ -27,12 +27,13 @@ const CORE = vec3(3.0, 3.7, 5.6);
 const HALO = vec3(0.34, 0.80, 2.30);
 
 /**
- * 折线雷着色（vec4，加色直出）。Fn 4 参纪律，参数打包：
+ * 折线雷着色（vec4，加色直出）。Fn 5 参（vUv, uTime, uSeed, uState, uMisc），标量打包：
  *   uSeed  = (相位, leaf 中段鼓胀指数, end 靶端收细量, tip 端点亮斑强度)
  *   uState = (淡出, 生长进度, 亮度, wave 波形横向幅度)
+ *   uMisc  = (激发窗长度 tail，沿 v；其余分量未用)
  * 色参常量 vec3 烘进节点图（Color uniform 跨会话非确定，见 TSL 坑全集）。
  */
-export const boltShade = Fn(([vUv, uTime, uSeed, uState, uMisc]) => {
+const boltShade = Fn(([vUv, uTime, uSeed, uState, uMisc]) => {
   const fade = uState.x;
   const prog = uState.y;
   const energy = uState.z;
@@ -165,7 +166,7 @@ function makeBoltGeometry() {
 const _bv = new THREE.Vector3();
 const _bd = new THREE.Vector3();
 /**
- * 单根雷条带：四顶点升级成 33 行折线（中点位移生成大折→碎折），端点直写世界
+ * 单根雷条带：33 行折线（中点位移生成大折→碎折），端点直写世界
  * 坐标、截面轴 = 局部航线 × 视向（面向镜头）。
  * @returns {{dir:THREE.Vector3, lateral:THREE.Vector3, dist:number, at:(t)=>THREE.Vector3,
  *   latAt:(t)=>THREE.Vector3}} 主折线信息（分支从中心线取点用；返回向量勿改）
@@ -417,8 +418,8 @@ export function makePlasmaStorm(layer, { particles = null } = {}) {
     });
   }
 
-  // 雷云节奏：成簇爆发（一场 2~6 道，错开 0~110ms）→ 随机间歇 0.2~1.3s。
-  // 每道弧仍是短命驻留（160~300ms），但**由场次调度**，不是各槽匀速轮转。
+  // 雷云节奏：成簇爆发（P1 一场 1~3 道、P2 一场 3~5 道，道与道错开 0~110ms）→ 随机间歇
+  // （见 gustDelay）。每道弧仍是短命驻留（160~300ms），但**由场次调度**，不是各槽匀速轮转。
   const st = {
     cur: 0, target: 0, pulse: 0, burstN: 0, burstT: 0, sparkCd: 0,
     gustT: 0.12, gustLeft: 0,
@@ -442,7 +443,7 @@ export function makePlasmaStorm(layer, { particles = null } = {}) {
     const p2 = (unit._bossPhase ?? 1) >= 2;
     const maxOn = Math.min(SLOT_MAX, Math.max(
       Math.round(lv * SLOT_MAX), st.burstT > 0 ? st.burstN : 1));
-    // 只从**当前可显示**的槽里抽（旧版从全 6 槽抽，低 level 常抽到被 maxOn 隐藏的槽
+    // 只从**当前可显示**的槽里抽（若从全 6 槽抽，低 level 常抽到被 maxOn 隐藏的槽
     // → 整场没有一道可见 = P1 读成「没有常驻雷」）
     const pool = slots.slice(0, Math.max(1, maxOn));
     for (let i = pool.length - 1; i > 0; i--) {
@@ -659,7 +660,7 @@ export function plasmaSlash(ctx, deps, {
   return Promise.all(jobs);
 }
 
-/** 命中迸裂：自命中点向外炸出数道短雷（电的冲击反馈，取代钝器拳环）。 */
+/** 命中迸裂：自命中点向外炸出数道短雷（电的冲击反馈，不用钝器拳环）。 */
 export function plasmaBurst(ctx, deps, {
   at, size = 20, count = 5, ms = 210, energy = 0.95,
 } = {}) {

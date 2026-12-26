@@ -1,5 +1,5 @@
 // G-buffer 深度的透明件遮挡（deferred 路径专用）：forward 余量 pass 不写深度、光照输出
-// RT 不挂深度附件（W2⑨），透明件在自家材质里采 G-buffer 深度做比较——
+// RT 不挂深度附件，透明件在自家材质里采 G-buffer 深度做比较——
 //   硬测试（立牌类）：applyGbufHardTest(material)——被遮挡像素 alphaTest 强制不过（discard），
 //                     不碰 colorNode，与 unitBodyFx 等补丁零冲突；
 //   软衰减（粒子类）：gbufSoftFadeFactor(range) 节点乘进 colorNode（加法混合下等效淡出，

@@ -1,6 +1,6 @@
 // 火盆（CATALOG #40）：「三足立式火盆，炭堆余焰」——prop 类（metal+stone 炭+unlit 焰 三族）。
 // 原点=底面中心（y=0 落地）；三足外撇托举炭盆，全高约 4（M 档）。
-// 布光职责：tags 声明 lightSource/fire 即"这里有火"——不私设 PointLight（CATALOG §6）；
+// 布光职责：tags 声明 lightSource/fire 即"这里有火"——不私设 PointLight；
 // 余焰用 unlit 族冷白压暗锥 + P.ember 炭星（同 wallTorch/candleStand 语言）。
 // 变体走 build(opts)：炭块数/火苗数/燃灭。
 

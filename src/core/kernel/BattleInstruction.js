@@ -7,12 +7,9 @@
 //   WAIT        挂起：留栈并暂停内核泵，等待外部 resume（玩家输入/回合等待）
 export const WAIT = 'INSTRUCTION_WAIT';
 
-let nextInstructionId = 1;
-
 export default class BattleInstruction {
-  constructor({ parentInstruction = null } = {}) {
-    this.id = nextInstructionId++;
-    this.parentInstruction = parentInstruction;
+  constructor() {
+    this.parentInstruction = null; // 由 kernel.submitInstruction 赋值（根节点由战斗装配指派）
     this.children = [];
     this._nextChildIndex = 0;
     this._isCompleted = false;

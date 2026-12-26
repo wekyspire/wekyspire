@@ -1,7 +1,7 @@
 // FloorPreviewObject：prep 的楼层内容预告（塔左半屏大立牌列）——FloorChromeObject 的子件
 // （世界空间 billboard 链的末端：塔钉→层号→引出线→本件），自身局部单位按 ui 尺寸建、
 // 由宿主缩放折到塔深处世界尺寸。
-// 塔楼改制（0.15.0）泛化（前身 EnemyPreviewObject）：**任何楼层都有内容锚**——
+// **任何楼层都有内容锚**——
 //   · 战斗类层（battle/elite/boss）：敌人立牌列 + 名称（立牌走 unitArt 共享缓存，晚到补挂；
 //     Boss 放大一档吃敌人红，精英名称吃精英橙）
 //   · 房间类层（rest/shop/event/challenge/market/myth/gurpas）：楼层身份符号 + 类型名
@@ -10,9 +10,7 @@
 // world 空间，kind 'row'；房间类符号不拾取）；宿主整体淡出经 setFade 乘进。
 import * as THREE from 'three';
 import { TextBlockObject } from './TextBlockObject.js';
-import { sharedUnitArtCache } from '../art/unitArt.js';
 import { KIND_SEMANTICS, kindGlyphTexture } from './kindGlyphs.js';
-import { UI_FONT } from '../richtext/uiFont.js';
 import { GpuResourceScope, pinGpuResource } from '../gpuResources.js';
 
 const STANDEE_H = 17;        // 立牌高（wu）
@@ -28,7 +26,7 @@ export const PREVIEW_LAYOUT = { STANDEE_H, STANDEE_GAP, NAME_GAP, BOSS_SCALE: 1.
 // 脚下软影：共享烘焙（径向渐变黑椭圆——悬浮立牌的「落地」锚）
 let _shadowTex = null;
 export function previewShadowTexture() {
-  if (_shadowTex || typeof document === 'undefined') return _shadowTex;
+  if (_shadowTex) return _shadowTex;
   const c = document.createElement('canvas');
   c.width = c.height = 128;
   const g = c.getContext('2d');
@@ -48,12 +46,11 @@ const ROOM_KINDS = new Set(['rest', 'shop', 'event', 'challenge', 'market', 'res
 const tintCss = (c) => `#${(c & 0xffffff).toString(16).padStart(6, '0')}`;
 
 export class FloorPreviewObject extends THREE.Group {
-  constructor({ bakeText = null, unitArt = null, picker = null } = {}) {
+  constructor({ unitArt }) {
     super();
     this.name = 'floorPreview';
-    this._bakeText = bakeText;
-    this._unitArt = unitArt ?? ((typeof document !== 'undefined') ? sharedUnitArtCache : null);
-    this._picker = picker;
+    this._unitArt = unitArt;
+    this._picker = null;
     this._pickIds = [];
     this._entries = [];   // { defId, name, standee, mesh, mat, shadow, label, lift, liftT, index }
     this._sig = null;
@@ -62,7 +59,7 @@ export class FloorPreviewObject extends THREE.Group {
     this._layoutHalf = 0; // 当前编排半宽（宿主定引出线落点用）
     this._gpu = new GpuResourceScope('floorPreview');
     this._content = null; // 每次内容重建一个子 scope（_clear 时整体释放）
-    this._unsubArt = this._unitArt?.addOnLoad(() => this._applyArt()) ?? null;
+    this._unsubArt = this._unitArt.addOnLoad(() => this._applyArt());
   }
 
   /**
@@ -90,12 +87,12 @@ export class FloorPreviewObject extends THREE.Group {
     const h = STANDEE_H * scale;
     items.forEach((e, i) => {
       const g = new THREE.Group();
-      // 脚下软影（立牌底缘之下，z 垫底；node 无 document 时纯黑素面回落）
+      // 脚下软影（立牌底缘之下，z 垫底）
       const shadow = new THREE.Mesh(
         new THREE.PlaneGeometry(h * 0.72, h * 0.2),
         new THREE.MeshBasicMaterial({
           transparent: true, opacity: 0, fog: false,
-          ...(previewShadowTexture() ? { map: previewShadowTexture() } : { color: 0x000000 }),
+          map: previewShadowTexture(),
         }),
       );
       shadow.position.set(0, -h / 2 + h * 0.06, -0.05);
@@ -104,7 +101,7 @@ export class FloorPreviewObject extends THREE.Group {
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(h, h), mat);
       g.add(mesh);
       const label = new TextBlockObject({
-        bakeText: this._bakeText, fontPx: boss ? 17 : 14,
+        fontPx: boss ? 17 : 14,
         tint: boss ? '#f08080' : (kind === 'elite' ? '#eda24e' : '#c2c2c2'),
       });
       label.setText(e.name ?? e.defId, { maxWidth: 120 });
@@ -136,20 +133,20 @@ export class FloorPreviewObject extends THREE.Group {
       new THREE.PlaneGeometry(ROOM_GLYPH_H * 0.7, ROOM_GLYPH_H * 0.18),
       new THREE.MeshBasicMaterial({
         transparent: true, opacity: 0, fog: false,
-        ...(previewShadowTexture() ? { map: previewShadowTexture() } : { color: 0x000000 }),
+        map: previewShadowTexture(),
       }),
     );
     shadow.position.set(0, -ROOM_GLYPH_H / 2 + ROOM_GLYPH_H * 0.05, -0.05);
     g.add(shadow);
     const mat = new THREE.MeshBasicMaterial({
       transparent: true, opacity: 0, fog: false,
-      ...(tex ? { map: tex } : { color: 0xffffff }),
+      map: tex,
     });
     mat.color.set(sem.color);
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_GLYPH_H, ROOM_GLYPH_H), mat);
     g.add(mesh);
     const label = new TextBlockObject({
-      bakeText: this._bakeText, fontPx: 16, tint: tintCss(sem.color),
+      fontPx: 16, tint: tintCss(sem.color),
     });
     label.setText(sem.label, { maxWidth: 140 });
     label.position.set(0, -ROOM_GLYPH_H / 2 - NAME_GAP, 0.1);
@@ -189,7 +186,7 @@ export class FloorPreviewObject extends THREE.Group {
   _applyArt() {
     if (this._sig?.endsWith('|room')) return;   // 房间类：身份符号，无 unitArt
     for (const e of this._entries) {
-      const img = this._unitArt?.get(e.defId, 'enemy');
+      const img = this._unitArt.get(e.defId, 'enemy');
       if (!img?.width) continue;
       const oldMap = e.mat.map;
       const tex = this._content.create(() => {

@@ -40,7 +40,7 @@ export function createCampTrainingMachine(ctx) {
     // 陈设型：无 rig（不设 createRig）
     kinds: ['camp', 'training'],
     // 篝火（营地&训练场的交互物）：主体 = **火盆 + 火焰**（不含三足）——整件取景时腿占了半屏，
-    // 火苗顶到画外；换成"看火"，机器一般怼近一点（的交互节奏）。
+    // 火苗顶到画外；换成"看火"，取景比其它机器怼近一点。
     // 训练桩没有覆盖（null = 默认整件取景）。
     focusOf: (entry) => (entry.kind === 'camp'
       ? { fracH: 0.6, bottom: 0.38, pad: 0.9, subject: bowlSubject }
@@ -57,7 +57,7 @@ export function createCampTrainingMachine(ctx) {
      */
     pendingDuty(snap) {
       if (!snap) return null;
-      if (snap.room === 'campTraining' || snap.room === 'training') {
+      if (snap.room === 'campTraining') {
         if (snap.duty === 'trainingUpgrade') return 'pendingUpgrade';
         if (snap.duty === 'trainingDraw') return 'draw';
       }
@@ -71,7 +71,7 @@ export function createCampTrainingMachine(ctx) {
     onContinue() {
       const snap = ctx.snap();
       if (!snap) return false;
-      if (snap.room === 'campTraining' || snap.room === 'training') {
+      if (snap.room === 'campTraining') {
         if (snap.duty === 'trainingUpgrade') { _nudgeTraining('请先完成卡牌升级。'); return true; }
         if (snap.duty === 'trainingDraw') { _nudgeTraining('可选的抓牌还没处理。'); return true; }
       }

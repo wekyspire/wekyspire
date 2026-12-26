@@ -1,7 +1,8 @@
 {
   "name": "weiqi-chaos",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "private": true,
+  "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -14,11 +15,11 @@
     "gsap": "^3.13.0",
     "mitt": "^3.0.1",
     "three": "^0.185.1",
-    "vue": "^3.2.0",
-    "vue-router": "^4.5.1"
+    "vue": "^3.2.0"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^4.0.0",
+    "playwright": "^1.66.1",
     "vite": "^4.0.0"
   }
 }

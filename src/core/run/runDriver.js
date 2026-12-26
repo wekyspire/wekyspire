@@ -25,14 +25,13 @@ import { playEvent, eventView } from './rooms/event.js';
 // d.start().runToEnd();
 // d.expect(r => r.result === 'victory', '应当杀穿');
 //
-// 奖励领取/房间抉择目前走占位直通（completeRewards/completeRoom），
-// onRewards/onRoom 钩子随各系统落地逐个替换。
-// 占位输入应答：confirm → true；选牌类 → 候选前 N 个（无候选则空选择）。
+// 奖励领取、房间与进阶抉择走缺省直通（见 step 与 defaultRoomAction）。
+// 占位输入应答：confirm → true；选牌类 → 候选前 min 个（满足下限的最小选择；无候选则空选择）。
 // 确定性（不消耗 rng），保证同种子整局可复现；需要更聪明的抉择时用 onInput 钩子。
 function defaultInputAnswer(request = {}) {
   if (request.kind === 'confirm') return true;
   const candidates = request.candidates ?? [];
-  const count = Math.min(request.count ?? 1, candidates.length);
+  const count = Math.min(request.min ?? 1, candidates.length);
   return candidates.slice(0, count);
 }
 
@@ -40,7 +39,7 @@ export class RunDriver {
   constructor({
     seed = 1,
     profile = null,
-    totalFloors,                 // 覆盖塔高（故事模式/测试；缺省 44）
+    totalFloors,                 // 覆盖塔高（故事模式/测试；缺省 = TOWER_TOTAL_FLOORS）
     deck = [...BODY_STARTER_DECK], // 缺省=现行初始卡组（bodySkills 导出，随平衡改动同步）
     abilities = [],              // 初始不带能力
     player = {},                 // Player 构造参数覆盖
@@ -51,9 +50,6 @@ export class RunDriver {
     this.run = null;
     this.lastBattle = null;
     this.history = [];           // [{ floor, encounter, room }] 供确定性对账
-    this.onRewards = null;       // (run) => 奖励领取抉择（占位直通）
-    this.onRoom = null;          // (run) => 房间抉择（占位直通）
-    this.onAscension = null;     // (run) => 进阶事件抉择（占位直通）
   }
 
   start() {
@@ -100,7 +96,7 @@ export class RunDriver {
     return this;
   }
 
-  // 推进阶段机一步（end 时返回 false）。塔楼改制：prep 按楼层 kind 分岔——
+  // 推进阶段机一步（end 时返回 false）。prep 按楼层 kind 分岔——
   // 战斗类层开打，房间类层进房；挑战事件经 completeRoom 的 pendingOutcome 切
   // 'battle'（不经 prep，直接打）或房内换房（回 'room' 再走一步）。
   step() {
@@ -121,8 +117,7 @@ export class RunDriver {
         this.fightBattle();
         return true;
       case 'reward':
-        this.onRewards?.(this.run);
-        // 缺省领取策略：钩子未抉择时开第一个可用卡包并领首张候选（占位，供后续替换）
+        // 缺省领取策略：开第一个可用卡包并领首张候选
         if (!isRewardsClaimed(this.run)) {
           if (!this.run.rewards.packId) {
             chooseRewardPack(this.run, this.run.rewards.packs[0]);
@@ -132,7 +127,6 @@ export class RunDriver {
         completeRewards(this.run);
         return true;
       case 'room':
-        this.onRoom?.(this.run);
         this.defaultRoomAction(this.run);
         // 训练开始那一刻可能把阶段切到 'ascension'（房内升阶）：本步到此为止，
         // 进阶在下一步解掉并回房，再下一步继续房内剩余部分（可选段/篝火）→ completeRoom。
@@ -142,8 +136,7 @@ export class RunDriver {
         completeRoom(this.run);
         return true;
       case 'ascension':
-        this.onAscension?.(this.run);
-        chooseAscension(this.run, 'fire'); // 缺省加火灵脉（占位）
+        chooseAscension(this.run, 'fire'); // 缺省加火灵脉
         if (this.run.ascensionOffer) {
           chooseAscensionAbility(this.run, this.run.ascensionOffer[0] ?? null);
         }
@@ -153,12 +146,12 @@ export class RunDriver {
     }
   }
 
-  // 房间缺省抉择（占位直通）：钩子未处理时走各房最小默认行为
+  // 房间缺省抉择（直通）：各房的最小默认行为
   defaultRoomAction(run) {
     switch (run.currentRoom) {
       case 'campTraining':
         // 必做训练（升阶，达标则本步切 'ascension' 由后续步解掉）→
-        // 可选段缺省全做（4 选 1 取首张 + 尾款新制：优先 2C 模式逐张升，其次 1B）→（合并房）篝火。
+        // 可选段缺省全做（4 选 1 取首张 + 尾款：优先 2C 模式逐张升，其次 1B）→（合并房）篝火。
         // 幂等：房内升阶回房后会再进本分支，已做的部分直接跳过。
         if (!run.roomData?.trained) {
           beginTraining(run);
@@ -177,7 +170,7 @@ export class RunDriver {
             trainUpgradeStart(run, modes.twoC.length >= 2 ? 'twoC' : 'oneB');
           }
           const tier = run.roomData.pendingUpgrade.mode === 'twoC' ? 'C' : 'B';
-          const card = upgradableCards(run).find(rt => getSkillDefinition(rt.defId)?.tier === tier);
+          const card = upgradableCards(run).find(rt => getSkillDefinition(rt.defId).tier === tier);
           if (!card) throw new Error('训练尾款候选意外耗尽（pendingUpgrade 未清但无可升卡）');
           trainUpgrade(run, card.uniqueID);
         }
@@ -200,7 +193,7 @@ export class RunDriver {
         break;
       }
       default:
-        break; // 商店房（三机同房）缺省不消费：不买不抽不存（交互待 UI 接入）
+        break; // 商店房（三机同房）缺省不消费：不买不抽不存
     }
   }
 

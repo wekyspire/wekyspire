@@ -27,13 +27,8 @@ const relayBase = (relayParam
   ? new URL(relayParam, location.href).href
   : `http://${host}:${port}`).replace(/\/+$/, '');
 
-// 会话切换链接要保留「怎么找到中继」的原始参数（session/mode 由链接自己补）
-const linkQuery = new URLSearchParams();
-for (const [k, v] of q) if (k !== 'session' && k !== 'mode') linkQuery.set(k, v);
-if (!relayParam && !linkQuery.has('port') && !isLocalHost) linkQuery.set('port', port);
-
 const app = createApp(WatchApp, {
-  params: { host, port, session, mode, relay: relayParam, query: linkQuery.toString() },
+  params: { host, port, session, mode, relay: relayParam },
   relayBase,
 });
 

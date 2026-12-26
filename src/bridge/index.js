@@ -15,8 +15,7 @@ import { EventNames } from './events.js';
 //   bridge.start();
 // 组成：两条总线 + 动画队列 + presenter 翻译层 + 状态投影（标脏+拉取）
 //      + 意图层 + 结算期输入仲裁。
-// frontendBus/sequencer 可注入（S2）：Shell 传入 run 级共享实例后，战斗指令与
-// cutscene/房间/塔楼指令在同一队列定序（跨层演出链）；缺省自建（headless/测试）。
+// frontendBus/sequencer 可注入：Shell 传入战斗专用的实例；缺省自建（headless/测试）。
 export function createBridge({
   runState, enemies = [], allies = [], seed = 1, config = {},
   frontendBus: injectedFrontendBus = null, sequencer: injectedSequencer = null,
@@ -65,7 +64,7 @@ export function createBridge({
   const interactionRef = { current: null };
   presenter = createBridgePresenter({
     sequencer, frontendBus, backendBus, markDirty,
-    getSnapshot: () => { // sync 节拍 start 时拉取最新投影作快照；一次快照覆盖此前全部变更
+    getSnapshot: () => { // sync 节拍入队时拉取最新投影作快照；一次快照覆盖此前全部变更
       stateSync.clearDirty();
       return getProjection();
     },
@@ -76,7 +75,7 @@ export function createBridge({
   });
 
   const battle = createBattle({ runState, enemies, allies, seed, config, presenter });
-  const interaction = createInteractionHandler({ battle, backendBus });
+  const interaction = createInteractionHandler({ battle });
   interactionRef.current = interaction;
   const intents = createIntents(battle);
 

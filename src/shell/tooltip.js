@@ -1,5 +1,5 @@
 // tooltip 内容契约（塔楼/房间层共享的唯一解析器）：tooltipModel(kind, payload) →
-// 结构化模型 { title, delta?, body, tint? }，渲染统一走 TooltipOverlay（App.vue
+// 结构化模型 { title, body, tint? }，渲染统一走 TooltipOverlay（App.vue
 // 挂载的唯一样式宿主），本模块不产 HTML。
 //
 // token 源（Picker 3D 热区 / CardFacePreview DOM 热区 / 意图图标条）只产
@@ -52,7 +52,7 @@ function effectModel({ effectId, name }) {
 }
 
 // card：整卡预览模型——文字只有标题兜底（定义缺失时），正常路径 TooltipOverlay
-// 渲染 CardFacePreview 整卡（自身已含卡名/费用/正文，不再重复文本摘要）
+// 渲染 CardFacePreview 整卡（自身已含卡名/费用/正文，不重复文本摘要）
 function cardModel({ cardId, params }) {
   const def = (cardId != null && hasSkill(cardId)) ? getSkillDefinition(cardId) : null;
   if (!def) return { title: `[card] ${cardId}`, body: '' };
@@ -80,8 +80,9 @@ function cardsModel({ cardIds = [], params }) {
 
 // relic：遗物效果预览（面板遗物行 / 顶端资源栏遗物槽 hover）。标题带稀有度与槽位
 // （购物与装卸都要看这两个数），正文即效果描述。**正文是富文本**：遗物效果里常
-// 引用具体卡牌（如「将 1 张/card{relicRapidC}加入手牌」），渲染成卡名 + 系列徽章并
-// 支持 hover 弹整卡预览（markup 标记交给 TooltipOverlay → RichTextInline）。
+// 引用具体卡牌（如「将 1 张/card{relicRapidC}加入手牌」），渲染成卡名 + 系列徽章
+// （markup 标记交给 TooltipOverlay → RichTextInline；tooltip 宿主 pointer-events:none，
+// 正文里的引用不弹嵌套预览）。
 function relicModel({ relicId }) {
   if (relicId == null || !hasRelic(relicId)) return { title: `[relic] ${relicId}`, body: '' };
   const def = getRelicDefinition(relicId);
@@ -114,12 +115,14 @@ function modModel({ modId }) {
 }
 
 function intentionModel({ intention, unitName }) {
-  return { title: unitName ? `${unitName}的意图` : '意图', body: intentionSentence(intention) };
+  const short = intentionSentence(intention);
+  const note = intention?.note;
+  return { title: unitName ? `${unitName}的意图` : '意图',
+    body: note && note !== short ? `${short}\n${note}` : short, markup: hasMarkup(note ?? '') };
 }
 
 // 意图释义：设计稿（ENEMIES_1.md「意图预告」列）的简略口径——词元碎片逗号相接，
-// 不写散文、不带 note 补充说明（「藤鞭：中毒2（春风……）」这类详情只在 headless
-// 文本界面保留，UI 不给）。与 UnitObject 意图条图标一一对应
+// 详情在悬停时另起一行。与 UnitObject 意图条图标一一对应
 // （剑/阔剑/斧/钉剑/盾/升降箭头/星光/?）。
 const INTENTION_ACTS = Object.freeze({
   defend: '防御',

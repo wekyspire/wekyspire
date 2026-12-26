@@ -2,8 +2,8 @@
 // 摆放方法 = CATALOG 地块红线法：功能分区(zoning) → 地块红线(plots) → 沿街立面(facade)
 // → 撒印(stamping)，全程 createRng 确定性驱动；战场 keepout（站位 + 战线走廊）是绝对红线。
 //
-// 返回与 dungeon3D 同构的场景契约：{ group, torches, update, sampleStandeeTint, moonlight, skydome }
-// 另暴露 placements/openings 供契约测试断言（keepout 零违例 / 红线不重叠 / 确定性）。
+// 返回场景契约（字段见 composeRoom 尾部的 return）；其中 placements 随契约下发，
+// 供调试陈列页与售货机模块取摆位。
 
 import * as THREE from 'three';
 import {
@@ -11,11 +11,10 @@ import {
 } from '../kit/index.js';
 import { propRegistry, getProp } from '../props/index.js';
 import { DUNGEON } from '../dungeon.js';
-import { FLOOR_Y } from '../dungeon3D.js';
 import { buildSkydome } from '../skydome.js';
 import { buildMoonDust } from '../moonDust.js';
 import {
-  FLOOR_X0, FLOOR_X1, FLOOR_Z0, FLOOR_Z1, BACK_WALL_Z,
+  FLOOR_X0, FLOOR_X1, FLOOR_Z0, FLOOR_Z1, FLOOR_Y, BACK_WALL_Z,
   buildLeftWall, buildBackWall,
 } from './walls.js';
 import { buildFloor } from './floor.js';
@@ -44,7 +43,7 @@ const BAND_Y = { low: 7, mid: 20, high: 34 }; // 墙面装饰高度带（地板�
 
 // ---- 战场 keepout：由 battleLine + **战区留白带**（keepoutSlots）派生 ----
 // 注意用 keepoutSlots 而非 slots：后者是单位**站位**带（画面安全区，收窄防出画），
-// 留白要覆盖整条战线，两者解耦后改站位不再连带重排 PCG 道具。
+// 留白要覆盖整条战线；两者分开，改站位不会连带重排 PCG 道具。
 
 function slotPos(slot) {
   const bl = DUNGEON.battleLine;
@@ -53,8 +52,8 @@ function slotPos(slot) {
   return { x: x + slot.lane * bl.laneGap, z };
 }
 
-export function buildKeepout() {
-  const band = DUNGEON.keepoutSlots ?? DUNGEON.slots;
+function buildKeepout() {
+  const band = DUNGEON.keepoutSlots;
   const hard = [];
   const soft = [];
   const push = (slot, half, list) => {
@@ -77,7 +76,7 @@ export function buildKeepout() {
 
 const rectsIntersect = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.z0 < b.z1 && a.z1 > b.z0;
 
-// ---- 选品：tag 权重池（区带 tag + 内容 tag 加权；flash 产线已对齐此口径）----
+// ---- 选品：tag 权重池（区带 tag + 内容 tag 加权）----
 function zoneOf(def) {
   for (const t of def.tags || []) if (ZONE_TAGS.includes(t)) return t;
   return 'generic';
@@ -99,7 +98,7 @@ const isInteractiveFixture = (d) => (d.tags ?? []).includes('interactive');
 function poolByPlace(place, weights) {
   return [...propRegistry.values()].filter(
     // mount:'ceiling' 的件（吊香炉/吊灯/梁上巢）原点在天花板——进地面撒布只会埋进地板
-    // 浪费槽位，一律排除（顶挂走 ceiling 专用通道；glm-flash 诊断发现）
+    // 浪费槽位，一律排除（顶挂走 ceiling 专用通道）
     d => d.place === place && d.mount !== 'ceiling' && !isInteractiveFixture(d) && tagWeight(d, weights) > 0,
   );
 }
@@ -122,7 +121,7 @@ function pickWeighted(rng, pool, weights, { sizeBias = 0, wideBias = 0 } = {}) {
   return pool[pool.length - 1];
 }
 
-// ---- 摆位记录（placements）：暴露给契约测试 ----
+// ---- 摆位记录（placements）：随契约下发，供调试陈列页与售货机模块取摆位 ----
 function measure(obj) {
   const b = new THREE.Box3().setFromObject(obj);
   return { height: b.max.y - b.min.y, centerY: (b.max.y + b.min.y) / 2 };
@@ -134,7 +133,7 @@ function measure(obj) {
  * @param seed 房间种子（同种子恒定同布局）
  * @param override Boss 房间覆写（敌人 def roomOverride，深合并进配方；见 presets.js）
  */
-export function composeRoom(recipeId, seed = 'dev', override = null) {
+export function composeRoom(recipeId, seed, override = null) {
   const recipe = override ? mergeRecipeOverride(getRecipe(recipeId), override) : getRecipe(recipeId);
   setTheme(recipe.theme);
   const keepout = buildKeepout();
@@ -148,7 +147,7 @@ export function composeRoom(recipeId, seed = 'dev', override = null) {
   const staticRoot = new THREE.Group();
   staticRoot.name = `room:${recipeId}`;
   // 地板与撒印独立合批：它们是贴地接收面，castShadow 必须关——
-  // 水平薄板对低角度月光自投影 = 全场阴影痤疮（dungeon3D 地板只 receive 的口径）
+  // 水平薄板对低角度月光自投影 = 全场阴影痤疮（地板只 receive）
   // 可动组件（`live: true` 的构图定点件：老虎机/银行机这类带复杂动画的交互物）——
   // **不进静态合批**（合批后无法逐帧驱动子件），单独一根 root 并登记进 `interactives`
   const liveRoot = new THREE.Group();
@@ -169,7 +168,7 @@ export function composeRoom(recipeId, seed = 'dev', override = null) {
   const decalRoot = new THREE.Group();
   decalRoot.name = 'room:decals';
 
-  // 摆位记录（placements）：暴露给契约测试。onWall=墙面挂件；hosted=宿主顶摆件
+  // 摆位记录（placements）：随契约下发（调试陈列页与售货机模块读）。onWall=墙面挂件；hosted=宿主顶摆件
   // （与宿主同 x/z，不参与地板红线）；floating=顶挂（悬空，不涉地板红线）；
   // composition=配方构图定点（压阵大件，允许进战场 keepout，by design）。
   // scale=落地件整体放大系数（相机不动靠体量撑场面；fp 同步缩放，红线语义不变）。
@@ -306,7 +305,7 @@ export function composeRoom(recipeId, seed = 'dev', override = null) {
       build({ rng }) {
         const g = new THREE.Group();
         const inner = new THREE.Group();
-        // 尺寸克制（三轮报障"墙色大长方体/体素墙缺失"实为斜板冒充墙体）：
+        // 尺寸克制（板子一大就读成墙色大长方体、冒充墙体）：
         // 窄板（4~5.4 宽）+ 低板（13~20 高）+ 陡斜（42°+）——读作"塌下来的断板"而非墙
         const h = 13 + rng() * 7;
         const slab = K.box({ color: shade(P.stone, -0.3 + rng() * 0.16), size: [3.8 + rng() * 1.6, h, 2.2] });
@@ -340,7 +339,8 @@ export function composeRoom(recipeId, seed = 'dev', override = null) {
   const BREAKER_SPOTS = [
     { x: -52, z: -30 }, { x: -50, z: -4 },               // 左翼（左墙与战场之间）
     { x: 66, z: -10 }, { x: 74, z: 16 }, { x: 92, z: -22 }, // 右翼（右墙与敌排之间）
-    { x: 38, z: 40 }, { x: -46, z: 44 },                 // 近景框边（相机侧大剪影）
+    // 斜机位下 x=38 的近景高柱会正挡住敌排左端，把它移到画面右缘。
+    { x: 88, z: 40 }, { x: -46, z: 44 },
     { x: -60, z: -70, ry: 0 }, { x: 48, z: -70, ry: 0 },      // 背墙贴墙线
     { x: -82, z: 30, ry: Math.PI / 2 }, { x: -82, z: -52, ry: Math.PI / 2 }, // 左墙贴墙线
     { x: -76, z: -71, corner: true }, { x: 120, z: -71, corner: true },      // 背墙两角（塌方叙事位）
@@ -367,7 +367,7 @@ export function composeRoom(recipeId, seed = 'dev', override = null) {
       def = BREAKER_DEFS[kind];
     }
     const fp = def.footprint || { x: 4, z: 4 };
-    // 斜靠板收 cap（报障：2.2× 后是墙色巨板，读作旧墙体——它只需"斜线破竖横"，不需撑体量）
+    // 斜靠板收 cap（放到 2.2× 就是墙色巨板，读作墙体——它只需"斜线破竖横"，不需撑体量）
     const ksc = kind === 'leaningSlab' ? Math.min(scatterScale, 1.35) : scatterScale;
     const bhx = (fp.x / 2) * ksc;
     const bhz = (fp.z / 2) * ksc;
@@ -417,7 +417,7 @@ export function composeRoom(recipeId, seed = 'dev', override = null) {
   // LAMP_WALL_PUSH**——挂件从挂点向下垂（彩灯串/吊灯），落地口径会把光池放到挂点上方；
   // 而灯池还贴墙的话（灯珠离墙 ~1）会在墙上打出爆白的彩色斑，推离墙面才是柔和的彩色氛围光。
   // **落地件也必须推到体外**：老虎机/银行机这类箱体，光池落在 (x,z)=机身中心 = **箱子内部**，
-  // 于是"机身里有个大点光源"（报障：机上光照诡异）——按朝向 ry 沿前脸法线推出
+  // 于是"机身里有个大点光源"——按朝向 ry 沿前脸法线推出
   // (半深 + 12)，高度取体量上段；推得太近（~1.6 或 ~6）都会把前脸照爆——
   // 饱和壳色（正红）一旦过曝先丢色相变粉，再被 bloom 抹开，整台机器糊成一团。
   const LAMP_WALL_PUSH = 4.5;
@@ -619,8 +619,8 @@ export function composeRoom(recipeId, seed = 'dev', override = null) {
     const live = !!g.live;
     // 带交互行为的道具（def.behaviors——受击震颤等 notify 响应件）不进静态合批，
     // 登记进 notifiables（舞台 cast 'prop:' 前缀 + fx/notify 单向分发；与 live 机器
-    // 是两条路：notifiables 不可点、只管被动响应）。随机撒布件的 behaviors 不生效
-    // （合批优先），想让行为生效必须走 guaranteed 定点。
+    // 是两条路：notifiables 不可点、只管被动响应）。随机撒布件的 behaviors 按预算
+    // 抽签生效（见撒布段注释），定点件一律生效。
     const notifiable = (def.behaviors?.length ?? 0) > 0;
     track(def, obj, {
       x: g.x, y: FLOOR_Y, z: g.z, ry: g.ry ?? 0, composition: true, scale: gsc,
@@ -643,7 +643,7 @@ export function composeRoom(recipeId, seed = 'dev', override = null) {
     lampAnchors.push(...lampAnchorOf(placements[placements.length - 1]));
   }
 
-  // ---- 墙根角簇：大件沿墙密堆积，塑造几何起伏（反馈"墙角没有大件堆积"）----
+  // ---- 墙根角簇：大件沿墙密堆积，塑造几何起伏 ----
   // 每簇 3~5 件沿墙线性密排（间距 0.4~1.0），首件高概率是程序化木箱货堆——
   // 兜底保证每个激活角都有"立方体级"体量；选品走 container/furniture 中大件池。
   const clusterRng = createRng(`${seed}:${recipeId}:cluster`);
@@ -937,7 +937,7 @@ export function composeRoom(recipeId, seed = 'dev', override = null) {
   group.add(skydome);
   let moonDust = null;
   // 光路 = 窄高窗 + 皮肤透穿洞（左墙破洞漏月光成柱）：只取上半墙 breach 洞
-  // （kind=bite 的贴地咬口出的是贴地乱溅光扇，读作地板白斑——用户报障"炸裂"）；
+  // （kind=bite 的贴地咬口出的是贴地乱溅光扇，读作地板白斑）；
   // skin 洞 rect 是 {u0,u1,y0,y1} 口径，统一转成窗的 {sill,top,u0,u1}
   const beamRects = [
     ...left.windowRects.map(w => ({ sill: w.sill, top: w.top, u0: w.z0, u1: w.z1 })),
@@ -959,7 +959,7 @@ export function composeRoom(recipeId, seed = 'dev', override = null) {
     group.add(moonDust.points);
   }
 
-  // ---- 场景契约：update / sampleStandeeTint（口径同 dungeon3D，色彩参数走布光预设）----
+  // ---- 场景契约：update / sampleStandeeTint（色彩参数走布光预设）----
   const scratch = new THREE.Color();
   function update(dt, particles = null, camPos = null) {
     lighting.update(dt, particles, camPos);
@@ -1002,11 +1002,9 @@ export function composeRoom(recipeId, seed = 'dev', override = null) {
     group,
     propPhys,       // 物理世界（dispose 用）
     combust,        // 燃烧世界（bindPool/dispose 用）
-    torches: lighting.torches,
     placements,
     interactives,   // 可动组件登记（休息房的机器等）：{ object, parts, kind, x/z/ry }
     notifiables,    // 被动响应件（fx/notify 分发目标）：{ name, object, interactions }
-    openings: { windows: left.windowRects, door },
     recipe,
     // 特殊色调：配方 grading 随契约下发——exposure=渲染曝光倍率；
     // tint=[r,g,b] 场景调色（composer 路径生效；非 composer 路径渲染层以曝光为准）

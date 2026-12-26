@@ -32,17 +32,15 @@ const nextFrames = (n) => new Promise((resolve) => {
  * @param {object} opts whenContent: () => Promise（内容注册表就绪门——施术变体/卡面样片依赖）
  * @returns {Promise<string>} 收尾摘要（诊断用）
  */
-export async function runBootWarmup(stageManager, { whenContent = null } = {}) {
-  if (typeof location !== 'undefined'
-    && new URLSearchParams(location.search).get('warmup') === '0') return 'off';
-  const renderer = stageManager?._renderer;
-  if (!renderer || !renderer.compileAsync) return 'no-renderer';
+export async function runBootWarmup(stageManager, { whenContent }) {
+  if (new URLSearchParams(location.search).get('warmup') === '0') return 'off';
+  const renderer = stageManager._renderer;
   const log = (...a) => console.info('[warmup]', ...a);
   // 预热期临时资源走 scope；函数退出（含提前 return/catch）统一归还。
   // 注：`using` 语法需要 Rollup 解析器支持，当前 Vite 4 构建链不认，故显式 finally。
   const gpu = new GpuResourceScope('bootWarmup');
   let contentOk = true;
-  try { await whenContent?.(); } catch { contentOk = false; }
+  try { await whenContent(); } catch { contentOk = false; }
 
   const scene = new THREE.Scene();
   const uiScene = new THREE.Scene();

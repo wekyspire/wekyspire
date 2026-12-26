@@ -1,5 +1,5 @@
 // 章1 小怪（首个 Boss 前 · 第 1–10 层普通池）。
-// 设计卡 = ENEMIES_1.md；v2 固定数值（面板即所见），主题战编成见
+// 设计卡 = ENEMIES_1.md；固定数值（面板即所见），主题战编成见
 // floorEnemyGenerator.js；效果定义一律以 battle_gameplay/skills/EFFECTS.md 为准。
 
 import Enemy from '../../state/enemy.js';
@@ -763,5 +763,5 @@ registerEnemy({
 
 // 灵脉虹吸的黑名单：纯玩家侧触发逻辑（偷过去语义反转）与内部计数轨不可偷。
 // blastFuse 仍是敌方式倒计时——玩家挂着只会炸自己，不可偷。
-// bosses.js 的吞噬者（灵脉虹吸）同表共用——此前它引用了未导出的本表（潜在 ReferenceError）。
+// bosses.js 的渊素食客（essenceEater，灵脉虹吸）同表共用。
 export const ESSENCE_STEAL_BLACKLIST = new Set(['naqi', 'blastFuse', 'fusion']);

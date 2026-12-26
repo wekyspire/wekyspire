@@ -146,7 +146,7 @@ function artPackPlugin() {
 // 音频资源打包（同 artpack 机制独立成包——缓存键独立，音频改版不动美术包名）：
 // 产物里的全部音频资产裸拼接成单个 audiopack-<md5前8>.bin + dist 根
 // audiopack-manifest.js。运行期 src/shell/audiopack.js 拉包换汇（slice→blob）；
-// 原始单文件**保留在产物里**作回退路径（与 artpack 的 414 张原图同一惯例：
+// 原始单文件**保留在产物里**作回退路径（与 artpack 的位图同一惯例：
 // 包拉取失败/长度不符时逐条旧路径仍可用）。客户端音频请求 4×(HEAD+GET) → 1 GET。
 const AUDIO_MIME = { mp3: 'audio/mpeg', wav: 'audio/wav' };
 function audioPackPlugin() {
@@ -207,25 +207,17 @@ const changelogDate = `${changelogHead[1]}-${changelogHead[2].padStart(2, '0')}-
 export default defineConfig(({mode}) => {
   const root = process.cwd();
   const viteEnv = loadEnv(mode, root);
-  console.log(viteEnv);
   return {
     base: viteEnv.VITE_BASE || './',
     define: {
       __APP_VERSION__: JSON.stringify(pkgVersion),
       __CHANGELOG_DATE__: JSON.stringify(changelogDate),
     },
-    plugins: [vue({
-      template: {
-        compilerOptions: {
-          isCustomElement: (tag) => tag.startsWith('colored-')
-        }
-      }
-    }), debugSavesPlugin(root), artPackPlugin(), audioPackPlugin()],
+    plugins: [vue(), debugSavesPlugin(root), artPackPlugin(), audioPackPlugin()],
     resolve: {
-      extensions: ['.mjs', '.js', '.ts', '.jsx', '.tsx', '.json', '.vue'],
+      extensions: ['.mjs', '.js', '.json', '.vue'],
       alias: {
         '@assets': path.join(__dirname, './src/assets'),
-        '@data': path.join(__dirname, './src/data'),
         '@': path.join(__dirname, './src')
       }
     },

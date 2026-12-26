@@ -99,7 +99,6 @@ export function createFloatFx({ maxSprites = 64, pixelsPerWorld = 10 } = {}) {
       disposeTexture: true,
       ...physics,
     });
-    if (rec) rec.text = text; // 测试/调试可断言
     return rec;
   }
 
@@ -146,17 +145,11 @@ export function createFloatFx({ maxSprites = 64, pixelsPerWorld = 10 } = {}) {
   return {
     spawnSprite, spawnText, update, dispose,
     sprites, spritesUI,
-    get activeSpriteCount() { return spritePool.length; },
   };
 }
 
-// 文本烘焙：RichTextEngine；非浏览器（无 canvas）退化为 1x1 占位
+// 文本烘焙：RichTextEngine
 function bakeText(text, { fontSize, color, fontWeight }) {
-  if (typeof document === 'undefined') {
-    const texture = new THREE.Texture({ width: 1, height: 1 });
-    texture.needsUpdate = true;
-    return { texture, width: 1, height: 1 };
-  }
   return renderRichTextBlock(text, {
     style: { fontSize, color, fontWeight, lineHeight: Math.ceil(fontSize * 1.3), fontFamily: UI_FONT }, // 行高随字号，防大字号裁剪
     scale: 2,

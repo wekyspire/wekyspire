@@ -1,7 +1,7 @@
 // TopResourceBarObject：页面顶端的窄菜单栏（地图/战斗/房间三舞台共享语言）。
 // 内容：金币数值（"金币 N" 文本）+ 装备中的遗物槽位 + 卡组入口小按钮（右端槽位），
-// 整体内容水平居中、外裹一条低矮的窄条背板（按钮语言：深底 + 淡蓝细描边圆角条）。
-// 从左下角玩家状态栏拆出（状态栏不再显示金币/遗物）——金币与遗物是 run 级全程
+// 整体内容水平居中、外裹一条低矮的窄条背板（按钮语言：深底 + 灰色厚描边方角条）。
+// 金币与遗物是 run 级全程
 // 关注的信息，顶端居中让视线不必落回角落。数值经 setMoney/setRelics 注入，
 // 两者都签名驱动（不变不重烘/不重建），任一变化后整行重新居中。
 // 卡组按钮（DeckChipObject）由宿主舞台创建并持有、挂 uiScene（z 铁律 180 不变），
@@ -31,20 +31,20 @@ const UI_TOP = UI_CAMERA_LOOK_AT_Y + WORLD_HEIGHT / 2;
 export class TopResourceBarObject extends THREE.Group {
   /**
    * @param {object} options
-   *   bakeLabel: (text) => { texture, width, height }   文本烘焙（缺省 1x1 占位）
+   *   bakeLabel: (text) => { texture, width, height }   文本烘焙
    */
-  constructor({ bakeLabel = null, picker = null } = {}) {
+  constructor({ bakeLabel, picker = null } = {}) {
     super();
     this.name = 'topResourceBar';
     this._picker = picker; // 拾取器（遗物槽 hover → tooltip；可不传=纯展示）
     this._slotPickIds = [];
-    this._bake = bakeLabel || defaultBake;
+    this._bake = bakeLabel;
     this._ppw = 10; // 烘焙像素 → 世界单位（顶端栏独立于状态栏缩放）
     this._relics = [];
     this._relicArtPending = false;
     this._deckChip = null;   // 卡组按钮（attachDeckChip 注入，只摆位不持有）
     // 立绘晚到补烘（PropArtCache 契约）：setRelics 是签名去重的——冷加载首拍若赶在
-    // 立绘解码前，特征字占位会被签名挡住永不重烘（prep 顶栏「黑」字徽章固化的病根）。
+    // 立绘解码前，特征字占位会被签名挡住永不重烘。
     // 订阅任意加载完成，占位行就绪后整行重建。
     this._unsubArt = sharedRelicArtCache.addOnLoad(() => {
       if (!this._relicArtPending) return;
@@ -135,16 +135,10 @@ export class TopResourceBarObject extends THREE.Group {
     this._strip.geometry = new THREE.PlaneGeometry(w, h);
     this._strip.position.set(0, 0, -0.4);   // 内容plane（z=0）之后绘制
     const old = this._stripMaterial.map;
-    const baked = typeof document !== 'undefined' ? bakeStrip(w, h, this._ppw) : null;
-    if (baked) {
-      this._stripMaterial.map = baked;
-      this._stripMaterial.color.set(0xffffff);
-      this._stripMaterial.needsUpdate = true;
-      scheduleGpuDestroy(old);
-    } else {
-      this._stripMaterial.color.set(0x111111);
-      this._stripMaterial.opacity = 0.9;
-    }
+    this._stripMaterial.map = bakeStrip(w, h, this._ppw);
+    this._stripMaterial.color.set(0xffffff);
+    this._stripMaterial.needsUpdate = true;
+    scheduleGpuDestroy(old);
   }
 
   /** 金币数值：签名不变不重烘。 */
@@ -223,8 +217,7 @@ export class TopResourceBarObject extends THREE.Group {
   }
 }
 
-// 窄条背板烘焙：低矮圆角长条（深底半透明 + 淡蓝细描边，按钮/面板同语言；
-// 圆角小、压住四角——大圆角与面板纪律不符）。node 无 document 走纯色回落。
+// 窄条背板烘焙：低矮方角长条（深底半透明 + 灰色厚描边，按钮/面板同语言）。
 function bakeStrip(w, h, ppw) {
   const S = 3;   // 超采样
   const W = Math.max(2, Math.round(w * ppw));
@@ -259,8 +252,8 @@ function disposeSubtree(root) {
 }
 
 // 遗物槽烘焙：**遗物立绘直出**（`assets/relics/<遗物名>`，预载已 warm，首拍同步命中；
-// 有素材 = 无底无框纯立绘 + 剩余次数金色角标）；素材缺席（headless / 新遗物美术未到）
-// 回落方角厚描边底片 + def.icon 或名称首字的特征字（node 无 document 退化为纯色块）。
+// 有素材 = 无底无框纯立绘 + 剩余次数金色角标）；素材缺席（新遗物美术未到）
+// 回落方角厚描边底片 + def.icon 或名称首字的特征字。
 function makeRelicSlot(relic) {
   const slot = new THREE.Group();
   slot.name = `relic:${relic.id}`;
@@ -268,16 +261,8 @@ function makeRelicSlot(relic) {
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(SLOT, SLOT), material);
   mesh.name = 'tile';
   slot.userData.tileMap = material;   // 供占位判定（材质即 map 载体）
-  const baked = typeof document !== 'undefined'
-    ? bakeRelicSlot(relic, Math.ceil(SLOT * 10))
-    : null;
-  if (baked) {
-    material.map = baked;
-    material.needsUpdate = true;
-  } else {
-    material.color.set(0x1c1c1c);
-    material.opacity = 0.92;
-  }
+  material.map = bakeRelicSlot(relic, Math.ceil(SLOT * 10));
+  material.needsUpdate = true;
   slot.add(mesh);
   return slot;
 }
@@ -327,10 +312,4 @@ function bakeRelicSlot(relic, sizePx) {
   texture.anisotropy = 4;
   texture.userData.usedArt = !!art?.width;   // 立绘晚到补烘判据（见构造订阅）
   return texture;
-}
-
-function defaultBake() {
-  const texture = new THREE.Texture({ width: 1, height: 1 });
-  texture.needsUpdate = true;
-  return { texture, width: 1, height: 1 };
 }

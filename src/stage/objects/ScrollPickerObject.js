@@ -2,7 +2,7 @@
 //
 // 派生：
 //   · CardScrollPickerObject —— 卡牌（营地/训练场升级、银行焚毁、Boss/古尔帕斯删卡、粉碎）
-//   · RelicScrollPickerObject —— 遗物（粉碎物品入口首次需要；此前遗物只在面板里以按钮列出）
+//   · RelicScrollPickerObject —— 遗物（粉碎物品入口）
 // 子类只回答一件事：**一件候选长什么样**（open 时传 `buildItem`），其余（背板/标题/提示/
 // 滚动带/滚动条/选中态/确认可用性/返回/整卡与遗物 tooltip/指针拾取登记）全在这里。
 //
@@ -36,7 +36,7 @@ export const PICKER_LAYOUT = {
   bandBottom: UI_CAMERA_LOOK_AT_Y - 31,
   footerY: UI_CAMERA_LOOK_AT_Y - 42,
   barX: HALF_UI_W - 2.0,   // 滚动条靠右
-  barW: 0.42,              // 更细；thumb 略宽于轨道便于抓握
+  barW: 0.42,              // thumb 略宽于轨道便于抓握
 };
 const LAYOUT = PICKER_LAYOUT;
 const Z = PICKER_Z;
@@ -48,14 +48,13 @@ const TRACK_ID = 'picker:scrollbar:track';
 export class ScrollPickerObject extends THREE.Group {
   /**
    * @param {object} options
-   *   bakeText / bakeButton: 文本与按钮烘焙
+   *   bakeText: 文本烘焙（按钮烘焙走 ButtonObject 自带实现）
    *   bus: 事件总线（tooltip 出口；缺省不发 tooltip）
    *   onConfirm(selectedKeys) / onCancel(): 宿主回调
    */
-  constructor({ bakeText = null, bakeButton = null, bus = null, onConfirm = null, onCancel = null } = {}) {
+  constructor({ bakeText = null, bus = null, onConfirm = null, onCancel = null } = {}) {
     super();
     this._bakeText = bakeText;
-    this._bakeButton = bakeButton;
     this._bus = bus;
     this._onConfirm = onConfirm;
     this._onCancel = onCancel;
@@ -72,7 +71,6 @@ export class ScrollPickerObject extends THREE.Group {
     this._itemH = 1;
     this._nodes = [];     // 需释放的非子件面片（背板、标题、轨道…）
     this._buttons = new Map();
-    this._buttonActions = new Map();
     this.visible = false;
   }
 
@@ -166,7 +164,7 @@ export class ScrollPickerObject extends THREE.Group {
     });
 
     // ---- 底部：取消 / 确认 ----
-    // 底部按钮叫「取消」而非「返回」：按钮自述语义，各处不再需要「返回=放弃」的提示句
+    // 底部按钮叫「取消」而非「返回」：按钮自述语义
     this._addButton(BACK_ID, '取消', { x: -34, y: LAYOUT.footerY, width: 200, size: 'sub' }, { action: 'cancel' });
     this._addButton(CONFIRM_ID, confirmLabel, { x: 34, y: LAYOUT.footerY, width: 200, size: 'main' }, { action: 'confirm' });
 
@@ -195,7 +193,6 @@ export class ScrollPickerObject extends THREE.Group {
       btn.dispose();
     }
     this._buttons.clear();
-    this._buttonActions.clear();
     for (const n of this._nodes) {
       this.remove(n);
       scheduleGpuDestroy(n.geometry);
@@ -253,7 +250,7 @@ export class ScrollPickerObject extends THREE.Group {
 
   /** hover：抬亮 + 弹该候选的 tooltip（内容由 buildItem 给的 tip 决定）。
    *  kind:'token'（卡面 named/effect 词条命中）同样按 id 找到候选维持抬亮，
-   *  但不再发整卡 tip——词条 tooltip 已由 Picker.hover 发出（全局唯一，不抢）。 */
+   *  但不发整卡 tip：词条 tooltip 由 Picker.hover 发出（全局唯一，不抢）。 */
   onHover(hit, x = 0, y = 0) {
     if (!this._opened) return;
     if (this._barDrag != null) {                 // 滚动条拖拽中：指针驱动滚动
@@ -278,7 +275,7 @@ export class ScrollPickerObject extends THREE.Group {
     if (hit.id === CONFIRM_ID) {
       if (this._selected.size === 0) return false;
       // 多选下界（与 _applySelection 的按钮压暗同式）：点击路径也要拦——只压暗不拦点击时，
-      // 1/2 部分确认会照发（训练尾款 twoC 曾因此断链卡死在 remaining:1）
+      // 1/2 部分确认会照发
       if (this._multi && (this._selected.size < this._minPicks || this._selected.size > this._picks)) {
         return false;
       }
@@ -386,7 +383,7 @@ export class ScrollPickerObject extends THREE.Group {
       bandTop: LAYOUT.bandTop, bandH,
       track: this._addNode(new THREE.Mesh(
         new THREE.PlaneGeometry(LAYOUT.barW, bandH),
-        // 空闲态淡化（不再是不透明的粗条）：滚动时才由 _syncScrollbar 提亮
+        // 空闲态淡化：滚动时才由 _syncScrollbar 提亮
         new THREE.MeshBasicMaterial({ color: 0x2a2a2a, transparent: true, opacity: 0.22 }),
       ), { x: LAYOUT.barX, y: (LAYOUT.bandTop + LAYOUT.bandBottom) / 2, z: Z.CONTENT }),
       thumb: null,
@@ -481,13 +478,12 @@ export class ScrollPickerObject extends THREE.Group {
         ? `${this._confirmLabel ?? '确认'}（${n}/${this._picks}）`
         : (this._confirmLabel ?? '确认');
       confirm.setData({ label, enabled: ok, active: ok });
-      this._buttonActions.set(CONFIRM_ID, { action: 'confirm', enabled: ok });
     }
   }
 
   _setHovered(entry) {
     if (this._hovered === entry) return;
-    this._hovered?.obj?.setShiftHover?.(false);   // Shift 详情通用化：离卡还原
+    this._hovered?.obj?.setShiftHover?.(false);   // Shift 详情：离卡还原
     this._hovered = entry;
     entry?.obj?.setShiftHover?.(true);            // 压卡喂入（卡内与全局 Shift 合成）
     if (!entry) this._hideTooltip();
@@ -519,13 +515,12 @@ export class ScrollPickerObject extends THREE.Group {
 
   _addButton(id, label, { x, y, width = 200, size = 'sub' } = {}, action = null) {
     const h = size === 'main' ? 40 : 30;
-    const btn = new ButtonObject({ id, width, height: h, bakeButton: this._bakeButton, fontPx: 15 });
+    const btn = new ButtonObject({ id, width, height: h });
     btn.setData({ label, enabled: action?.action !== 'confirm' });
     btn.placeCenter(x, y);
     btn.position.z = Z.CONTENT;
     this.add(btn);
     this._buttons.set(id, btn);
-    this._buttonActions.set(id, { action: action?.action ?? null, enabled: action?.action !== 'confirm' });
     this._picker?.addPickable(id, btn, { kind: 'button', space: 'ui' });
     if (action?.action === 'confirm') this._confirmLabel = label;
     return btn;

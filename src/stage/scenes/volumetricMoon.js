@@ -1,4 +1,4 @@
-// 月光体积光 composer：真 ray marching（非贴面片）+ temporal 累积——TSL 版（W2）。
+// 月光体积光 composer：真 ray marching（非贴面片）+ temporal 累积——TSL 版。
 //   pass 1：世界场景渲进带深度纹理的 RT（同时触发 three 渲染 shadow map）；
 //   pass 2（march + EMA）：全屏 quad 重建每像素视线，向场景深度行进 N 步，逐步把采样点
 //           变换进月光 shadow 空间做硬件比较采样，累计"在光中"的散射量；
@@ -6,19 +6,19 @@
 //           ema = mix(history, current, 1/30)——30 帧收敛，jitter 条纹被时间域抹平；
 //   pass 3（composite）：屏幕 = 场景色 + EMA 光量（只 EMA 光项，不 EMA 场景色——
 //           全场 EMA 会让火焰闪烁/单位呼吸/卡牌动画全部拖影）。
-// 效果：光柱被窗洞/柱列真实切碎（柱影在空气中拉出资讯量），假面片方案做不到。
+// 效果：光柱被窗洞/柱列真实切碎（柱影在空气中拉出资讯量）。
 //
 // 集成：BattleStage 在 renderer 支持 RT 时创建，StageManager tick 里替代
 //   默认 scene 渲染（composeScene 钩子），resize 走 composeResize（历史同步失效重收敛）。
 //
-// WebGPU 迁移要点：
+// WebGPU 约束：
 //   · **NDC 深度不翻倍**：WebGPU 坐标系投影矩阵把 z 映到 [0,1]（renderer 会给相机换坐标系），
-//     旧 GLSL 的 depth*2-1 是 WebGL [-1,1] 约定——这里直接喂 depth；
+//     重建 NDC 时 depth 直接喂；
 //   · 硬件阴影比较 = texture(depthTex, uv).compare(z)（TSL 内建），纹理的
 //     compareFunction 由 shadow 系统备好；越界仍按"完全阴影"处理（乘掩码不累积）；
 //   · 终段只出线性 HDR，tone map + sRGB 统一由渲染器帧末输出 blit 施加
 //     （flavor A，passes.js 头注「输出变换铁律」——本 composer 不碰 renderer.toneMapping）；
-//   · bloom/终段与 uiComposer 共享 post/ 一份实现（唯一事实源不变）。
+//   · bloom/终段与 uiComposer 共享 post/ 一份实现（唯一事实源）。
 import * as THREE from 'three';
 import {
   Fn, If, Loop, uniform, texture, uv, screenCoordinate,
@@ -44,9 +44,8 @@ export const MOON_QUALITY_PRESETS = Object.freeze({
 
 /** 月光链质量档（?moonq=high|mid|half|low，缺省 high）——iGPU 救命档。
  *  march 每像素 = STEPS 步 × LinearFilter 深度比较采样（自带 4-tap 软化）≈ 百次
- *  深度纹理采样/像素，在共享内存 iGPU（~34GB/s）上是带宽怪兽（用户笔记本实测只有
- *  房间层/战斗掉帧——塔楼层 MapStage 无此链，天然对照组）。mid = 0.5 分辨率
- *  （带宽 ÷4）；low = 0.375（÷7）。**步数不砍**：12 步实测光柱能量腰斩——窗棂
+ *  深度纹理采样/像素，在共享内存 iGPU（~34GB/s）上是带宽怪兽。mid = 0.5 分辨率
+ *  （带宽 ÷4）；low = 0.375（÷7）。**步数不砍**：12 步会让光柱能量腰斩——窗棂
  *  切碎的窄光带宽小于 2×步长，稀疏采样点跨过光带 = 欠采样丢能量（结构级劣化
  *  非柔和度）；分辨率与步数无关，只降分辨率无此风险
  *  （EMA 本就在抹噪）。菜单「渲染性能」三档同源（settings → StageManager →
@@ -68,7 +67,7 @@ const vmHash12 = Fn(([p]) => {
 // march + EMA：输出线性光量（不写屏幕，写历史 RT）
 // 体积区域 = 房间 AABB 外扩少许：view ray 先与盒求交，t start/t end
 // clamp 在 [tEnter, tExit]——盒外像素（天空盒/远景）零光量直出，天空渲染不被污染；
-// tfar 不再用 nearZ/固定值硬截（相机拉远时截断曾致全场偏暗，干扰视觉判断）。
+// tfar 不按 nearZ/固定值硬截（相机拉远时硬截会让全场偏暗）。
 const vmMarch = Fn(([u, steps]) => {
   const depth = texture(u.tDepth, passUV).x; // RT 纹理读 → passUV（V 翻转，passes.js 头注）
   // 重建世界空间视线端点（WebGPU 坐标系：NDC z ∈ [0,1]，depth 直喂——勿乘 2 减 1；
@@ -102,8 +101,8 @@ const vmMarch = Fn(([u, steps]) => {
         const sp = u.shadowMatrix.mul(vec4(p, 1.0));
         const spz = sp.xyz.div(sp.w);
         // 飞出 shadow 覆盖范围一律按"完全阴影"处理（不累积）——sp.z 还要卡下界：
-        // 负 z（比 shadow 相机近面更近）拿去比较会恒亮（调试实录）。
-        // 旧 GLSL 是 if 分支跳过；TSL 改成乘掩码（无分支等价：越界贡献 = 0）
+        // 负 z（比 shadow 相机近面更近）拿去比较会恒亮。
+        // 越界用乘掩码表达（无分支等价：越界贡献 = 0）
         const inb = step(0.001, spz.x).mul(step(spz.x, 0.999))
           .mul(step(0.001, spz.y)).mul(step(spz.y, 0.999))
           .mul(step(0.0, spz.z)).mul(step(spz.z, 1.0));
@@ -146,8 +145,8 @@ const vmComposite = Fn(([tDiffuse, tLight, uTint]) => {
 export function createVolumetricMoonlight({
   light,
   box = { min: [-95, -35, -92], max: [148, 95, 112] }, // 缺省 = 房型房间外扩（walls.js 常量 + 边距）
-  maxDist = 800,   // 安全后闸：盒交才是体积边界（曾用 300 硬截，相机拉远即渲染错误/偏暗——用户指正）
-  density = 0.01,   // 光束要 prominent（过低只剩"空气感"，调试实录）
+  maxDist = 800,   // 安全后闸：盒交才是体积边界（固定值硬截会在相机拉远时偏暗）
+  density = 0.01,   // 光束要 prominent（过低只剩"空气感"）
   lightBoost = 0.9,
   tint = null,       // 配方场景调色 [r,g,b]（composeRoom grading.tint 下发；缺省白）
   march = null,      // { scale, steps }（缺省 ?moonq= 档，moonQualityFromUrl）
@@ -160,13 +159,13 @@ export function createVolumetricMoonlight({
   const rt = new THREE.WebGLRenderTarget(2, 2, {
     type: THREE.HalfFloatType,
     // 无 MSAA：WebGPU 多样本 + 深度纹理不解 resolve，samples>0 触发 depth attachment
-    // sample count 校验错、整帧指令流失效（probe-w2-post 实测）——锯齿由 temporal EMA 兜。
+    // sample count 校验错、整帧指令流失效——锯齿由 temporal EMA 兜。
     depthTexture: new THREE.DepthTexture(2, 2),
   });
   // bloom 强度偏移通道（fx/bloomOffset.js）：FX 件在偏移 pass 里重写输出（R = 偏移量），
   // bright 段阈值判定前加和进亮度——起晕强度由绘制方主动声明，颜色本体不必拉爆 HDR。
-  // **独立深度纹理 + depth-only 预填**（WebGPU 铁律，probe-w2 确诊）：旧 GLSL
-  // 版与 rt 共享深度纹理——本后端按 RT 缓存渲染通道描述符、失效判据不含深度纹理身份，
+  // **独立深度纹理 + depth-only 预填**（WebGPU 铁律）：两个 RT 共享一张深度纹理时——
+  // 本后端按 RT 缓存渲染通道描述符、失效判据不含深度纹理身份，
   // 第二个 RT 首用时给共享深度标 needsUpdate → 纹理销毁重建 → 第一个 RT 的缓存描述符
   // 永远引用已销毁纹理（每帧 GPUValidationError）。故两 RT 各持深度，遮挡改由偏移
   // pass 前的全场 depth-only 预填提供（renderBloomOffsetPass 的 depthPrepass 模式）。

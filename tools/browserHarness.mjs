@@ -1,9 +1,9 @@
 // 浏览器调试 harness（dev 工具，不进构建产物）：**GPU 加速**的 Playwright 封装。
 //
-// 为什么有它（2026-09-19 定）：`tmp/play/*.mjs` 那套从 headless + swiftshader 软渲染起步，
-// 每帧 ~1 秒（实测 1.9 fps），于是所有脚本都得"手动泵 tick + 限帧等待"，写出的用例既慢又
-// 不像真人在玩。实测同一台机器去掉 `--use-angle=swiftshader` 后 headless 也能跑 **60 fps**
-// （RTX 3090 / ANGLE-D3D11）——**慢的唯一原因就是那几行软渲染开关**。本文件把这套姿势固化：
+// 为什么有它：用 headless + swiftshader 软渲染时，
+// 每帧 ~1 秒（1.9 fps），脚本只能"手动泵 tick + 限帧等待"，写出的用例既慢又
+// 不像真人在玩。同一台机器去掉 `--use-angle=swiftshader` 后 headless 也能跑 **60 fps**
+// （RTX 3090 / ANGLE-D3D11）——**慢的唯一原因就是那几行软渲染开关**。本文件固化这套姿势：
 // 真显卡、真时间流逝（演出自己会播完，不用 pump）、真鼠标点击。
 //
 // 用法（模块）：脚本 import 后自取所需
@@ -16,7 +16,7 @@
 //   await h.dbgCall('setFloor', 6);                 // 直接调调试门面（比点 UI 更省事）
 //   console.log(await h.state(), await h.log());    // 后台状态 + 调试回执
 //
-// 用法（自检 CLI）：`node tools/browserHarness.mjs --check [--save 名] [--headed] [--fps]`
+// 用法（自检 CLI）：`node tools/browserHarness.mjs --check [--save 名] [--headed]`
 //   起一次、报帧率/WebGL 后端/存档现场，并落一张截图到 tmp/play/harness-check.png。
 //
 // 断言的正确姿势：一律用 `h.waitFor(() => 页面内表达式)` 等**真实条件**（演出在真实时间里
@@ -49,8 +49,8 @@ const ANTI_THROTTLE_ARGS = [
  *   viewport  缺省 1280x720
  *   url       缺省 dev server 根
  *   exe       指定浏览器可执行文件（缺省 Playwright 自带的 chromium）
- *   unlockFps true = 追加帧率解锁 flags（--disable-frame-rate-limit 等，体积云量测
- *             验证过有效）：rAF 摆脱 60fps vsync 上限。测试加速用（配 ?tickScale=），
+ *   unlockFps true = 追加帧率解锁 flags（--disable-frame-rate-limit 等）：
+ *             rAF 摆脱 60fps vsync 上限。测试加速用（配 ?tickScale=），
  *             默认关——日常验证要贴近真实游玩帧率。
  */
 export async function launch({ headless = true, viewport = { width: 1280, height: 720 }, deviceScaleFactor = 1, url = DEFAULT_URL, exe = null, unlockFps = false } = {}) {
@@ -58,7 +58,7 @@ export async function launch({ headless = true, viewport = { width: 1280, height
     'AppData', 'Local', 'ms-playwright', 'chromium-1228', 'chrome-win64', 'chrome.exe');
   const browser = await chromium.launch({
     executablePath: exePath, headless,
-    // 帧率解锁只加 flag，不加任何 --use-gl/--use-angle 软渲染开关（那是 1.9fps 病根）
+    // 帧率解锁只加 flag，不加任何 --use-gl/--use-angle 软渲染开关（那会掉到 1.9fps）
     args: unlockFps ? [...ANTI_THROTTLE_ARGS, '--disable-frame-rate-limit', '--disable-gpu-vsync'] : ANTI_THROTTLE_ARGS,
   });
   const page = await browser.newPage({ viewport, deviceScaleFactor });
@@ -181,7 +181,7 @@ export async function launch({ headless = true, viewport = { width: 1280, height
     },
     /** 调试面板的开关（F9 同义；面板会挡住房间点击，交互前先关掉）。
      *  ?debug=1 的面板在 App 挂载完成后才自动弹出——goto 后立刻关会被它后手弹开
-     *  吞掉全部真鼠标点击（夜测首晚四路撞到的挂载竞态）：关闭路径先等 .dbg 出现，
+     *  吞掉全部真鼠标点击（挂载竞态）：关闭路径先等 .dbg 出现，
      *  关完再断言不可见（DOM 残留时 offsetParent 判定），失败自动重按 F9。 */
     togglePanel: async (open = null) => {
       const visible = () => page.evaluate(() => {
@@ -216,7 +216,7 @@ export async function launch({ headless = true, viewport = { width: 1280, height
       const sm = window.__shell.stageManager;
       // 活动舞台序 = panelStage（battle ?? room，无 map 访问器时退 stageManager）：
       // 选卡器画在**活动舞台**的 uiScene 上——只认 RoomStage 会点不到战斗舞台上的
-      // 选卡（bossRemove 删卡画在 battleStage，实抓「确认点击无声消失」）
+      // 选卡（bossRemove 删卡画在 battleStage）
       const c = window.__shell.ctrl.value;
       const rs = c.getBattleStage?.() ?? c.getRoomStage?.() ?? sm._stage ?? null;
       const fn = new Function('V', 'rs', `return (${e});`);
@@ -377,7 +377,7 @@ export async function launch({ headless = true, viewport = { width: 1280, height
       return { boxes, refs };
     }),
 
-    /** 帧率与渲染后端（确诊"是不是又跑回软渲染了"）。WebGPU 迁移后：
+    /** 帧率与渲染后端（确诊"是不是又跑回软渲染了"）：
      *  backend.isWebGPUBackend / isWebGLBackend 优先；旧 WebGLRenderer 才走 getContext 探测。 */
     fps: (ms = 2000) => page.evaluate((dur) => new Promise((resolve) => {
       const r = window.__shell.stageManager?._renderer;

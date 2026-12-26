@@ -1,4 +1,4 @@
-// wire 流比对（P0 防回归基建）：比对 wireFuzz 录制的两份指令流（重构前后 A/B）。
+// wire 流比对：比对 wireFuzz 录制的两份指令流（重构前后 A/B）。
 //
 // 用法：node tools/fuzz/wireDiff.mjs tmp/wire/before.json tmp/wire/after.json [--verbose]
 //

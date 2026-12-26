@@ -15,8 +15,6 @@
 //     培植/咏唱等辅件卡不是刀法，不带该关键词）；
 //   * 伤害统一「基数 + 攻击面板 + power」（cardKit.attackDamage，battle.md F1）；
 //   * 无冷却 = { max: Infinity, cooldownTurns: 0 }；冷却N = { max: 1, cooldownTurns: N }。
-// 注：刀背打击系列（knifeBack/knifeBackHeavy）已从新设计稿移除，不再实现。
-// 新稿不再提「衰败」（在手反向冷却），斩系列的苛刻收窄为「只在牌库中冷却」一点。
 
 import { registerSkill, getSkillDefinition } from '../skills/registry.js';
 import { zoneOf } from '../state/battleState.js';
@@ -52,12 +50,12 @@ function stuckHandCards(sctx) {
 }
 
 // 咏唱触发段的「抽N → 选N弃」链（刀法/刃心）。订阅触发里无法走技能 use 多阶段
-// （test/asyncInput.test.js 反制架势同范式：输入指令子类化挂后续动作）：
+// （输入指令子类化挂后续动作）：
 // 段 0 抽牌（子节点），段 1 按抽牌后的手牌请求选牌（WAIT 挂在子输入指令上），
 // 应答后在自身子节点逐张提交弃牌。
 class ChantDrawDiscardInstruction extends BattleInstruction {
-  constructor({ count = 1, reason = null } = {}, opts = {}) {
-    super(opts);
+  constructor({ count = 1, reason = null } = {}) {
+    super();
     this.count = count;
     this.reason = reason;
   }
@@ -68,8 +66,8 @@ class ChantDrawDiscardInstruction extends BattleInstruction {
         ctx.kernel.submitInstruction(new DrawCardsInstruction({ count: this.count }), this);
         return false;
       case 1: {
-        // 选牌请求走 cardKit 的**唯一形状**（min/max + picker 规则）：多选自动进覆盖层卡阵，
-        // 不再手搓 { count } 旧口径（前端只认旧字段的那套交互已删，见 cardKit 注释）。
+        // 选牌请求走 cardKit 的**唯一形状**（min/max + picker 规则，见 cardKit 注释）：
+        // 多选自动进覆盖层卡阵。
         const request = buildCardSelectionRequest(ctx, {
           source: 'hand', min: this.count, max: this.count, reason: this.reason,
           flavor: 'discard',
@@ -195,7 +193,7 @@ const slashCard = ({ id, name, tier, damage, cd, slow = true, overwriteDesc = nu
   battlePromotesTo: nextId ?? null,
   // 全链（含链首斩）不进奖励卡包（斩不进构筑位：开局遗物「大剑」在每场战斗开始时
   // 洗入 1 张斩，装卸大剑 = 自选是否带斩进战；进阶卡只经局内转化获得）。
-  // canSpawnAsReward 同时被奖励池/种子包/古尔帕斯货架排除
+  // canSpawnAsReward 同时被奖励池与古尔帕斯货架排除
   canSpawnAsReward: false,
   use(sctx) {
     // 先进阶后伤害：进阶是结算内的簿记，放前面保证即便伤害击杀终局截断也已落定。
@@ -626,7 +624,7 @@ vacuumBladeCard({ id: 'vacuumBladeA', name: '利刃', tier: 'A', draw: 3, slashC
 vacuumBladeCard({ id: 'vacuumBladeS', name: '真空利刃', tier: 'S', draw: 4, slashCd: 5, shards: 3, image: 'vacuumBladeS' });
 
 // ==== 培植系列（养刀，C/B/A 三阶）==============================================
-// 数值漂移暂用 runtime.power 表达（SKILL_DESIGN_PRINCIPLES 的 modifier 系统未落地）：
+// 数值漂移用 runtime.power 表达：
 // power 随卡流动、转化 keepPower 延续，是养成轴的近似口径。设计稿未写费用 → 0费。
 
 // 养刀术 C/B/A：咏唱1/1/0。咏唱触发（P5）时**所有刀法牌**（手牌+牌库，与锻刀术同口径）

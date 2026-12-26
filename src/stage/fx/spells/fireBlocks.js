@@ -77,7 +77,7 @@ export async function burnSiphon(ctx, deps, {
   }
   await Promise.all(jobs);
   if (!flicker) return;
-  // 汇聚点一簇小闪即熄（ringFlash 自带 uProgress 渐隐——「句号」不再另写渐隐）
+  // 汇聚点一簇小闪即熄（ringFlash 自带 uProgress 渐隐——「句号」不另写渐隐）
   const uProg = uniform(0.0);
   const { quad, release } = spellQuad({
     shade: ringFlashShade(uv(), uProg, linearColor(color), linearColor(hot), uniform(2.0)),

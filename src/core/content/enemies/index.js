@@ -5,10 +5,10 @@
 //   * 行动序列固定循环，按 unit.actionIndex 取模分支；行动即提交指令，无特判；
 //   * 攻击数值一律走「基数 + unit.attack 面板」（battle.md F1 同源算式）；
 //     getIntention 的 damage 用同一算式（意图预告 = 实际数值，所见即所算）；
-//   * difficulty 难度元数据（难度制 v2，见 battle_gameplay/ENEMY_GENERATION.md）：
+//   * difficulty 难度元数据（见 battle_gameplay/ENEMY_GENERATION.md）：
 //     { base, floorMin, floorMax }——数值恒用 createUnit() 的授权面板（不按难度缩放），
 //     base 仅作生成选材与展示/调试的战力档位；楼层超出 [floorMin,floorMax] 不再生成
-//     （机制老旧 / 数值漂移超出设计包络的敌人自然退役）；elite/unique 标志见生成器；
+//     （机制老旧 / 数值漂移超出设计包络的敌人自然退役）；elite 标志见生成器；
 //   * getIntention(unit, battleState) 返回 { kinds, hits?, damage?, shield?, note? }：
 //     kinds 是基础意图集合（最多两两组合，词表见 core/intentKinds.js）——
 //     攻击族四档 'attack'/'heavy'（重击）/'execute'（处决）/'fixedAttack'（固定伤害，
@@ -23,3 +23,4 @@ import './chapter3.js';
 import './chapter4.js';
 import './elites.js';
 import './bosses.js';
+import './finalTrials.js';

@@ -3,10 +3,7 @@
 //   ├─ track: 全环暗底（量槽背景，恒整圆）
 //   ├─ fill:  弧段 mesh——顶点自建 BufferGeometry（12 点方向起、顺时针占 frac 比例），
 //   │         setValue 设目标比例，update(dt) 平滑趋近（弧长与颜色同步渐变）
-//   └─ label: 可选数值行（血量数字，挂在环正下方；签名不变不重烘）
 // 低血量（<LOW_FRAC）时目标色向警示色过渡并白色脉动（语言同资源徽章高亮脉动）。
-//
-// node 无 bakeLabel 时数值行退化为 1x1 占位（与其他状态件一致）。
 
 import * as THREE from 'three';
 import { scheduleGpuDestroy } from '../gpuResources.js';
@@ -35,8 +32,6 @@ export class RingGaugeObject extends THREE.Group {
    *   startAngleDeg: 充能起点方位角（度，标准数学角：90=12 点方向，120=11 点方向）
    *   seamGapDeg:   头尾分离缺口（度，缺口中心在起点方位角上逆时针偏 halfGap；
    *                 0 = 无缺口满环）
-   *   showLabel: 是否在环下挂当前/上限数值行
-   *   bakeLabel: (text) => { texture, width, height }（缺省 1x1 占位）
    */
   constructor({
     radius, thickness = 0.55, color = 0x4ad06e, lowColor = 0xe85a5a,
@@ -44,7 +39,6 @@ export class RingGaugeObject extends THREE.Group {
     trackWidth = null, // 细轨道模式：缺省 = 全带宽量槽
     seamArrow = false, // 接缝箭头：充能弧末端长出三角形指针（基边与弧末端共边）
     seamFadeDeg = 0,   // 尾端亮度渐变角宽（度）：缺口侧充能弧向压暗尾色渐变（软分割）
-    showLabel = false, bakeLabel = null, pixelsPerWorld = 10,
   } = {}) {
     super();
     this._radius = radius;
@@ -63,8 +57,6 @@ export class RingGaugeObject extends THREE.Group {
     this._fadeFrac = seamFadeDeg > 0
       ? Math.min(0.45, (seamFadeDeg * Math.PI) / 180 / this._sweepMax)
       : 0;
-    this._ppw = pixelsPerWorld;
-
     // 尾段量槽：自充能起点顺时针 sweepMax 的暗弧（缺口处天然断开）。trackWidth 给定时
     // 为带内居中的细环；否则为全带宽（压暗的血色带 = 未充能段）
     const tInner = trackWidth != null ? radius + (thickness - trackWidth) / 2 : radius - 0.12;
@@ -85,7 +77,7 @@ export class RingGaugeObject extends THREE.Group {
     this._fillMaterial = new THREE.MeshBasicMaterial({
       transparent: true,
       vertexColors: true,
-      side: THREE.DoubleSide, // 双面保险：绕序即使出错也只是冗余渲染，不再整环消失
+      side: THREE.DoubleSide, // 双面保险：绕序即使出错也只是冗余渲染
     });
     this._fillMaterial.color.copy(this._color);
     this._fill = new THREE.Mesh(new THREE.BufferGeometry(), this._fillMaterial);
@@ -95,16 +87,6 @@ export class RingGaugeObject extends THREE.Group {
     this._fill.frustumCulled = false; // 常驻 UI 量条不做视锥剔除：几何每帧重建，剔除只添风险不省成本
     this.add(this._fill);
 
-    // 数值行（可选）：挂在环带正下方
-    if (showLabel) {
-      this._bakeLabel = bakeLabel || defaultBakeLabel;
-      this._labelMaterial = new THREE.MeshBasicMaterial({ transparent: true });
-      this._label = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this._labelMaterial);
-      this._label.name = 'label';
-      this._label.position.set(0, -(radius + thickness / 2 + 0.95), 0.8);
-      this.add(this._label);
-    }
-
     this._frac = 0;        // 当前显示比例（缓动跟随 target）
     this._targetFrac = 0;
     this._builtFrac = -1;  // 已烘焙进几何的比例（避免重复重建）
@@ -113,7 +95,7 @@ export class RingGaugeObject extends THREE.Group {
     this._sig = null;
   }
 
-  /** 设目标量。签名不变直接跳过（重烘纪律同资源点）。 */
+  /** 设目标量。签名不变直接跳过。 */
   setValue(current, max) {
     const sig = `${current}/${max}`;
     if (sig === this._sig) return false;
@@ -125,16 +107,6 @@ export class RingGaugeObject extends THREE.Group {
       // 首帧吸附：弧长与颜色直接落位，不播入场渐变
       this._frac = this._targetFrac;
       this._snapColor();
-    }
-    if (this._label) {
-      const { texture, width, height } = this._bakeLabel(sig);
-      const old = this._labelMaterial.map;
-      this._labelMaterial.map = texture;
-      this._labelMaterial.color.set(0xffffff);
-      this._labelMaterial.needsUpdate = true;
-      old?.dispose?.();
-      scheduleGpuDestroy(this._label.geometry);
-      this._label.geometry = new THREE.PlaneGeometry(width / this._ppw, height / this._ppw);
     }
     return true;
   }
@@ -212,7 +184,7 @@ export class RingGaugeObject extends THREE.Group {
 
 // 顶点自建弧段：起点角（默认 12 点方向）起顺时针扫过 frac×sweepMax。每段内外两顶点
 // 成四边形；索引按逆时针绕序（angle 递减时必须如此）保证 +z 正面朝外——默认 FrontSide
-// 下反向面会被整体剔除（曾致填充弧不可见，只剩暗轨道）。frac=0 时最小占位几何。
+// 下反向面会被整体剔除（填充弧不可见，只剩暗轨道）。frac=0 时最小占位几何。
 // apexRad>0（接缝指针）：充能末端补一个三角形——基边 = 弧末端的径向边（与环体完全
 // 共边、同材质无缝），尖端沿充能方向延伸 apexRad。随 frac 移动即"当前值指针"。
 // fadeFrac>0 时带 3 分量顶点色亮度梯度：缺口侧（t=0）最暗（×TAIL_DIM），线性恢复全亮——
@@ -256,12 +228,4 @@ function makeArcGeometry(innerR, outerR, frac, segments, startAngle = Math.PI / 
   geo.setIndex(indices);
   geo.computeBoundingSphere(); // 显式落定包围球：不留懒计算时序给渲染端
   return geo;
-}
-
-function defaultBakeLabel() {
-  return () => {
-    const texture = new THREE.Texture({ width: 1, height: 1 });
-    texture.needsUpdate = true;
-    return { texture, width: 1, height: 1 };
-  };
 }

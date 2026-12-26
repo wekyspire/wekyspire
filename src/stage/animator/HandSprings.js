@@ -11,8 +11,8 @@
 // 目标表由宿主 _layoutAndTrack 整表替换（zone='hand' 的手牌 + 发动展示分流的
 // held 主语卡——后者的锚点是展示位，见 BattleStage._heldByDisplay）。
 //
-// 半隐式欧拉 + 固定子步积分：帧率无关、长帧截断防瞬移。由宿主逐帧 update(dt)；
-// node 测试手动步进即可确定性地推进到收敛。
+// 半隐式欧拉 + 固定子步积分：帧率无关、长帧截断防瞬移。由宿主逐帧 update(dt)，
+// 步进确定性地推进到收敛。
 
 const CHANNELS = [
   // 平面位置略欠阻尼（带一点活的回弹）；层深/缩放/倾角临界面干脆不震
@@ -74,7 +74,7 @@ export class HandSprings {
    *  卡离开手牌/咏唱（展示毕待离场 'held'、弃/焚/迁移）时必须**即刻**调用——
    *  目标表只在 sync 节拍重算，若等下一次 _layoutAndTrack 才清，空窗期里
    *  动画已结束（idle）的卡会被弹簧从展示位拉回手牌锚点（「打出 → 飞回手牌
-   *  → 再飞牌库」的回归病灶，已多次复发，勿再依赖 layout 重算兜底）。 */
+   *  → 再飞牌库」的回归，勿依赖 layout 重算兜底）。 */
   release(id) {
     this._targets.delete(id);
     this._items.delete(id);

@@ -125,78 +125,78 @@ const AP_GOLD = { color: [1.10, 0.88, 0.30], hot: [1.35, 1.15, 0.60], core: 0xf0
 // 逐卡覆写（defId → { template, params }）：换模板或微调参数（同体系内单卡变体）。
 const CARD_SPELLS = {
   // 火球链变体：连发双弹 / 大火球加重弹 / 白炽火球热核偏白
-  fireBarrage:    { template: 'fireballCast', params: { shots: 2 } },
-  greaterFireBall: { template: 'fireballCast', params: { size: 3.4, projMs: 380, arcH: 8 } },
-  heatBallMaster: { template: 'fireballCast', params: { hot: [1.0, 0.95, 0.86], color: [1.0, 0.5, 0.2] } },
+  fireBallBarrageA: { template: 'fireballCast', params: { shots: 2 } },
+  fireBallGreaterA: { template: 'fireballCast', params: { size: 3.4, projMs: 380, arcH: 8 } },
+  heatChargedA:    { template: 'fireballCast', params: { hot: [1.0, 0.95, 0.86], color: [1.0, 0.5, 0.2] } },
   // 先发链体量递进：小弹快掷 / 火矢平弧疾射 / 先发火球标准
-  firstShot:      { template: 'fireballCast', params: { size: 1.7, projMs: 240, arcH: 3 } },
-  firstArrow:     { template: 'fireballCast', params: { size: 1.4, projMs: 200, arcH: 1 } },
+  firstStrikeC:    { template: 'fireballCast', params: { size: 1.7, projMs: 240, arcH: 3 } },
+  firstStrikeB:    { template: 'fireballCast', params: { size: 1.4, projMs: 200, arcH: 1 } },
   // S/X 天斩：实体锁全演出 v2（压迫幕+fov 拉大+微震 → 白刃一闪+全屏白闪 →
   // 白金迸裂+冲天光柱+复原；击杀走立牌断裂两半）。A 摧山斩入档（轻量级）
-  mountainCleave:  { template: 'heavenCleave', params: { grade: 'A' } },
-  skyCleave:      { template: 'heavenCleave', params: { grade: 'S' } },
-  godCleave:      { template: 'heavenCleave', params: { grade: 'X' } },
+  mountainCleaveA:  { template: 'heavenCleave', params: { grade: 'A' } },
+  skyCleaveS:      { template: 'heavenCleave', params: { grade: 'S' } },
+  godCleaveX:      { template: 'heavenCleave', params: { grade: 'X' } },
   // ---- 体修逐卡 ----
-  // 重拳蓄力：重拳链/炮/真/虎（空形拳已迁 S 签名档）
-  heavyFistC:     { template: 'fistCast', params: { mode: 'heavy' } },
-  heavyFistB:     { template: 'fistCast', params: { mode: 'heavy' } },
-  heavyFistA:     { template: 'fistCast', params: { mode: 'heavy' } },
-  collapseFistS:  { template: 'fistCast', params: { mode: 'heavy', gatherMs: 520 } },
+  // 重拳蓄力：重拳/崩拳/真拳/虎形拳（空形、虚形拳见下方 S 签名行）
+  fierceFistC:     { template: 'fistCast', params: { mode: 'heavy' } },
+  fierceFistB:     { template: 'fistCast', params: { mode: 'heavy' } },
+  fierceFistA:     { template: 'fistCast', params: { mode: 'heavy' } },
+  fierceFistS:     { template: 'fistCast', params: { mode: 'heavy', gatherMs: 520 } },
   punchA:         { template: 'fistCast', params: { mode: 'heavy' } },
-  trueFist:       { template: 'fistCast', params: { mode: 'heavy', gatherMs: 520 } },
-  tigerFist:      { template: 'fistCast', params: { mode: 'heavy' } },
+  punchS:          { template: 'fistCast', params: { mode: 'heavy', gatherMs: 520 } },
+  mimicFistA:      { template: 'fistCast', params: { mode: 'heavy' } },
   fullChargeC:     { template: 'fistCast', params: { mode: 'heavy', aoe: true } },      // 蓄满一击（群）
   fullChargeB: { template: 'fistCast', params: { mode: 'heavy', aoe: true } },
-  fullSpirit:     { template: 'fistCast', params: { mode: 'heavy', aoe: true, gatherMs: 500 } },  // 全神一击（群）
+  fullChargeA:     { template: 'fistCast', params: { mode: 'heavy', aoe: true, gatherMs: 500 } },  // 全神一击（群）
   // S 签名：空形 = 静场蓄意（兑付在伤害拍 voidStrike——
   // 后手不成立则没有伤害拍，「打空就是空」）；虚形 = 七道虚影细流汇聚入体
   // （暧昧语言：不预判后手，成立则随后七牌入手兑现，不成立散作虚无）
-  emptyFist:      { template: 'emptyFistCast' },   // S 空形拳
-  voidFist:       { template: 'voidFistCast' },    // S 虚形拳
+  emptyFistS:      { template: 'emptyFistCast' },   // S 空形拳
+  voidFistS:       { template: 'voidFistCast' },    // S 虚形拳
   // 连击多射：雨拳/乱拳/千手/万手
-  rainFist:       { template: 'fistCast', params: { mode: 'rapid', shots: 3 } },
-  wildFlurry:     { template: 'fistCast', params: { mode: 'rapid', shots: 3 } },
-  thousandHands:  { template: 'fistCast', params: { mode: 'rapid', shots: 4, staggerMs: 80 } },
-  myriadHands:    { template: 'fistCast', params: { mode: 'rapid', shots: 6, staggerMs: 65 } },   // S 万手
+  wildFlurryB:     { template: 'fistCast', params: { mode: 'rapid', shots: 3 } },
+  wildFlurryC:     { template: 'fistCast', params: { mode: 'rapid', shots: 3 } },
+  wildFlurryA:     { template: 'fistCast', params: { mode: 'rapid', shots: 4, staggerMs: 80 } },
+  wildFlurryS:     { template: 'fistCast', params: { mode: 'rapid', shots: 6, staggerMs: 65 } },   // S 万手
   // ---- 火系逐卡 ----
-  burnBurstStar:  { template: 'burnSurge', params: { scale: 2.0, grand: true } },     // 星炎（×3，S）
-  nirvana:        { template: 'selfFlame', params: { pillar: true, scale: 1.1,    // 涅槃（S）
+  burnDoublerS:    { template: 'burnSurge', params: { scale: 2.0, grand: true } },     // 星炎（×3，S）
+  flameHealS:      { template: 'selfFlame', params: { pillar: true, scale: 1.1,    // 涅槃（S）
                     color: [1.0, 0.72, 0.30], hot: [1.3, 1.1, 0.75], ember: [1.0, 0.42, 0.08], core: 0xffd27a } },
   flameHealA:      { template: 'selfFlame', params: { pillar: true, scale: 1.0,    // 焰愈（A）
                     color: [1.0, 0.72, 0.30], hot: [1.2, 1.05, 0.70], ember: [1.0, 0.42, 0.08], core: 0xffc27a } },
   // 群燃件（对所有敌人施加燃烧）：逐敌点火种
-  warmUpC:         { template: 'igniteCast', params: { all: true } },
-  warmUpB:      { template: 'igniteCast', params: { all: true } },
-  warmUpA:     { template: 'igniteCast', params: { all: true, selfSparks: true } },  // 取暖（A）：己身也燃
+  fireChantC:       { template: 'igniteCast', params: { all: true } },
+  fireChantWarmB: { template: 'igniteCast', params: { all: true } },
+  fireChantWarmA: { template: 'igniteCast', params: { all: true, selfSparks: true } },  // 取暖（A）：己身也燃
   // 焚卡回蓝件的火咏唱变体
-  smeltB:      { template: 'fuelCast' },
-  smeltA:  { template: 'fuelCast' },
+  fireChantSmeltB: { template: 'fuelCast' },
+  fireChantSmeltA: { template: 'fuelCast' },
   // 焚尽牌库/手牌的决绝件（depth）
   lastStandB:      { template: 'fuelCast', params: { motes: 5, core: 0xff5a2a } },
   lastStandA: { template: 'fuelCast', params: { motes: 5, core: 0xff5a2a } },
-  allIn:          { template: 'fuelCast', params: { motes: 6, core: 0xff5a2a } },
+  depthAllInA:     { template: 'fuelCast', params: { motes: 6, core: 0xff5a2a } },
   // 庆典礼花（抽出所有爆裂术）：金焰缠身 + 火柱
-  fireworkShow:   { template: 'selfFlame', params: { pillar: true, scale: 1.05,
+  depthShowA:      { template: 'selfFlame', params: { pillar: true, scale: 1.05,
                     color: [1.0, 0.75, 0.30], hot: [1.25, 1.1, 0.75], ember: [1.0, 0.45, 0.10], core: 0xffd27a,
                     sparks: { color: 0xffd27a, count: 24 } } },
-  grandNewYear:   { template: 'selfFlame', params: { pillar: true, scale: 1.2,
+  depthS:          { template: 'selfFlame', params: { pillar: true, scale: 1.2,
                     color: [1.0, 0.70, 0.25], hot: [1.35, 1.15, 0.80], ember: [1.0, 0.40, 0.08], core: 0xffe08a,
                     sparks: { color: 0xffe08a, count: 30 } } },
   // ---- 刀法逐卡 ----
   // 横劈链（群伤）：场景级横劈巨刀光（一记扫过敌阵，逐敌命中在伤害拍）
-  cleave:           { template: 'bladeCast', params: { mode: 'cleaveC' } },
-  powerCleave:      { template: 'bladeCast', params: { mode: 'cleaveC', cleaveMs: 245,
+  cleaveC:           { template: 'bladeCast', params: { mode: 'cleaveC' } },
+  cleaveB:           { template: 'bladeCast', params: { mode: 'cleaveC', cleaveMs: 245,
                         spanExtra: 24, cleaveShake: 0.8 } },
-  riftCleave:       { template: 'bladeCast', params: { mode: 'cleaveC', cleaveMs: 280,
+  cleaveA:           { template: 'bladeCast', params: { mode: 'cleaveC', cleaveMs: 280,
                         spanExtra: 28, cleaveShake: 1.3, moonHot: [4.2, 4.5, 5.4],
                         sweepColor: [0.50, 0.55, 1.10] } },   // 裂空劈（A）：更长更白热偏冷紫 + 大震
   // 飞刀链：小刀错峰连投
   flyingDaggerC:     { template: 'bladeCast', params: { mode: 'daggers' } },
   flyingDaggerB:      { template: 'bladeCast', params: { mode: 'daggers' } },
   flyingDaggerA: { template: 'bladeCast', params: { mode: 'daggers' } },
-  returningDagger:  { template: 'bladeCast', params: { mode: 'daggers' } },
-  fineDagger:       { template: 'bladeCast', params: { mode: 'daggers' } },
-  perfectDagger:    { template: 'bladeCast', params: { mode: 'daggers' } },
+  returningDaggerB:  { template: 'bladeCast', params: { mode: 'daggers' } },
+  fineDaggerB:       { template: 'bladeCast', params: { mode: 'daggers' } },
+  perfectDaggerA:    { template: 'bladeCast', params: { mode: 'daggers' } },
   // 碎铁雨：天顶泼落
   ironRainB:         { template: 'bladeCast', params: { mode: 'cascade' } },
   ironRainA:        { template: 'bladeCast', params: { mode: 'cascade' } },
@@ -204,66 +204,63 @@ const CARD_SPELLS = {
   honeBladeC:        { template: 'bladeCast', params: { grindSparks: true } },
   honeBladeB:    { template: 'bladeCast', params: { grindSparks: true } },
   honeBladeA:  { template: 'bladeCast', params: { grindSparks: true } },
-  sharpenC:        { template: 'bladeCast', params: { grindSparks: true } },
-  sharpenB:      { template: 'bladeCast', params: { grindSparks: true } },
-  honeEdge:         { template: 'bladeCast', params: { grindSparks: true } },
-  sharpenA:        { template: 'bladeCast', params: { grindSparks: true } },
+  whetstoneC:       { template: 'bladeCast', params: { grindSparks: true } },
+  whetstoneB:     { template: 'bladeCast', params: { grindSparks: true } },
+  honeEdgeA:         { template: 'bladeCast', params: { grindSparks: true } },
+  whetstoneA:       { template: 'bladeCast', params: { grindSparks: true } },
   forgingBladeC:     { template: 'bladeCast', params: { grindSparks: true } },
   forgingBladeB: { template: 'bladeCast', params: { grindSparks: true } },
   forgingBladeA: { template: 'bladeCast', params: { grindSparks: true } },
   practiceBladeC:    { template: 'bladeCast', params: { grindSparks: true } },
   practiceBladeB: { template: 'bladeCast', params: { grindSparks: true } },
   practiceBladeA: { template: 'bladeCast', params: { grindSparks: true } },
-  unsheathe:        { template: 'bladeCast', params: { core: 0xeaf2ff } },   // 拔刀术（A）：更亮起手
+  unsheatheA:        { template: 'bladeCast', params: { core: 0xeaf2ff } },   // 出鞘 A：更亮起手
   // ---- 格挡逐卡 ----
   // 守·加盾链（ward：起手一亮即止，盾的读法归护盾罩 fx/shieldDome.js——随盾量常驻）
-  shieldC:            { template: 'blockCast', params: { mode: 'ward' } },
-  blockC:         { template: 'blockCast', params: { mode: 'ward' } },
-  blockB:       { template: 'blockCast', params: { mode: 'ward' } },
-  blockA:      { template: 'blockCast', params: { mode: 'ward' } },
-  perfectBlock:     { template: 'blockCast', params: { mode: 'ward',
+  guardC:              { template: 'blockCast', params: { mode: 'ward' } },
+  duckHeadC:       { template: 'blockCast', params: { mode: 'ward' } },
+  duckHeadB:     { template: 'blockCast', params: { mode: 'ward' } },
+  duckHeadA:    { template: 'blockCast', params: { mode: 'ward' } },
+  duckHeadS:         { template: 'blockCast', params: { mode: 'ward',
                       color: [0.75, 0.88, 1.30], hot: [1.25, 1.35, 1.55] } },   // S 完美格挡：更亮更挺
-  fortressC:          { template: 'blockCast', params: { mode: 'ward' } },
-  fortressB:         { template: 'blockCast', params: { mode: 'ward' } },
-  bronzeCity:       { template: 'blockCast', params: { mode: 'ward',
+  barrierA:          { template: 'blockCast', params: { mode: 'ward',
                       color: [1.05, 0.80, 0.45], hot: [1.30, 1.10, 0.70], core: 0xd8a860 } },  // 铜城：金铜调
-  shieldB:      { template: 'blockCast', params: { mode: 'ward' } },
-  shieldA: { template: 'blockCast', params: { mode: 'ward' } },
-  psiShield:        { template: 'blockCast', params: { mode: 'ward',
-                      color: [0.75, 0.60, 1.25], hot: [1.15, 1.00, 1.50], core: 0xb494f0 } },  // 灵能盾：蓝紫
-  greaterPsiShield: { template: 'blockCast', params: { mode: 'ward',
+  guardB:        { template: 'blockCast', params: { mode: 'ward' } },
+  guardA:   { template: 'blockCast', params: { mode: 'ward' } },
+  psiShieldC:        { template: 'blockCast', params: { mode: 'ward',
+                      color: [0.75, 0.60, 1.25], hot: [1.15, 1.00, 1.50], core: 0xb494f0 } },  // 灵力护盾：蓝紫
+  psiShieldB:        { template: 'blockCast', params: { mode: 'ward',
                       color: [0.75, 0.60, 1.25], hot: [1.15, 1.00, 1.50], core: 0xb494f0 } },
   // 守·气场主题变体：狂战血红 / 血拳深红 / 集结金
-  berserkStance:    { template: 'blockCast', params: { color: [1.10, 0.32, 0.26], hot: [1.35, 0.70, 0.55], core: 0xe05a4a } },
-  berserkMastery:   { template: 'blockCast', params: { color: [1.10, 0.32, 0.26], hot: [1.35, 0.70, 0.55], core: 0xe05a4a } },
+  berserkStanceB:    { template: 'blockCast', params: { color: [1.10, 0.32, 0.26], hot: [1.35, 0.70, 0.55], core: 0xe05a4a } },
+  berserkStanceA:    { template: 'blockCast', params: { color: [1.10, 0.32, 0.26], hot: [1.35, 0.70, 0.55], core: 0xe05a4a } },
   bloodFistB:        { template: 'blockCast', params: { color: [0.90, 0.22, 0.18], hot: [1.25, 0.55, 0.45], core: 0xc03830 } },
   bloodFistA:       { template: 'blockCast', params: { color: [0.90, 0.22, 0.18], hot: [1.25, 0.55, 0.45], core: 0xc03830 } },
-  limberUpC:            { template: 'blockCast', params: { color: [1.10, 0.90, 0.40], hot: [1.35, 1.15, 0.70], core: 0xe8cc60 } },
-  limberUpB:        { template: 'blockCast', params: { color: [1.10, 0.90, 0.40], hot: [1.35, 1.15, 0.70], core: 0xe8cc60 } },
-  limberUpA:      { template: 'blockCast', params: { color: [1.10, 0.90, 0.40], hot: [1.35, 1.15, 0.70], core: 0xe8cc60 } },
+  rallyB:            { template: 'blockCast', params: { color: [1.10, 0.90, 0.40], hot: [1.35, 1.15, 0.70], core: 0xe8cc60 } },
+  rallyA:          { template: 'blockCast', params: { color: [1.10, 0.90, 0.40], hot: [1.35, 1.15, 0.70], core: 0xe8cc60 } },
   // 攻·掌腿破架（体修同源——走 fistCast 拳风，命中拍 punch 由 damageFx block 行承担）
-  preciseStrikeC:    { template: 'fistCast', params: { mode: 'strike' } },
-  doubleStrike:     { template: 'fistCast', params: { mode: 'rapid', shots: 2, staggerMs: 110 } },
-  preciseStrikeB:       { template: 'fistCast', params: { mode: 'strike' } },
-  preciseStrikeA:     { template: 'fistCast', params: { mode: 'strike' } },
-  pluckStar:        { template: 'fistCast', params: { mode: 'heavy', gatherMs: 480 } },   // 摘星（S）
-  dismantleC:      { template: 'fistCast', params: { mode: 'strike' } },
-  dismantleB:      { template: 'fistCast', params: { mode: 'strike' } },
-  pierceHeart:      { template: 'fistCast', params: { mode: 'heavy' } },                  // 穿心（A）
-  sweepLegC:       { template: 'fistCast', params: { mode: 'strike' } },      // 重踏
-  sweepLegB:        { template: 'fistCast', params: { mode: 'strike' } },
-  sweepLegA:        { template: 'fistCast', params: { mode: 'heavy' } },
-  whirlLeg:         { template: 'fistCast', params: { mode: 'heavy' } },       // 旋风腿（S）
+  carefulStrikeC:     { template: 'fistCast', params: { mode: 'strike' } },
+  doubleStrikeB:     { template: 'fistCast', params: { mode: 'rapid', shots: 2, staggerMs: 110 } },
+  carefulStrikeB:        { template: 'fistCast', params: { mode: 'strike' } },
+  carefulStrikeA:      { template: 'fistCast', params: { mode: 'strike' } },
+  pluckStarS:        { template: 'fistCast', params: { mode: 'heavy', gatherMs: 480 } },   // 摘星（S）
+  breakStanceC:     { template: 'fistCast', params: { mode: 'strike' } },
+  breakStanceB:     { template: 'fistCast', params: { mode: 'strike' } },
+  breakStanceA:      { template: 'fistCast', params: { mode: 'heavy' } },                  // 倾泻（A）
+  heavyStompC:      { template: 'fistCast', params: { mode: 'strike' } },      // 扫堂腿（C）
+  heavyStompB:       { template: 'fistCast', params: { mode: 'strike' } },
+  heavyStompA:       { template: 'fistCast', params: { mode: 'heavy' } },
+  heavyStompS:       { template: 'fistCast', params: { mode: 'heavy' } },       // 旋风腿（S）
   shatterHitC:       { template: 'fistCast', params: { mode: 'strike' } },
   shatterHitB:      { template: 'fistCast', params: { mode: 'strike' } },
-  shatterHead:      { template: 'fistCast', params: { mode: 'heavy' } },
+  shatterHitA:       { template: 'fistCast', params: { mode: 'heavy' } },
   endureB:       { template: 'fistCast', params: { mode: 'strike' } },
   // ---- 体修：非拳件（series 'fist' 的兜底拳风对这些卡是语义错配）----
   // 蓄力链（洗入瞬击）：气团数 = 洗入数；一瞬千击 toHand（发现 5 张直接进手）
-  chargeUp:         { template: 'chargeUpCast', params: { count: 2 } },
-  comboStrike:      { template: 'chargeUpCast', params: { count: 3 } },
-  quadrupleHit:     { template: 'chargeUpCast', params: { count: 4 } },
-  instantThousand:  { template: 'chargeUpCast', params: { count: 5, toHand: true } },
+  chargeUpC:         { template: 'chargeUpCast', params: { count: 2 } },
+  chargeUpB:         { template: 'chargeUpCast', params: { count: 3 } },
+  chargeUpA:         { template: 'chargeUpCast', params: { count: 4 } },
+  instantThousandS:  { template: 'chargeUpCast', params: { count: 5, toHand: true } },
   // 引擎咏唱激活（借力/太极/无限连击/变招/混元）：脚下气场环 = 「进架」语言，
   // 体修白气（守势灵蓝的低饱和近亲——环语相同、色相分家）；太极（S）热核更亮
   leverageC:        { template: 'blockCast', params: {
@@ -272,15 +269,15 @@ const CARD_SPELLS = {
                         color: [0.86, 0.89, 0.98], hot: [1.10, 1.12, 1.20], core: 0xd8dce8 } },
   leverageA:        { template: 'blockCast', params: {
                         color: [0.86, 0.89, 0.98], hot: [1.10, 1.12, 1.20], core: 0xd8dce8 } },
-  taijiS:           { template: 'blockCast', params: {
+  leverageS:         { template: 'blockCast', params: {
                         color: [0.90, 0.92, 1.02], hot: [1.25, 1.25, 1.30], core: 0xe8ecf4 } },
-  endlessCombo:     { template: 'blockCast', params: {
+  endlessComboA:     { template: 'blockCast', params: {
                         color: [0.86, 0.89, 0.98], hot: [1.10, 1.12, 1.20], core: 0xd8dce8 } },
-  shiftMoveB:       { template: 'blockCast', params: {
+  hunYuanPlusB:      { template: 'blockCast', params: {
                         color: [0.86, 0.89, 0.98], hot: [1.10, 1.12, 1.20], core: 0xd8dce8 } },
-  shiftMoveA:       { template: 'blockCast', params: {
+  hunYuanPlusA:      { template: 'blockCast', params: {
                         color: [0.86, 0.89, 0.98], hot: [1.10, 1.12, 1.20], core: 0xd8dce8 } },
-  hunYuanS:         { template: 'blockCast', params: {
+  hunYuanPlusS:      { template: 'blockCast', params: {
                         color: [0.90, 0.92, 1.02], hot: [1.25, 1.25, 1.30], core: 0xe8ecf4 } },
   // ---- 经济卡（资源获得通用语言：复用肾上腺素 manaCast——
   // 回蓝 = 魏启蓝**晶片**（shape:'crystal'，异形资源粒），回AP = 金色光珠；
@@ -305,11 +302,11 @@ const CARD_SPELLS = {
   transcendB:        { template: 'manaCast', params: { from: 'card', ...AP_GOLD, streams: 4 } },
   transcendA:        { template: 'manaCast', params: { from: 'card', ...AP_GOLD, streams: 5 } },
   // ---- 遗物枪击卡（亮黄白细直弹道——枪火语言：仍走投射物，弹道细直平弧）----
-  rapidFire:        { template: 'bladeCast', params: { mode: 'daggers',
+  relicRapidC:       { template: 'bladeCast', params: { mode: 'daggers',
                       color: [1.10, 1.02, 0.62], hot: [1.35, 1.28, 0.95], core: 0xf0e0a0 } },
-  pointShot:        { template: 'bladeCast', params: { mode: 'slash', arcH: 0.15,
+  relicPointC:       { template: 'bladeCast', params: { mode: 'slash', arcH: 0.15,
                       color: [1.10, 1.02, 0.62], hot: [1.35, 1.28, 0.95], core: 0xf0e0a0 } },
-  piercingShot:     { template: 'bladeCast', params: { mode: 'slash', arcH: 0.10,
+  relicPierceC:      { template: 'bladeCast', params: { mode: 'slash', arcH: 0.10,
                       color: [1.10, 1.02, 0.62], hot: [1.35, 1.28, 0.95], core: 0xf0e0a0 } },
   // ---- 火系补量 ----
   // 回蓝件（余热/重燃/回响烈焰）：火焰能量回流语言——manaCast 火调（余温收聚）
@@ -317,11 +314,11 @@ const CARD_SPELLS = {
                      color: [1.0, 0.55, 0.22], hot: [1.2, 0.95, 0.60], core: 0xff9a4d } },
   residualHeatB:   { template: 'manaCast', params: { from: 'around', fire: true,
                      color: [1.0, 0.55, 0.22], hot: [1.2, 0.95, 0.60], core: 0xff9a4d } },
-  reignite:        { template: 'manaCast', params: { from: 'around', streams: 6, pillar: true, fire: true,   // S 重燃：余烬复燃
+  residualHeatS:    { template: 'manaCast', params: { from: 'around', streams: 6, pillar: true, fire: true,   // S 重燃：余烬复燃
                      color: [1.0, 0.50, 0.18], hot: [1.3, 1.05, 0.65], core: 0xff8a3d } },
-  echoingFlamesA:  { template: 'manaCast', params: { from: 'around', streams: 5, fire: true,   // 坟墓回蓝（战场余灰）
+  depthEchoA:       { template: 'manaCast', params: { from: 'around', streams: 5, fire: true,   // 坟墓回蓝（战场余灰）
                      color: [0.80, 0.42, 0.25], hot: [1.05, 0.72, 0.45], core: 0xc87848 } },
-  echoingFlamesB:  { template: 'manaCast', params: { from: 'around', streams: 5, fire: true,
+  depthB:           { template: 'manaCast', params: { from: 'around', streams: 5, fire: true,
                      color: [0.80, 0.42, 0.25], hot: [1.05, 0.72, 0.45], core: 0xc87848 } },
   // 积薪（弃牌回蓝 = 烧柴语言）
   stackFirewoodA:  { template: 'fuelCast', params: { motes: 2 } },
@@ -334,63 +331,63 @@ const CARD_SPELLS = {
   explosiveArtA:   { template: 'castFlare', params: { flareColor: 0xff9a3d } },
   explosiveArtB:   { template: 'castFlare', params: { flareColor: 0xff9a3d } },
   explosiveArtC:   { template: 'castFlare', params: { flareColor: 0xff9a3d } },
-  breakLimit:      { template: 'castFlare', params: { flareColor: 0xffd08a, ms: 280, scale: 1.55 } },
+  depthBreakA:      { template: 'castFlare', params: { flareColor: 0xffd08a, ms: 280, scale: 1.55 } },
   // 熔融/熔毁：燃烧剥离（消耗自身燃烧→群虚弱）——新模板 meltCast
-  meltDown:        { template: 'meltCast' },
-  meltCollapse:    { template: 'meltCast', params: { staggerMs: 70 } },
+  meltB:            { template: 'meltCast' },
+  meltA:            { template: 'meltCast', params: { staggerMs: 70 } },
   // ---- 消耗燃烧件（共享吸焰原语 siphonCast）----
-  gatherFlame:     { template: 'siphonCast', params: { from: 'all', to: 'self' } },   // 火源归一（全场→己）
-  burnSnapB:       { template: 'siphonCast', params: { from: 'target', to: 'above' } }, // 燃爆（吸干变现）
-  burnSnapA:       { template: 'siphonCast', params: { from: 'target', to: 'above' } },
-  douseFlameB:     { template: 'siphonCast', params: { from: 'self', to: 'above' } },  // 灭火（驱散己焰）
-  douseFlameA:     { template: 'siphonCast', params: { from: 'self', to: 'above' } },
+  commonGatherA:    { template: 'siphonCast', params: { from: 'all', to: 'self' } },   // 火源归一（全场→己）
+  fireControlSnapB: { template: 'siphonCast', params: { from: 'target', to: 'above' } }, // 燃爆（吸干变现）
+  fireControlSnapA: { template: 'siphonCast', params: { from: 'target', to: 'above' } },
+  commonDouseB:     { template: 'siphonCast', params: { from: 'self', to: 'above' } },  // 灭火（驱散己焰）
+  commonDouseA:     { template: 'siphonCast', params: { from: 'self', to: 'above' } },
   // 控火术：燃（赋予燃烧3——焰种原语点火语言）
-  fireControlBurn: { template: 'igniteCast' },
+  fireControlBurnC: { template: 'igniteCast' },
   // 终极火花（S 随机×7）：七连预闪起手（伤害拍逐发乱射已有）——新模板 sparkSalvo
-  ultimateSpark:   { template: 'sparkSalvo' },
+  sparkS:           { template: 'sparkSalvo' },
   // 焰流飓风（S）：双段环叠浪
-  flameHurricane:  { template: 'fireWhirlCast', params: { rings: 2 } },
+  fireWhirlS:       { template: 'fireWhirlCast', params: { rings: 2 } },
   // 火雨链等阶体量：C 默认 1.8 → B 2.2 → A 火瀑 3.4（群伤全体落雨在体系行 aoe）
   fireRainB:       { template: 'fireRainCast', params: { aoe: true, size: 3.0 } },
-  fireStream:      { template: 'fireRainCast', params: { aoe: true, size: 4.4, projMs: 420, dropH: 32 } },
+  fireRainA:        { template: 'fireRainCast', params: { aoe: true, size: 4.4, projMs: 420, dropH: 32 } },
   // 无上控火术（S 发现件）：金橙亮档起手
-  fireControlSupreme: { template: 'castFlare', params: { flareColor: 0xffc86a, ms: 300, scale: 1.7 } },
+  fireControlS:        { template: 'castFlare', params: { flareColor: 0xffc86a, ms: 300, scale: 1.7 } },
   // 白炽（A）：白热核的自燃爆
-  whiteFever:      { template: 'selfFlame', params: {
+  feverWhiteA:      { template: 'selfFlame', params: {
                      color: [1.0, 0.85, 0.60], hot: [1.35, 1.28, 1.10], ember: [1.0, 0.55, 0.25], core: 0xffe8b0 } },
   // 业火（A 反射引擎）：深红爆 + 内芯金
-  karmaFire:       { template: 'selfFlame', params: {
+  mirrorBurnA:      { template: 'selfFlame', params: {
                      color: [0.95, 0.28, 0.10], hot: [1.25, 0.95, 0.45], ember: [0.7, 0.06, 0.03], core: 0xff6a3a } },
   // 不灭火种（A 洗入余烬）：火种气团内聚（chargeUp 火调——洗入件同语言）
-  eternalSpark:    { template: 'chargeUpCast', params: { count: 3,
+  emberEternalA:    { template: 'chargeUpCast', params: { count: 3,
                      color: [1.0, 0.60, 0.25], hot: [1.2, 1.0, 0.60], core: 0xffb066, accent: 0xffd97a } },
   // ---- 体修补量（兽形拳族 / 龟系姿态 / S 引擎件）----
   // 兽形拳族：气劲色相分家（龙金 / 豹铜绿 / 蛇紫 / 仿灰）——形态走 fistCast 既有模式
-  dragonFist:      { template: 'fistCast', params: { mode: 'strike', gatherMs: 360,
+  snakeFistA:       { template: 'fistCast', params: { mode: 'strike', gatherMs: 360,
                      color: [1.0, 0.85, 0.42], hot: [1.40, 1.22, 0.72], core: 0xf0cc70 } },
-  leopardFist:     { template: 'fistCast', params: { mode: 'strike',
+  mimicFistB:       { template: 'fistCast', params: { mode: 'strike',
                      color: [0.72, 0.80, 0.55], hot: [1.15, 1.25, 0.90], core: 0xb8c488 } },
-  snakeFist:       { template: 'fistCast', params: { mode: 'strike',
+  snakeFistB:       { template: 'fistCast', params: { mode: 'strike',
                      color: [0.70, 0.52, 0.95], hot: [1.10, 0.95, 1.35], core: 0xa88ae8 } },
-  mimicFist:       { template: 'fistCast', params: { mode: 'strike',
+  mimicFistC:       { template: 'fistCast', params: { mode: 'strike',
                      color: [0.72, 0.75, 0.80], hot: [1.05, 1.08, 1.15], core: 0xb8bcc4 } },
   // 龟系姿态：玄青调气场（「沉」的守势——与灵蓝守势分色相）
-  divineTurtle:    { template: 'blockCast', params: {
+  divineTurtleS:    { template: 'blockCast', params: {
                      color: [0.50, 0.78, 0.85], hot: [0.90, 1.20, 1.30], core: 0x84bcc4 } },
-  mysticTurtle:    { template: 'blockCast', params: {
+  defensePrepA:     { template: 'blockCast', params: {
                      color: [0.50, 0.78, 0.85], hot: [0.90, 1.20, 1.30], core: 0x84bcc4 } },
-  turtleStance:    { template: 'blockCast', params: {
+  turtleStanceB:    { template: 'blockCast', params: {
                      color: [0.50, 0.78, 0.85], hot: [0.90, 1.20, 1.30], core: 0x84bcc4 } },
   // 大师姿态（金白）/ 武魂（破 = AP 的血橙）/ 无双（S 抽牌引擎的白金气场）
-  heavenStance:    { template: 'blockCast', params: {
+  martialStanceA:   { template: 'blockCast', params: {
                      color: [1.00, 0.93, 0.75], hot: [1.30, 1.22, 1.02], core: 0xf0e4bc } },
-  soulOfWar:       { template: 'blockCast', params: {
+  soulOfWarA:       { template: 'blockCast', params: {
                      color: [1.00, 0.52, 0.28], hot: [1.30, 0.88, 0.62], core: 0xe0865a } },
-  peerlessS:       { template: 'blockCast', params: {
+  noviceS:          { template: 'blockCast', params: {
                      color: [1.00, 0.95, 0.78], hot: [1.38, 1.26, 1.00], core: 0xf0e8c8 } },
   // 万变拳（S 选两卡免费发动）/ 坠机（A 肘击升阶）：选牌 UI 主场——短起手分调
   wildFistS:       { template: 'castFlare', params: { flareColor: 0xf2e7d2, ms: 280, scale: 1.55 } },
-  crashLanding:    { template: 'castFlare', params: { flareColor: 0xd8dce8, ms: 260, scale: 1.5 } },
+  crashLandingA:    { template: 'castFlare', params: { flareColor: 0xd8dce8, ms: 260, scale: 1.5 } },
   // 肾上腺素（AP+抽牌）：能量入体 = manaCast AP 金珠（通用资源获得语言的基准件）
   adrenalineA:     { template: 'manaCast', params: { from: 'card', streams: 3, ...AP_GOLD } },
   adrenalineB:     { template: 'manaCast', params: { from: 'card', streams: 3, ...AP_GOLD } },
@@ -449,7 +446,8 @@ export function runSpellFx({ defId, deps, notify, chantOff = false }) {
  * 机制：WebGPU 首用管线异步编译 0.3~1.5s，不预热 = 首施法
  * 面片黑一拍。变体按 (shade, 常量色字面量) 缓存——同构新材质走共享程序缓存）。
  * @param {string[]} deckDefIds 卡组 defId 列表
- * @param {object} deps 舞台服务袋（renderer/camera）
+ * @param {object} deps 舞台服务袋 { renderer, camera, worldPool }（worldPool 可为 null：
+ *   开屏预热无粒子池）
  */
 export function warmSpellFx(deckDefIds, deps) {
   // 固定字面量变体（伤害拍 punch/slash 的缺省色不随卡参数走，一次全覆盖）
@@ -463,7 +461,7 @@ export function warmSpellFx(deckDefIds, deps) {
   }));
   // 逐卡变体：按真实参数（模板 defaults ← 体系行 ← 逐卡行合并）建该模板会用的 shade 面
   const seen = new Set();
-  for (const id of deckDefIds ?? []) {
+  for (const id of deckDefIds) {
     const hit = resolveSpellFx(id);
     if (!hit || seen.has(hit.template)) continue;
     seen.add(hit.template);
@@ -474,7 +472,7 @@ export function warmSpellFx(deckDefIds, deps) {
   }
   // 粒子型施术（火旋风 GPU 池 custom 类型）：首次 compute 提交即编译管线——
   // 开场预激活两段（rateScale 0 不产粒子），避免首施法的 compute 编译卡顿
-  if (deps?.worldPool && seen.has(TEMPLATES.fireWhirlCast)) {
+  if (deps.worldPool && seen.has(TEMPLATES.fireWhirlCast)) {
     try {
       for (const t of [FIRE_WHIRL_ORBIT, FIRE_WHIRL_ORBIT_CHANT]) {
         deps.worldPool.setTypeActive(t, 1);
@@ -482,7 +480,7 @@ export function warmSpellFx(deckDefIds, deps) {
       }
     } catch (_) {}
   }
-  compileWarmSpellQuads(deps?.renderer, deps?.camera);
+  compileWarmSpellQuads(deps.renderer, deps.camera);
 }
 
 /**

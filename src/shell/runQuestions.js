@@ -1,17 +1,17 @@
-// 问句呈现驱动（P3 声明表形态；问句协议见 core/run/questions.js）。
+// 问句呈现驱动（声明表形态；问句协议见 core/run/questions.js）。
 //
 // notify 拍 diff core 问句（currentQuestion 派生视图），两个方向都管：
 //   · 问句出现 + 屏幕空闲（uiBusy）+ 不在售货机出货演出中 → 查表 present；
 //   · 问句已清（或已换成别的问句）而呈现还开着 → 查表 close 定向收口（答案可经
-//     面板重入/调试等旁路上行——协议化之后应答与呈现解耦，「应答 ⇒ 呈现收口」由
+//     面板重入/调试等旁路上行——应答与呈现解耦，「应答 ⇒ 呈现收口」由
 //     本驱动兜底；正常路径 picker 自己的确认/取消链会先关再上行，此处只是旁路清扫）。
 // 差分驱动意味着：读档恢复带出的 pending 在第一次 notify 就重新呈现（恢复即重发）；
 // 切幕 dismissModals 只收呈现不收账（defer）——下一拍 notify 自动再呈现（在播呈现
 // 会让 uiBusy 置位，重入即空转，不会叠开）。应答不走本模块：picker 确认/放弃上行
 // 意图 → runMachines → answerQuestion。
 //
-// **声明表（§9.13 吸收项）**：kind → { present, close }。加新问句种类 = 加一行表项，
-// ctx 钩子面不再随种类增长。demonRoll / slotGift 不自动呈现（恶魔形态快照 diff 即
+// **声明表**：kind → { present, close }。加新问句种类 = 加一行表项，
+// ctx 钩子面不随种类增长。demonRoll / slotGift 不自动呈现（恶魔形态快照 diff 即
 // 呈现、slotGift = 点「继续前进」时机器拦截演出——呈现权在场景端，见表尾注释行）。
 
 import { currentQuestion, answerQuestion } from '../core/run/questions.js';

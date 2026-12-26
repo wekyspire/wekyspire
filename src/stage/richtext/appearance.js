@@ -29,8 +29,8 @@ const TYPE_COLORS = Object.freeze({
   dark: '#7a5aa8',
 });
 // 灵脉主题色（大体系）：卡面整体色调（底板/边框/斜纹/分隔线/页脚）跟随灵脉——
-// 一眼区分系别。等阶只保留在等阶标记上（徽章色 + 边框粗细/箔金），
-// 不再左右整卡色相。
+// 一眼区分系别。等阶不左右整卡色相，只落在等阶色件（徽章/内描边/饰钉）与
+// 边框粗细/箔金上。
 const LEINO_THEME = Object.freeze({
   body: '#616369',  // 体修：岩灰（调暗降纯度）
   fire: '#e85a5a',  // 火
@@ -45,7 +45,7 @@ const SERIES_LEINO = Object.freeze({
   fist: 'body', block: 'body', blade: 'body', punch: 'body', focusChant: 'body',
   inflame: 'fire',
 });
-/** 卡面主题色：通用灰卡（偏白）优先 → 灵脉（series 归口）→ 类型色回落 → 体修灰。 */
+/** 卡面主题色：通用灰卡优先 → 灵脉（series 归口）→ 类型色回落（未知类型取 normal 灰）。 */
 export function cardTheme(card) {
   if (card?.pack === 'common') return COMMON_THEME;
   const leino = SERIES_LEINO[card?.series];

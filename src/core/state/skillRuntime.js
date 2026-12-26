@@ -3,10 +3,11 @@
 import { cloneModifiers } from '../skills/cardModifiers.js';
 
 let counter = 1;
+const newSkillId = () => `sk${counter++}_${Math.random().toString(36).slice(2, 8)}`;
 
 export function createSkillRuntime(defId, overrides = {}) {
   return {
-    uniqueID: `sk${counter++}_${Math.random().toString(36).slice(2, 8)}`,
+    uniqueID: newSkillId(),
     defId,
     power: 0,               // 强化/弱化偏移（正强化负弱化）
     modifiers: [],          // 卡牌 modifier 实例（序即优先级；视图派生见 skills/cardModifiers.js）
@@ -17,9 +18,7 @@ export function createSkillRuntime(defId, overrides = {}) {
   };
 }
 
-export function cloneSkillRuntime(rt, { freshId = true } = {}) {
-  // modifiers 深拷贝：战斗克隆上的挂/摘不得污染 run 卡（引用共享是事故源）
-  const clone = { ...rt, modifiers: cloneModifiers(rt.modifiers) };
-  if (freshId) clone.uniqueID = `sk${counter++}_${Math.random().toString(36).slice(2, 8)}`;
-  return clone;
+// modifiers 深拷贝：战斗克隆上的挂/摘不得污染 run 卡（引用共享会互相污染）
+export function cloneSkillRuntime(rt) {
+  return { ...rt, uniqueID: newSkillId(), modifiers: cloneModifiers(rt.modifiers) };
 }

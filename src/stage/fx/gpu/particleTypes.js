@@ -1,4 +1,4 @@
-// 粒子类型注册表（PARTICLE_SYSTEM_V2 §三）——类型 = 全局静态描述符，显存不随登记分配；
+// 粒子类型注册表（PARTICLE_SYSTEM_V2）——类型 = 全局静态描述符，显存不随登记分配；
 // 池在类型首次使用时才 bump 分段（懒注册）。生命周期两层分治：
 //   · 池段：随池实例走（各舞台自建池、随舞台 dispose 整体释放）；池内行回收见
 //     particlePool.retireType（停发后 ttl 到期惰性回收行与等容段）。
@@ -20,7 +20,7 @@
 //     endMode: 0 ttl | 1 arrive | 2 ttlOrArrive | 3 lingerAfterArrive,
 //     progressMode: 0 ageProgress | 1 distanceProgress,
 //     render: { size, sizeEndK, sizeMode, color, colorEnd, alpha, heat },
-//     custom: { build(ctx) → { nodes: [] } },   // kind=custom 必填
+//     custom: { build(ctx) → { update, tick?, api? } },   // kind=custom 必填
 //   })
 //
 // 目的地参数块（uber 能力，需求族 = 汇聚/流向/吸收）：
@@ -37,7 +37,7 @@
 // 运行时锚点（出生锚/目的锚）不进类型行静态段——burst/持续发射调用时指定，
 // 出生帧盖进粒子 payload（多 burst 并发指向不同锚点互不惊扰）。
 
-/** 全局类型上限（每池行表 32，全局登记放宽到 64）。 */
+/** 全局类型上限（每池行表 64，全局登记同为 64）。 */
 export const PARTICLE_MAX_TYPES = 64;
 
 const TYPES = [];

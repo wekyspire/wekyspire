@@ -5,8 +5,6 @@
 // 挂法：作为 CardObject 的子对象（CardObject 是 Group）——于是自动继承卡面位置与缩放，
 // 不需要面板在每次布局变化时重算徽标坐标。**注意 CardObject.dispose 不释放任意子对象**，
 // 宿主必须自己 dispose 徽标（PanelObject 的卡面清理里做了）。
-//
-// 仅浏览器可烘焙（需真实 canvas）；node 退化为占位纹理（契约测试前提）。
 
 import * as THREE from 'three';
 import { scheduleGpuDestroy } from '../gpuResources.js';
@@ -17,16 +15,14 @@ export class CheckBadgeObject extends THREE.Mesh {
   /**
    * @param {object} options
    *   size: 徽标直径（逻辑像素，10px/wu）
-   *   bake: 注入烘焙（缺省内联 canvas；可注入假实现做单测）
    */
-  constructor({ size = 60, bake = null } = {}) {
+  constructor({ size = 60 } = {}) {
     super(
       new THREE.PlaneGeometry(size / PX_PER_WU, size / PX_PER_WU),
       new THREE.MeshBasicMaterial({ transparent: true, depthTest: false }),
     );
     this.sizePx = size;
-    const bakeFn = bake || defaultBakeBadge;
-    const texture = bakeFn(size);
+    const texture = bakeBadge(size);
     this.material.map = texture;
     this.material.needsUpdate = true;
   }
@@ -38,13 +34,8 @@ export class CheckBadgeObject extends THREE.Mesh {
   }
 }
 
-// 缺省烘焙：金色圆盘 + 深色粗勾（与卡面等阶框同色系，占位即可，素材到位后换图）
-function defaultBakeBadge(size) {
-  if (typeof document === 'undefined') {
-    const texture = new THREE.Texture();
-    texture.needsUpdate = true;
-    return texture;
-  }
+// 徽标烘焙：灰圆盘 + 深色粗勾（与卡面等阶框同色系，占位即可，素材到位后换图）
+function bakeBadge(size) {
   const S = 4; // 超采样
   const canvas = document.createElement('canvas');
   canvas.width = size * S;

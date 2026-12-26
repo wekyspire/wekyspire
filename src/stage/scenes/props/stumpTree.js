@@ -12,7 +12,7 @@ export default {
   place: 'smallWall',
   tags: ['wood', 'nature'],
   footprint: { x: 3.0, z: 3.0 },
-  topY: 2.55, // 桶身 2.34 + 切面板顶 2.44 + 三圈年环阶梯至 2.556（实测与声明差 <0.5）
+  topY: 2.55, // 桶身 2.34 + 切面板顶 2.44 + 三圈年环阶梯至 2.556（与声明值差 <0.5）
   behaviors: [],
   build({ h = 2.34, rings = 3, chips = 2, flares = 3, rng } = {}) {
     const g = new THREE.Group();

@@ -9,9 +9,9 @@ import { AddEffectInstruction } from '../../instructions/effects.js';
 registerEnemy({
   difficulty: { base: 5, floorMin: 23, floorMax: 32 },
   id: 'gargoyle', name: '石像卫士',
-  createUnit: () => new Enemy({ defId: 'gargoyle', name: '石像卫士', maxHp: 34 }),
+  createUnit: () => new Enemy({ defId: 'gargoyle', name: '石像卫士', maxHp: 82 }),
   onBattleStart(ctx, unit) {
-    // 高防走「防御」效果轨（玩家可见），不再藏面板
+    // 高防走「防御」效果轨（玩家可见）
     ctx.kernel.submitInstruction(new AddEffectInstruction({
       target: unit, effectId: 'defense', stacks: 2 }));
   },
@@ -49,7 +49,7 @@ registerEnemy({
 registerEnemy({
   difficulty: { base: 4, floorMin: 23, floorMax: 32 },
   id: 'rockshell', name: '岩甲龟',
-  createUnit: () => new Enemy({ defId: 'rockshell', name: '岩甲龟', maxHp: 30 }),
+  createUnit: () => new Enemy({ defId: 'rockshell', name: '岩甲龟', maxHp: 74 }),
   onBattleStart(ctx, unit) {
     // 龟甲减伤走「防御」效果轨（玩家可见）
     ctx.kernel.submitInstruction(new AddEffectInstruction({
@@ -83,7 +83,7 @@ registerEnemy({
 registerEnemy({
   difficulty: { base: 6, floorMin: 23, floorMax: 30 },
   id: 'tippler', name: '贪杯鬼',
-  createUnit: () => new Enemy({ defId: 'tippler', name: '贪杯鬼', maxHp: 30 }),
+  createUnit: () => new Enemy({ defId: 'tippler', name: '贪杯鬼', maxHp: 70 }),
   act(actx) {
     const phase = actx.unit.actionIndex % 3;
     if (phase < 2) {
@@ -108,14 +108,14 @@ registerEnemy({
 // 它的甲，出牌越多越打不穿、回合拖得越长越难破——破局只有三条路：压缩出牌量、
 // 换大单发穿甲，或在它把账记厚之前结束战斗。放在 23-27 层（章3 庄园段），
 // 与贪杯鬼（越拖越强）同为「渐强型」压力位，方向互补：贪杯鬼罚慢，筹算灵罚碎。
-// 数值锚点：d=6/7/8 → 78/90/102 血（与贪杯鬼同档），攻击 12 + 面板（F1 同源算式）。
+// 攻击 12 + 面板（F1 同源算式）。
 // 护盾不随难度缩放——它的强弱轴是玩家的出牌量，不是楼层。
 // 意图预告读 unit._tally（上一回合的实际出牌数，act 时落账）：预告与实际严格同值；
 // 首拍尚无台账时回落「本回合已打出数」，随出牌实时爬升，把记账规则当场演示给玩家。
 registerEnemy({
   difficulty: { base: 7, floorMin: 23, floorMax: 27 },
   id: 'tallySpirit', name: '筹算灵',
-  createUnit: () => new Enemy({ defId: 'tallySpirit', name: '筹算灵', maxHp: 30 }),
+  createUnit: () => new Enemy({ defId: 'tallySpirit', name: '筹算灵', maxHp: 62 }),
   act(actx) {
     const { unit, battleState: bs } = actx;
     const played = bs.history?.turn?.playedCards?.length ?? 0;
@@ -146,7 +146,7 @@ registerEnemy({
 registerEnemy({
   difficulty: { base: 6, floorMin: 23, floorMax: 32 },
   id: 'windRaccoon', name: '风狸',
-  createUnit: () => new Enemy({ defId: 'windRaccoon', name: '风狸', maxHp: 24 }),
+  createUnit: () => new Enemy({ defId: 'windRaccoon', name: '风狸', maxHp: 52 }),
   act(actx) {
     const { unit } = actx;
     const atk = unit.getStat('attack');

@@ -1,5 +1,5 @@
 import BattleInstruction from '../kernel/BattleInstruction.js';
-import { moveCard, zoneOf } from '../state/battleState.js';
+import { moveCard, zoneOf, allAliveUnits } from '../state/battleState.js';
 import { getSkillDefinition } from '../skills/registry.js';
 import {
   makeSkillCtx, deactivateChant, freeChantToggle, chantActivationLegal,
@@ -31,8 +31,8 @@ import { refreshIntentions } from './aiAct.js';
 // costOverride: { mana?, actionPoint? } 费用覆写——嵌套出牌（万变拳"0AP 打出任意手牌"）
 // 由技能逻辑直接提交 UseSkillInstruction，不经 playerUseSkill 的可用性检查。
 export class UseSkillInstruction extends BattleInstruction {
-  constructor({ skill, costOverride = null, targetUniqueID = null }, opts = {}) {   // skill = skillRuntime
-    super(opts);
+  constructor({ skill, costOverride = null, targetUniqueID = null }) {   // skill = skillRuntime
+    super();
     this.skill = skill;
     this.costOverride = costOverride;
     this.targetUniqueID = targetUniqueID;
@@ -126,7 +126,7 @@ export class UseSkillInstruction extends BattleInstruction {
           tickCooldownOnEnterDeck(ctx, this.skill); // 入库冷却（斩专属特性，见函数头注）
         }
         // 出牌结算落地后刷新全体 AI 意图（读场面状态的意图，如哨兵受创龟缩，
-        // 只在回合边界刷会让玩家看着上一拍的预告出牌——第 7 轮 B 报告的信息缺失）
+        // 只在回合边界刷会让玩家看着上一拍的预告出牌）
         refreshIntentions(ctx);
         return true;
       }
@@ -137,11 +137,11 @@ export class UseSkillInstruction extends BattleInstruction {
 // 资源消耗：费用不直接扣，而是提交资源指令——费用修正（PRE 订阅）因此对技能费用生效。
 // 费用取值（统一有效视图 cardModifiers.costOf）：def ⊕ modifier patch ⊕ legacy 末端合成
 // （runtime costOverride / manaCostDelta / apCostShift）；指令级 costOverride（嵌套出牌
-// 豁免：万变拳/铁雨/漂浮）最后落地、按费种覆盖。激活态咏唱打出恒免费（关停语义）。
+// 豁免，如万变拳）最后落地、按费种覆盖。激活态咏唱打出恒免费（关停语义）。
 // 充能消耗不受影响。
 export class ConsumeSkillResourcesInstruction extends BattleInstruction {
-  constructor({ skill, costOverride = null }, opts = {}) {
-    super(opts);
+  constructor({ skill, costOverride = null }) {
+    super();
     this.skill = skill;
     this.costOverride = costOverride;
   }
@@ -187,8 +187,8 @@ export class ConsumeSkillResourcesInstruction extends BattleInstruction {
 // 位置类语义经 helpers.handIndexAtPlay/handNeighborsAtPlay 读这一刻；canUse/预览路径无此字段）。
 // firstPlayThisTurn：出牌时点「本回合首张打出」捕获（先手判据；预览路径为 null，实时推算）。
 export class ActivateSkillInstruction extends BattleInstruction {
-  constructor({ skill, target = null, handIndexAtPlay = null, firstPlayThisTurn = null }, opts = {}) {
-    super(opts);
+  constructor({ skill, target = null, handIndexAtPlay = null, firstPlayThisTurn = null }) {
+    super();
     this.skill = skill;
     this.target = target;
     this.handIndexAtPlay = handIndexAtPlay;
@@ -201,7 +201,7 @@ export class ActivateSkillInstruction extends BattleInstruction {
     sctx.target = this.target;
     sctx.handIndexAtPlay = this.handIndexAtPlay;
     sctx.firstPlayThisTurn = this.firstPlayThisTurn;
-    const done = sctx.def.use ? sctx.def.use(sctx, this._skillStage) : true;
+    const done = sctx.def.use(sctx, this._skillStage);
     if (done === false) {
       this._skillStage += 1;
       return false;
@@ -210,11 +210,9 @@ export class ActivateSkillInstruction extends BattleInstruction {
   }
 }
 
-// 玩家指定目标的白名单解析：全场存活单位（敌/友/玩家），找不到或已死亡 → null
+// 玩家指定目标的解析：全场存活单位（敌/友/玩家），找不到或已死亡 → null
 function findAliveUnit(ctx, uniqueID) {
-  const all = [...ctx.battleState.enemies, ...ctx.battleState.allies, ctx.player];
-  const unit = all.find(u => u.uniqueID === uniqueID);
-  return unit && !unit.isDead() ? unit : null;
+  return allAliveUnits(ctx.battleState, ctx.player).find(u => u.uniqueID === uniqueID) ?? null;
 }
 
 // 定向冷却推进：单卡推进/倒退 N 格（delta 可被 PRE 修饰）。正 = 充能推进（回合开始扫掠、
@@ -222,8 +220,8 @@ function findAliveUnit(ctx, uniqueID) {
 // 状态变更全在指令树内，可被 PRE veto/修饰。满充能（计时已尽）正向无处推进、
 // 满充能衰败无处分反：静默落空、不播报。
 export class SkillCooldownInstruction extends BattleInstruction {
-  constructor({ skill, delta = 1 }, opts = {}) {
-    super(opts);
+  constructor({ skill, delta = 1 }) {
+    super();
     this.skill = skill;
     this.delta = delta;
   }
@@ -255,17 +253,14 @@ export class SkillCooldownInstruction extends BattleInstruction {
   }
 }
 
-// 自然冷却扫掠（回合开始）：对 cooldownZones（默认 hand/deck）
-// 内计时未尽的每张卡，展开一枚定向 SkillCooldownInstruction（delta 1）子节点——
-// 冷却路径与卡牌效果（加速/衰败）完全同源，单卡推进可被 PRE 逐卡 veto/修饰。
-// pending（结算区）不在默认集合：正在结算的卡不推进冷却。
+// 自然冷却扫掠（回合开始）：对手牌与牌库内计时未尽的每张卡，展开一枚定向
+// SkillCooldownInstruction（delta 1）子节点——冷却路径与卡牌效果（加速/衰败）完全同源，
+// 单卡推进可被 PRE 逐卡 veto/修饰。焚毁区与 pending（结算区）不扫：正在结算的卡不推进冷却。
 export class SweepSkillCooldownInstruction extends BattleInstruction {
   execute(ctx) {
-    for (const [zoneName, arr] of Object.entries(ctx.battleState.zones)) {
-      for (const skill of arr) {
+    for (const zoneName of ['hand', 'deck']) {
+      for (const skill of ctx.battleState.zones[zoneName]) {
         const def = getSkillDefinition(skill.defId);
-        const zones = def.cooldownZones ?? ['hand', 'deck'];
-        if (!zones.includes(zoneName)) continue;
         const max = def.charges?.max ?? Infinity;
         const cd = cooldownOf(skill);
         if (cd === 0 || skill.currentCooldown <= 0) continue;

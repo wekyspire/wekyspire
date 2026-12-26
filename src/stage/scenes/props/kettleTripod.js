@@ -1,7 +1,7 @@
 // 吊锅三脚架（CATALOG2 编号 69）：「三脚架+悬锅+底柴堆」——prop/floor（metal+wood+unlit 三族）。
 // 原点=架心地面（y=0 落地）：三根铁脚外撇、顶端交叉捆扎成架顶（连脚高约 4.5，M 档），
 // 架顶垂短链吊起圆肚悬锅（双提耳拱成吊梁），锅下 teepee 柴堆交叉搭拢+一簇暗焰。
-// 布光职责：tags 声明 lightSource/fire 即「这里有火」——不私设 PointLight（CATALOG §6）；
+// 布光职责：tags 声明 lightSource/fire 即「这里有火」——不私设 PointLight；
 // 暗焰=unlit 冷白压暗双锥（同 wallTorch/brazierFire 语言）。变体走 build(opts)：柴数/炭星数/燃灭。
 
 import * as THREE from 'three';

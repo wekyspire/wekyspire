@@ -1,16 +1,13 @@
 // Bridge 协议事件枚举（唯一事实源）。
 // 两条总线分工：
-//   backendBus  —— 状态/日志/输入请求/战斗生命周期（Shell 消费）
+//   backendBus  —— 状态脏标记/日志/战斗终局（Shell 消费）
 //   frontendBus —— 动画指令（Stage 消费）+ 动画完成回调（Stage → sequencer）
 // Core 不知道这些事件的存在；它只调 presenter，翻译全部在这里完成。
 export const EventNames = {
   // ---- backendBus：状态与生命周期 ----
-  BATTLE_START: 'battle:start',
   BATTLE_END: 'battle:end',
   STATE_DIRTY: 'battle:state-dirty',        // 状态已变，投影缓存失效（拉取 getProjection）
   BATTLE_LOG: 'battle:log',                 // { text, kind } 战斗日志条目
-  INPUT_REQUESTED: 'battle:input-requested',   // { request } 结算期输入请求（Shell 弹交互）
-  INPUT_RESOLVED: 'battle:input-resolved',     // { selection } 输入已应答
 
   // ---- frontendBus：动画指令（payload = presenter 调用参数） ----
   ANIM_DAMAGE: 'anim:damage',
@@ -30,7 +27,7 @@ export const EventNames = {
   ANIM_CARD_ADDED: 'anim:card-added',
   ANIM_CARD_SHOWCASE: 'anim:card-showcase', // 结算宾语入结算区展示（原位 → 场中央）
   ANIM_CARD_TRANSFORMED: 'anim:card-transformed',
-  ANIM_CARDS_DUMPED: 'anim:cards-dumped', // 弃牌动作（改制：付一次费弃任意张）的动作级节拍
+  ANIM_CARDS_DUMPED: 'anim:cards-dumped', // 弃牌动作（付一次费弃任意张）的动作级节拍
   // 卡面反应（受益/副作用发动）：卡牌因其它操作状态变更时播体系专属 shader 演出
   // （火系火脉/刀系锻打淬火/体修气血……，见 stage cardBodyFx.cbfReact）。
   // 公共节拍——威力提升（cardKit.gainPower）、爆裂蓄能、咏唱触发、自燃代价等都走它
@@ -41,8 +38,8 @@ export const EventNames = {
   // Boss 转阶段/特殊演出走这里，伤害类特效仍蹲 _damageHit 节拍内（铁律不变）。
   // wire 描述符同源：观战端拿同 id 重放同剧本。
   ANIM_SCRIPT: 'anim:script',
-  // 状态同步节拍：前端**显示状态**只在此时推进（快照在 start 时拉取，合并此前全部变更）。
-  // 精髓（老版设计）：后端状态与前端显示状态是两套状态；显示状态不随后端即时变，
+  // 状态同步节拍：前端**显示状态**只在此时推进（快照在入队时捕获，合并此前全部变更）。
+  // 精髓：后端状态与前端显示状态是两套状态；显示状态不随后端即时变，
   // 而由本指令在动画队列中按节拍应用——因此"先播受伤动画再扣血""卡牌飞进坟堆数字才+1"
   // 这类时序由 sync 指令与动画指令的相对入队位置表达：
 //   效果类（伤害/治疗/护盾/资源/特效/死亡）→ 先动画节拍，后 sync（演完再变数字）
@@ -50,7 +47,7 @@ export const EventNames = {
 //   离场类（弃/焚/迁移）→ 先离场飞行动画节拍，后 sync（飞进坟堆数字才+1）
   ANIM_STATE_SYNC: 'anim:state-sync',
 
-  // ---- frontendBus：动画完成回调（Stage → sequencer，协议名保持旧仓库兼容） ----
+  // ---- frontendBus：动画完成回调（Stage → sequencer） ----
   ANIMATION_INSTRUCTION_FINISHED: 'animation-instruction-finished', // { id }
 
   // ---- UI 协议（Stage Picker → Shell 消费） ----

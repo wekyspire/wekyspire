@@ -96,10 +96,9 @@ export function handBreakdown(battleState) {
 
 // 超载上限 = 容量 + 5。回合内的抽牌效果可以把手牌顶过容量、直到超载；
 // 超载空间当回合有效、不过夜。
-// overloadBonus：遗物给的额外超载余量（胀满的背包，挂 battleState、随战斗消失）。
 export const OVERLOAD_HEADROOM = 5;
 export function overloadLimitOf(ctx) {
-  return handLimitOf(ctx) + OVERLOAD_HEADROOM + (ctx.battleState?.overloadBonus ?? 0);
+  return handLimitOf(ctx) + OVERLOAD_HEADROOM;
 }
 
 // 单卡的手牌压力权重：激活咏唱 = 咏唱值（缺省 1：大量 1 咏 / 中量 2 咏 /

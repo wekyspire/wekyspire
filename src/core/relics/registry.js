@@ -11,5 +11,4 @@ const reg = createRegistry('遗物');
 export const registerRelic = reg.register;
 export const getRelicDefinition = reg.get;
 export const hasRelic = reg.has;
-export const clearRelicRegistry = reg.clear;
 export const allRelics = reg.all;

@@ -1,7 +1,7 @@
 // ManaCrystalObject：魏启水晶徽章（概念图语言：单颗水晶图标 + 大号浅蓝对角数字）。
 // 满晶（mana_crystal_full.png）/空晶（mana_crystal_empty.png）两态贴图切换，
 // 数字用手写感分式烘焙（上字符/斜线/下字符呈对角阶梯，白字烘焙+材质 tint 上色）；
-// 美术图晚到可 setCrystalImages 补挂；node 单测退化为程序化菱形色块与注入 baker。
+// 美术图晚到可 setCrystalImages 补挂。
 //
 // 悬浮交互态（setHoverCost 驱动，BattleStage 按悬浮卡 mana 开销调用）：
 //   highlight    消耗可负担 → 图标/数字亮「淡蓝×洋红」呼吸 glow + 双色升腾粒子；
@@ -10,7 +10,7 @@
 // 状态切换经 HighlightFX 包络与颜色 lerp 天然淡入淡出。
 //
 // 结构：Group
-//   ├─ fx:      高亮特效（呼吸 glow + 升腾粒子，见 highlightFX.js；node 下为空组）
+//   ├─ fx:      高亮特效（呼吸 glow + 升腾粒子，见 highlightFX.js）
 //   ├─ crystal: 水晶图标 plane（贴图裁到字形包围盒，保持纵横比；满/空按 current>0 切换）
 //   └─ num:     数字 plane（bakeFraction 白字烘焙 + tint；面片高度独立指定，不随 ppw 约定）
 
@@ -22,7 +22,7 @@ import { scheduleGpuDestroy } from '../gpuResources.js';
 const NUM_TINT = '#8ecdf5';    // 概念图浅蓝数字（常态/高亮主题色）
 const INSUFFICIENT_TINT = '#b8383f'; // 不足态暗红（覆盖高亮）
 
-// 水晶贴图的字形包围盒（alpha 实测：两态完全一致，画布四周有大量透明边距）
+// 水晶贴图的字形包围盒（alpha 通道两态完全一致，画布四周有大量透明边距）
 const GLYPH_BOX = Object.freeze({ x0: 0.249, y0: 0.091, w: 0.489, h: 0.791 });
 const GLYPH_ASPECT = GLYPH_BOX.w / GLYPH_BOX.h;
 
@@ -33,14 +33,12 @@ const FX_PARTICLES = ['#8ecdf5', '#df8ce8'];
 export class ManaCrystalObject extends THREE.Group {
   /**
    * @param {object} options
-   *   bakeLabel: (text) => { texture, width, height }   node 兜底数字烘焙
    *   crystalHeight: 水晶图标高度（世界单位）
    *   numHeight:     数字面片高度（世界单位）
    *   fullImage/emptyImage: 满晶/空晶美术图（缺省程序化占位；晚到可 setCrystalImages 补挂）
    */
-  constructor({ bakeLabel = null, crystalHeight = 5.2, numHeight = 3.4, fullImage = null, emptyImage = null } = {}) {
+  constructor({ crystalHeight = 5.2, numHeight = 3.4, fullImage = null, emptyImage = null } = {}) {
     super();
-    this._bakeLabel = bakeLabel || defaultBake;
     this._crystalHeight = crystalHeight;
     this._numHeight = numHeight;
 
@@ -62,7 +60,7 @@ export class ManaCrystalObject extends THREE.Group {
     this._crystal.name = 'crystal';
     this._crystal.position.z = 0.1;
     this.add(this._crystal);
-    // 纵横比：美术图到位后按图像重设；占位用 0.62（细长风筝形）
+    // 纵横比：初值 0.62，_applyCrystalTexture 统一改写成字形包围盒比例
     this._aspect = 0.62;
 
     this._numMaterial = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false });
@@ -107,15 +105,10 @@ export class ManaCrystalObject extends THREE.Group {
       this._crystalMaterial.map.offset.set(GLYPH_BOX.x0, 1 - GLYPH_BOX.y0 - GLYPH_BOX.h); // flipY 下顶对齐换算
       this._crystalMaterial.map.needsUpdate = true;
       this._aspect = GLYPH_ASPECT;
-    } else if (typeof document !== 'undefined') {
+    } else {
       this._crystalMaterial.map = bakeCrystalPlaceholder(this._current > 0);
       this._crystalMaterial.color.set(0xffffff);
       this._aspect = GLYPH_ASPECT; // 占位绘制即风筝形全幅，比例一致
-    } else {
-      this._crystalMaterial.map = null;
-      // node 退化：满=蓝紫水晶色，空=暗轮廓蓝
-      this._crystalMaterial.color.set(this._current > 0 ? 0x8f7fe8 : 0x3a5f8a);
-      this._aspect = GLYPH_ASPECT;
     }
     this._crystalMaterial.needsUpdate = true;
     old?.dispose?.();
@@ -146,11 +139,8 @@ export class ManaCrystalObject extends THREE.Group {
     if (sig === this._sig) return false;
     this._sig = sig;
     this._applyCrystalTexture();
-    // 概念图大号对角分式（白字烘焙，颜色走材质 tint——不足态可平滑转暗红）；
-    // node 走注入 baker 兜底
-    const baked = typeof document !== 'undefined'
-      ? bakeFraction(String(current), String(max), { color: '#ffffff' })
-      : this._bakeLabel(sig);
+    // 概念图大号对角分式（白字烘焙，颜色走材质 tint——不足态可平滑转暗红）
+    const baked = bakeFraction(String(current), String(max), { color: '#ffffff' });
     const old = this._numMaterial.map;
     this._numMaterial.map = baked.texture;
     this._numMaterial.needsUpdate = true;
@@ -246,17 +236,11 @@ function bakeCrystalPlaceholder(full) {
   return texture;
 }
 
-function defaultBake() {
-  const texture = new THREE.Texture({ width: 1, height: 1 });
-  texture.needsUpdate = true;
-  return { texture, width: 1, height: 1 };
-}
-
 // 手写感对角分式烘焙（资源徽章数字共用）：上字符居左上、下字符居右下、
 // 一条陡斜线自左下贯穿至右上（概念图的"3/3"排布，非行内斜杠）。
 // 字符以 color（缺省白）烘焙——调用方可用材质 tint 换主题色（不足态暗红）。
 // 返回逻辑像素尺寸（调用方按 ppw/numHeight 换算面片）。
-export function bakeFraction(topText = '', botText = '', { color = '#ffffff', bold = false } = {}) {
+export function bakeFraction(topText = '', botText = '', { color = '#ffffff' } = {}) {
   const P = 10;   // 全局 px/wu 约定
   const F = 34;   // 字号 px
   const S = 3;    // 超采样

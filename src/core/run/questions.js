@@ -1,4 +1,4 @@
-// 问句协议（handoffs/RUN_FLOW_REFACTOR_RESEARCH §4.3，P2：shop → slot 已接）。
+// 问句协议（handoffs/RUN_FLOW_REFACTOR_RESEARCH）。
 //
 // 问句 = run 上挂起的「等玩家一个大决策」的状态。状态本体仍是各房间的既有 pending
 // 字段（shopPending/slotPending 等——它们本就是半成品问句）；本模块把它们统一成一个
@@ -8,10 +8,7 @@
 //   · answerQuestion(run, answer)：分发到对应 core 收尾原语（null = 放弃）。
 // 呈现是差分驱动的（shell/runQuestions.js 在 notify 拍 diff 本视图）——「读档恢复
 // 即重发问句」「切幕 cancel 只收呈现（defer），下一拍 notify 自动重新呈现」由此
-// 免费获得，core 不需要发事件。headless 直调收尾原语的旧路径不受影响（engine.mjs）。
-//
-// 迁移登记：shop（P2-1）、slot 的 slotPrize/slotGift（P2-2）、training 的
-// trainingUpgrade/trainingDraw（P2-4）、bank 的 demonRoll/bankOffer（P2-5）。
+// 免费获得，core 不需要发事件。headless 直调收尾原语的路径不受影响（tools/session/engine.mjs）。
 //
 // demonRoll（恶魔词条三选一）**必答**：钱已到手，abandon = forbidden。浏览器应答经
 // bankDemonPick（runShowcase：chooseDemonDebuff 的结果驱动两拍演出）——answerQuestion

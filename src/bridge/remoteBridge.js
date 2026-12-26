@@ -18,25 +18,21 @@ import { replayWireInstruction } from './wire.js';
 
 /**
  * @param url SSE 地址（如 http://127.0.0.1:5199/live?session=xxx）
- * @param onRecord (rec) => void 页面级记录回调（battle/run/act/hello/error/reset/…）
- * @param onStatus (status, detail) => void 连接状态（connecting/open/error/closed）
- * 回调也可在挂载后再装（setRecordHandler/setStatusHandler）——Vue 子组件挂载早于父组件
- * onMounted，宿主页需要「先建 bridge 再挂组件」，故两项都支持。
+ * 记录回调与连接状态回调经 setRecordHandler / setStatusHandler 装配：Vue 子组件挂载早于
+ * 父组件 onMounted，宿主页需要先建 bridge 再挂组件。
  */
-export function createRemoteBridge({
-  url, onRecord = null, onStatus = null, EventSourceImpl = globalThis.EventSource,
-}) {
+export function createRemoteBridge({ url }) {
   const frontendBus = mitt();
   const backendBus = mitt();
   const sequencer = new AnimationSequencer({
     bus: frontendBus, finishedEvent: EventNames.ANIMATION_INSTRUCTION_FINISHED,
   });
 
-  let recordHandler = onRecord;
-  let statusHandler = onStatus;
+  let recordHandler = null;
+  let statusHandler = null;
   let snapshot = null;
   let closed = false;
-  const source = new EventSourceImpl(url);
+  const source = new EventSource(url);
 
   const apply = (rec) => {
     switch (rec.t) {
@@ -74,20 +70,14 @@ export function createRemoteBridge({
     sequencer,
     intents: {
       canPlayCard: cardUsable,
-      canDump: () => !!snapshot?.waitingPlayerInput && !snapshot?.pendingInput
-        && (snapshot?.hand?.length ?? 0) > 0
-        && snapshot.player.actionPoints >= snapshot.swapCost,
       // 观战端不出招：这些是给 Stage 的守卫用的桩
       playCard: () => false,
       endTurn: () => false,
       dumpCards: () => false,
-      respondInput: () => false,
     },
     interaction: {
       respond: () => false,
-      handleRequest: () => {},
       get activeRequest() { return snapshot?.pendingInput?.request ?? null; },
-      sync: () => {},
     },
     getProjection: () => snapshot,
     start: () => {},
@@ -97,7 +87,6 @@ export function createRemoteBridge({
   return {
     bridge,
     close() { closed = true; source.close?.(); },
-    get connected() { return !closed; },
     setRecordHandler(fn) { recordHandler = fn; },
     setStatusHandler(fn) { statusHandler = fn; },
   };

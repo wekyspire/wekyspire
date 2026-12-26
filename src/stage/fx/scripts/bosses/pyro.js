@@ -1,5 +1,5 @@
 // Boss 剧本：燃焰术士（pyro）。一只 Boss 的全部自定义演出聚合在本文件（内容归属原则）。
-// 触发点见 core enemies.js pyro act（转段拍经 presenter.playScript 上报 id）。
+// 触发点见 core/content/enemies/bosses.js 的 pyro act（转段拍经 presenter.playScript 上报 id）。
 // 视觉总纲：
 //   · 机位**按舞台真 fov 反解**（`camera.framing` / `camera.basePose`）：战斗相机是 24° 长焦，
 //     视野高度 ≈0.42×距离——写死距离的构图必废。常驻机位走 duelPose（基准取景的
@@ -115,7 +115,7 @@ function poseFor(unit, camera, { bodyFrac, feetFrac, lateral = 0, tilt = 0 }) {
 // （相机只走 A→B 一条线，不跳特写），时间预算全花在动作与三轨错峰上：
 //   火焰燃烧轨（吸气/点燃/火舌/二次浪/火球升温）、场景变换轨（光照由近及远）、
 //   物体焚化轨（布先木后，烧黑→侵蚀两拍）各自起步时刻与时长都不同步 = 「参差」。
-// 下面的数是**剧本协程自报的分段时长**（总和 = 本拍阻塞时长，实测口径见 tmp/play/pyro-dur.mjs）。
+// 下面的数是**剧本协程自报的分段时长**（总和 = 本拍阻塞时长）。
 // 转段拍的受击动画排在前面，第一个 ctx.custom 要晚半拍才起跳，所以吸气/火舌那些
 // 循环的拍数都按 T 的整窗给（10×170≈CHARGE、5×110≈BURN[0]…），别让它们跑在补间前面。
 // 烧毁着色器 program 由 BattleStage 入场预热（warmCharBurn）——现场编译会冻主线程
@@ -131,10 +131,10 @@ const T = {
 const sstep = (x) => x * x * (3 - 2 * x); // 压扁曲线：起步与到位都软，中段陡
 
 // 转阶段「燃躯解放」（转段首拍空转 = 本剧本，放行 ≈4.0s 阻塞节拍）：
-//   蓄力（1.5s）：推镜到对抗机位 + 下蹲吸气（压扁到底后高频颤）+ 余烬被吸进胸口 + 五级点燃
+//   蓄力（≈1.7s）：推镜到对抗机位 + 下蹲吸气（压扁到底后高频颤）+ 余烬被吸进胸口 + 五级点燃
 //   爆发（瞬发）：闪橙 + 炽闪 + 双道细环冲击波 + 四层火星爆散 + 重震荡 + 渐晕
-//   燃躯（1.5s，三拍）：火自体内窜出 → 环火二次浪 → 吐一口火灰定相
-//   场景覆写（爆发瞬间点火，常驻到战斗结束——三级覆写阶梯的 L1/L2 运行时形态）：
+//   燃躯（≈1.7s，三拍）：火自体内窜出 → 环火二次浪 → 吐一口火灰定相
+//   场景覆写（爆发瞬间点火，常驻到战斗结束）：
 //     ① 相机已在蓄力段落到 P2 常驻「对抗机位」（duelPose：与基准战斗镜头同内容，长焦 + 平视）
 //     ② 光照转「火主冷辅」：结构光走 mood 乘子压暗（边缘沉底）+ 火光乘子反抬，
 //        灯色以 Boss 为圆心由近及远错峰染暖；火主近旁挂点光（亮橙黄 → 血红两段过渡）
@@ -143,7 +143,7 @@ const sstep = (x) => x * x * (3 - 2 * x); // 压扁曲线：起步与到位都�
 //        向上蒸腾；锚舞台寿命停发，逐缕/逐圈错开起步）
 //     ⑤ 环绕火球升温：orbit.heat 0→1（半径/转速同推）
 // 常驻效果一律挂 onStageDispose（不是 ctx.onKill——onKill 在剧本正常收尾也会触发，
-// 会把刚点着的常驻演出当场收掉）。自燃披风（全场燃烧7）下一拍由 act 结算——
+// 会把刚点着的常驻演出当场收掉）。全场燃烧（含自己）下一拍由 act 结算——
 // aura 系统经状态同步自动点燃，本剧本不管。
 async function pyroP2({ ctx, args, cast, particles, shake, vignette, camera, onStageDispose, runScript, unitById, setArtVariant }) {
   const unit = unitById(args.unit);
@@ -210,8 +210,8 @@ async function pyroP2({ ctx, args, cast, particles, shake, vignette, camera, onS
   ctx.spawn(async (c) => {
     // 吸气：每拍从胸口外一圈拽回几缕余烬（向心直线 + 头亮尾暗的拖影），
     // 越到后面越密也越急，配合压扁读成「把火吸进身体」。
-    // 拍数按实测蓄力窗给（10×170≈1.7s）：本剧本的 ctx.custom 排在敌方受击动画之后，
-    // 起跳要晚 ~0.5s（pyro-dur 量得），只按 T.CHARGE 给数会提前吸完
+    // 拍数按蓄力窗给（10×170≈1.7s）：本剧本的 ctx.custom 排在敌方受击动画之后，
+    // 起跳要晚 ~0.5s，只按 T.CHARGE 给数会提前吸完
     for (let i = 0; i < 10; i++) {
       const n = 3 + Math.min(i, 4);
       const pull = 0.55 - i * 0.03; // 吸合时长递减 = 越吸越急
@@ -396,7 +396,7 @@ async function pyroP2({ ctx, args, cast, particles, shake, vignette, camera, onS
     }
     // ④ 场景余烬：火盆口照旧（房间其它角度看得见的义务），另外在**机位可见空域**
     //    撒四缕飘灰——写死房间坐标会让发射器全在画框外，
-    //    现在一律按 Boss 体量派生（灰是他的火，得围着他）。每缕自己的起步时刻错开
+    //    一律按 Boss 体量派生（灰是他的火，得围着他）。每缕自己的起步时刻错开
     //    （0.5/0.9/1.5/2.1s）：灰是一层一层飘起来的，不是一开阀就满屏
     for (const { handle } of cast.query('prop:brazierFire')) {
       const p = handle.object?.position;
@@ -458,7 +458,7 @@ async function pyroP2({ ctx, args, cast, particles, shake, vignette, camera, onS
   });
   unit.scale.set(s, s, 1);
 
-  // —— 燃躯三拍（爆发之后镜头不动，让「他变成火主」这件事在 P2 构图里演满 1.5s）——
+  // —— 燃躯三拍（爆发之后镜头不动，让「他变成火主」这件事在 P2 构图里演满 1.7s）——
   // ① 火自体内窜出：沿躯干自下而上连吐五记火舌（竖长光晕上冲 + 一串上升火星），
   //    每记配一次体表白热闪——火是从他身体里长出来的，不是外面点起来的
   ctx.spawn(async (c) => {
@@ -517,13 +517,13 @@ async function pyroP2({ ctx, args, cast, particles, shake, vignette, camera, onS
 }
 
 // —— 命中 beat（火主题）：术士的火不是钝器——命中 = fireBurst
-// 落点爆（锚玩家脚边、火向上烧）+ 溅烬，不再是 punchImpact 换色。重击 = 更大的
-// 火体 + 暖闪 + 震屏（enemyImpactBeat 骨架整段弃用：拳环读「打」，火体读「烧」）。
+// 落点爆（锚玩家脚边、火向上烧）+ 溅烬。重击 = 更大的
+// 火体 + 暖闪 + 震屏（不走通用拳环命中 enemyImpactBeat：拳环读「打」，火体读「烧」）。
 async function pyroHitBeat(ctx, deps, args) {
   const { unit, dealt } = args;
   const heavy = args.fx.tier === 'heavy';
   const feet = { x: unit.position.x, y: unit.position.y, z: unit.position.z };
-  // 重击按实际伤害分级：P1 重击 18 与 P2 重击 24 必须读得出体量差（旧版两者同尺寸）
+  // 重击按实际伤害分级：P1 重击 18 与 P2 重击 24 必须读得出体量差
   const scale = heavy
     ? 1.2 + Math.min(dealt / 40, 0.9)
     : 0.78 + Math.min(dealt / 60, 0.25);
@@ -675,7 +675,7 @@ async function pyroAttackCast(ctx, deps, { unit, player, heavy }) {
 }
 
 // —— 起手 beat：攻击拍 = 施法（pyroAttackCast：蓄力回吸 → 焰鞭/陨火——重击拍的
-// 意图 kinds 只有 ['attack']，普攻拍是 ['attack','debuff']，以此分档）；盾拍
+// 意图 kinds 只有 ['heavy']，普攻拍是 ['attack','debuff']，以此分档）；盾拍
 // （盾6 + 塞 2 张灼伤入牌库）= 火种起播——两粒火种从胸口划弧飞向玩家；P2 的
 // 「全场点燃」拍（debuff）= 蓄→爆→传燃三段大制；「消耗燃烧回血」拍（buff）=
 // 吸纳火焰——全场的火被抽干倒灌进他胸口。

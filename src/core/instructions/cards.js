@@ -1,8 +1,8 @@
 import BattleInstruction from '../kernel/BattleInstruction.js';
-import { moveCard, swapCostOf, zoneOf } from '../state/battleState.js';
+import { moveCard, swapCostOf, zoneOf, cardById } from '../state/battleState.js';
 import { createSkillRuntime } from '../state/skillRuntime.js';
 import {
-  enterBattle, leaveBattle, deactivateChant, effectiveHandCount, handLimitOf,
+  enterBattle, leaveBattle, deactivateChant, effectiveHandCount,
   overloadLimitOf, pickOverflowVictims,
 } from '../skills/helpers.js';
 import { attachModifierInstance, keywordsOf } from '../skills/cardModifiers.js';
@@ -34,8 +34,8 @@ function resolveTargetZone(ctx, toZone) {
 // 超载判定走加权口径（激活咏唱按咏唱值计多张——咏唱与手牌压力统一）：
 // 顶到超载后不再抽。牌库抽空即落空（FIFO 无重洗——牌库是唯一循环区，无弃牌堆可回收）。
 export class DrawCardsInstruction extends BattleInstruction {
-  constructor({ count = 1, from = 'top', reason = null }, opts = {}) {
-    super(opts);
+  constructor({ count = 1, from = 'top', reason = null }) {
+    super();
     this.count = count;
     this.from = from;
     this.reason = reason;
@@ -76,8 +76,8 @@ export class DrawCardsInstruction extends BattleInstruction {
 // 焚毁 veto（斩）与焚毁订阅（业火）因此对所有来源同口径可见。
 // 手牌中的激活咏唱先熄灭（离手不变量，含焚毁）。
 export class BurnCardInstruction extends BattleInstruction {
-  constructor({ uniqueID, source = null }, opts = {}) {
-    super(opts);
+  constructor({ uniqueID, source = null }) {
+    super();
     this.uniqueID = uniqueID;
     // 焚毁来源单位（敌方吞噬类——腐食甲虫啃牌）：舞台把被焚卡飞向其口部演出「被吃掉」，
     // 缺省 null = 中立焚毁（原地燃尽）
@@ -86,7 +86,7 @@ export class BurnCardInstruction extends BattleInstruction {
 
   execute(ctx) {
     if (zoneOf(ctx.battleState, this.uniqueID) === 'hand') {
-      deactivateChant(ctx, ctx.battleState.zones.hand.find(c => c.uniqueID === this.uniqueID), 'leave-hand');
+      deactivateChant(ctx, cardById(ctx.battleState, this.uniqueID), 'leave-hand');
     }
     const card = moveCard(ctx.battleState, this.uniqueID, 'burnt');
     this.result = { card };
@@ -98,12 +98,12 @@ export class BurnCardInstruction extends BattleInstruction {
 }
 
 // 弃牌：手牌 → 牌库底（FIFO 循环——弃牌是动作不是区域，无弃牌堆）。
-// index 语义在手牌有序数组上（刀背打击"右手边"等由调用方算好 uniqueID）。
+// index 语义在手牌有序数组上（"右手边"等位置语义由调用方算好 uniqueID）。
 // 结算时校验：只弃「手牌中的卡」——卡已被其他结算搬走（过期引用/同卡双弃）时静默落空，
 // 不计数不播报（与 target 结算时解析同哲学：过期引用无害）。
 export class DiscardCardInstruction extends BattleInstruction {
-  constructor({ uniqueID }, opts = {}) {
-    super(opts);
+  constructor({ uniqueID }) {
+    super();
     this.uniqueID = uniqueID;
   }
 
@@ -112,7 +112,7 @@ export class DiscardCardInstruction extends BattleInstruction {
       this.result = { card: null };
       return true;
     }
-    const handCard = ctx.battleState.zones.hand.find(c => c.uniqueID === this.uniqueID);
+    const handCard = cardById(ctx.battleState, this.uniqueID);
     // 消耗咏唱退出激活即焚毁（词条读有效视图）：焚毁走统一原语子节点展开——
     // 斩的焚毁 veto、镜燃等 BurnCardInstruction 订阅对这类焚毁保持可见；
     // 本指令照常完成（弃牌动作成立，弃牌类 POST 订阅照计），落点计数归焚方子节点。
@@ -150,8 +150,8 @@ export class DiscardOverflowInstruction extends BattleInstruction {
 // 移牌：任意 zone → 任意 zone（可选落点 index）。牌库检索抽取（绝灭飞刀）、
 // 回合结束自动回库（开刃/斩灭）、手牌自由换序（刃心）等统一走这里，保证有 PRE/POST 与播报。
 export class MoveCardInstruction extends BattleInstruction {
-  constructor({ uniqueID, toZone, index = null }, opts = {}) {
-    super(opts);
+  constructor({ uniqueID, toZone, index = null }) {
+    super();
     this.uniqueID = uniqueID;
     this.toZone = toZone;
     this.index = index;
@@ -159,18 +159,14 @@ export class MoveCardInstruction extends BattleInstruction {
 
   execute(ctx) {
     const fromZone = zoneOf(ctx.battleState, this.uniqueID);
-    const handCard = fromZone === 'hand'
-      ? ctx.battleState.zones.hand.find(c => c.uniqueID === this.uniqueID)
-      : null;
+    const card = cardById(ctx.battleState, this.uniqueID);
+    const handCard = fromZone === 'hand' ? card : null;
     const resolved = resolveTargetZone(ctx, this.toZone); // §7.3：满手改入牌库
     // 落点即坟场 = 焚毁：一律改走 BurnCardInstruction 子节点展开（焚毁只此一个原语——
     // 斩焚毁 veto / 业火等 Burn 订阅 / 焚毁计数对一切「移动到坟场」同口径可见；
     // 本移动指令照常完成，焚毁计数与播报归焚方子节点）。
     if (resolved === 'burnt') {
-      const card = fromZone
-        ? ctx.battleState.zones[fromZone].find(c => c.uniqueID === this.uniqueID)
-        : null;
-      this.result = { card, toZone: 'burnt' };
+      this.result = { card, toZone: 'burnt' }; // 卡已不在任何 zone（过期引用）→ card 为 null、不焚
       if (card) ctx.kernel.submitInstruction(new BurnCardInstruction({ uniqueID: this.uniqueID }), this);
       return true;
     }
@@ -183,7 +179,7 @@ export class MoveCardInstruction extends BattleInstruction {
     }
     if (handCard) deactivateChant(ctx, handCard, 'leave-hand');
     const toZone = resolved;
-    const card = moveCard(ctx.battleState, this.uniqueID, toZone, { index: toZone === this.toZone ? this.index : null });
+    moveCard(ctx.battleState, this.uniqueID, toZone, { index: toZone === this.toZone ? this.index : null });
     this.result = { card, toZone };
     ctx.presenter?.cardMoved?.({ card, toZone });
     // 入库冷却（斩专属特性）：仅「从非牌库区进入牌库」算一次进入（牌库内搬移/换序不算）
@@ -195,8 +191,8 @@ export class MoveCardInstruction extends BattleInstruction {
 // 造牌：战斗中创建新卡入场（真空斩/假动作插虚无、一瞬千击增值牌库等）。
 // index: null=末尾 | 数字 | 'random'（走种子 rng，可复现）。
 export class AddCardInstruction extends BattleInstruction {
-  constructor({ defId, overrides = {}, toZone = 'deck', index = null }, opts = {}) {
-    super(opts);
+  constructor({ defId, overrides = {}, toZone = 'deck', index = null }) {
+    super();
     this.defId = defId;
     this.overrides = overrides;
     this.toZone = toZone;
@@ -218,14 +214,14 @@ export class AddCardInstruction extends BattleInstruction {
   }
 }
 
-// 弃牌：玩家流程动作（非技能卡）。原「换牌」（弃 1 抽 1）
-// 废除——抽到满体系下补给由下一回合的「抽到容量」提供，本动作改为**支付一次阶梯
+// 弃牌：玩家流程动作（非技能卡）。**支付一次阶梯
 // 费用（swapCostOf：首 0 逐次 +1，能力可封顶）→ 弃掉手中任意张卡**（回牌库底），
-// 作为手牌排出口（打不完/全是打不出的牌时主动清空留手位）。
+// 作为手牌排出口（打不完/全是打不出的牌时主动清空留手位）；不补牌，手牌补给由下一
+// 回合的「抽到容量」提供。
 // 费用走资源指令子节点（PRE 可修饰）；弃置走标准弃牌指令（咏唱离手熄灭等同口径）。
 export class DumpCardsInstruction extends BattleInstruction {
-  constructor({ uniqueIDs }, opts = {}) {
-    super(opts);
+  constructor({ uniqueIDs }) {
+    super();
     this.uniqueIDs = uniqueIDs;
   }
 
@@ -260,8 +256,8 @@ export class DumpCardsInstruction extends BattleInstruction {
 //   ③ 回原区原位（cardMoved：中央 → 原位飞行动画；期间被效果另行安置则静默让位）
 // 已在结算区（发动卡自我转化——UseSkill stage 1 已入 pending）维持原地换绑。
 export class TransformCardInstruction extends BattleInstruction {
-  constructor({ uniqueID, toDefId, keepPower = true }, opts = {}) {
-    super(opts);
+  constructor({ uniqueID, toDefId, keepPower = true }) {
+    super();
     this.uniqueID = uniqueID;
     this.toDefId = toDefId;
     this.keepPower = keepPower;
@@ -289,8 +285,7 @@ export class TransformCardInstruction extends BattleInstruction {
         return false;
       }
       case 1: {
-        const zone = zoneOf(ctx.battleState, this.uniqueID);
-        const card = ctx.battleState.zones[zone].find(c => c.uniqueID === this.uniqueID);
+        const card = cardById(ctx.battleState, this.uniqueID);
         const fromDefId = card.defId;
         leaveBattle(ctx, this.uniqueID);
         card.defId = this.payload.toDefId;
@@ -304,10 +299,9 @@ export class TransformCardInstruction extends BattleInstruction {
         if (!this._roundtrip) return true;
         // 落位校验：期间被效果另行安置（焚毁/迁移）则静默让位（pending 惯例）
         if (zoneOf(ctx.battleState, this.uniqueID) !== 'pending') return true;
-        const zones = ctx.battleState.zones;
-        const card = zones.pending.find(c => c.uniqueID === this.uniqueID);
+        const card = cardById(ctx.battleState, this.uniqueID);
         // 回原区原位；手牌位次可能已变（展示期间抽/弃），钳到当前长度内
-        const index = Math.min(this._fromIndex, zones[this._fromZone].length);
+        const index = Math.min(this._fromIndex, ctx.battleState.zones[this._fromZone].length);
         moveCard(ctx.battleState, this.uniqueID, this._fromZone, { index });
         ctx.presenter?.cardMoved?.({ card, toZone: this._fromZone });
         return true;
@@ -320,8 +314,8 @@ export class TransformCardInstruction extends BattleInstruction {
 // 不裸改字段）。威力变化与卡面演出同拍落地（benefit/power 公共节拍），
 // delta 走白名单可被 PRE 修饰。
 export class GainCardPowerInstruction extends BattleInstruction {
-  constructor({ uniqueID, delta }, opts = {}) {
-    super(opts);
+  constructor({ uniqueID, delta }) {
+    super();
     this.uniqueID = uniqueID;
     this.delta = delta;
   }
@@ -331,8 +325,7 @@ export class GainCardPowerInstruction extends BattleInstruction {
   buildPayload() { this.payload.delta = this.delta; }
 
   execute(ctx) {
-    const zone = zoneOf(ctx.battleState, this.uniqueID);
-    const card = zone ? ctx.battleState.zones[zone].find(c => c.uniqueID === this.uniqueID) : null;
+    const card = cardById(ctx.battleState, this.uniqueID);
     if (!card) {
       this.result = { found: false };   // 过期引用无害（与弃/移同哲学）
       return true;
@@ -349,21 +342,20 @@ export class GainCardPowerInstruction extends BattleInstruction {
 // 结算与清标由施加方的订阅负责（bosses.js/chapter2.js 的 PlayerTurnEnd 订阅：手牌中
 // 的锁定卡焚毁、全 zone 清标——本轮锁定结算完毕，离手的卡不带标回库）。
 // 可锁**牌库里的卡**（神兵躯壳【蓄能】要锁「你最先抽到的三张」= 牌库顶
-// 三张，抽到手上才带标、回合末仍在手则焚）——原实现只查手牌，会静默锁空。
+// 三张，抽到手上才带标、回合末仍在手则焚）。
 // 过期引用无害：锁定时已离场的 uniqueID 静默跳过（与弃/移同哲学）。
 // 单节拍原子（不入 pending）：直接写实例、不经 AddCardModifierInstruction
 // （locked 无钩子，无订阅可注册）。
 export class LockCardsInstruction extends BattleInstruction {
-  constructor({ uniqueIDs }, opts = {}) {
-    super(opts);
+  constructor({ uniqueIDs }) {
+    super();
     this.uniqueIDs = uniqueIDs;
   }
 
   execute(ctx) {
     const locked = [];
     for (const uniqueID of this.uniqueIDs) {
-      const zone = zoneOf(ctx.battleState, uniqueID);
-      const card = zone && ctx.battleState.zones[zone].find(c => c.uniqueID === uniqueID);
+      const card = cardById(ctx.battleState, uniqueID);
       if (!card) continue;
       attachModifierInstance(card, { modId: 'locked', source: 'enemy' });
       locked.push(card);

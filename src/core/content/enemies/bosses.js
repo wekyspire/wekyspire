@@ -1,7 +1,8 @@
-// Boss（各章 Boss 层候选池见 floorEnemyGenerator 的 BOSS_OF_FLOOR；随从跟各自召唤主）。
+// Boss（各章 Boss 层候选池见 floorEnemyGenerator 的 BOSS_POOL_OF_CHAPTER；随从跟各自召唤主）。
 // 转阶段演出触发点在各 act 的 playScript（fx/scripts/bosses/ 同名文件）。
 
 import Enemy from '../../state/enemy.js';
+import { initGuard } from '../../state/guard.js';
 import { registerEnemy, getEnemyDefinition } from '../../enemies/registry.js';
 import { getEffectDefinition } from '../../effects/registry.js';
 import { AddCardInstruction, BurnCardInstruction, LockCardsInstruction } from '../../instructions/cards.js';
@@ -10,7 +11,7 @@ import { AddEffectInstruction } from '../../instructions/effects.js';
 import { UnitSpawnInstruction } from '../../instructions/units.js';
 import { PlayerTurnStartInstruction, PlayerTurnEndInstruction, TurnStartInstruction } from '../../instructions/turn.js';
 import { GainManaInstruction } from '../../instructions/resources.js';
-import { aliveEnemies, aliveAllies, allAliveUnits, zoneOf, DEFAULT_MAX_ENEMIES } from '../../state/battleState.js';
+import { aliveEnemies, aliveAllies, allAliveUnits, enemySlotCap } from '../../state/battleState.js';
 import { lockedCardsSettleReact } from '../../skills/cardModifiers.js';
 import { ESSENCE_STEAL_BLACKLIST } from './chapter1.js';
 
@@ -239,7 +240,7 @@ registerEnemy({
   // 双机炮臂 + 弹壳场，剧本经 unit.parts.get('mefmCannons') 寻址
   unitParts: [{ kind: 'mefmCannons' }],
   onBattleStart(ctx, unit) {
-    // 铁壳（防御效果轨，P2 故障时失去——防御已效果化，不再直改字段）
+    // 铁壳（防御效果轨，P2 故障时失去）
     ctx.kernel.submitInstruction(new AddEffectInstruction({
       target: unit, effectId: 'defense', stacks: 4 }));
     ctx.kernel.submitInstruction(new AddEffectInstruction({
@@ -261,7 +262,7 @@ registerEnemy({
       // 转阶段演出走通用剧本闸口（fx 架构 ANIM_SCRIPT，同 pyro）
       actx.presenter?.playScript?.({ script: 'bosses/mefm1P2', unit: unit.uniqueID });
       // 失去防御4：防御已效果化（onBattleStart 走 AddEffectInstruction），剥壳 = 扣 4 层
-      // （勿直改 unit.defense——该字段已不存在，等于 NaN 赋值）
+      // （勿直改 unit.defense——该字段在 PreBattle 转成效果后清零，伤害结算只读效果层数）
       actx.kernel.submitInstruction(new AddEffectInstruction({
         target: unit, effectId: 'defense', stacks: -4 }));
       return;
@@ -427,7 +428,7 @@ registerEnemy({
       return;
     }
     const allies = () => aliveEnemies(bs).filter(e => e !== unit);
-    const cap = bs.config?.maxEnemies ?? DEFAULT_MAX_ENEMIES;
+    const cap = enemySlotCap(bs);
     const summon = () => actx.kernel.submitInstruction(new UnitSpawnInstruction({
       unit: getEnemyDefinition(bs.rng.pick(['rottenRootT', 'thornWeedT'])).createUnit(),
       source: unit,
@@ -500,7 +501,7 @@ registerEnemy({
 registerEnemy({
   difficulty: { base: 11, floorMin: 22, floorMax: 22 },
   id: 'knightCommander', name: '宫殿骑士长',
-  createUnit: () => new Enemy({ defId: 'knightCommander', name: '宫殿骑士长', maxHp: 54 }),
+  createUnit: () => new Enemy({ defId: 'knightCommander', name: '宫殿骑士长', maxHp: 214 }),
   act(actx) {
     const { unit, battleState: bs } = actx;
     if (unit.actionIndex === 0) {
@@ -537,7 +538,7 @@ registerEnemy({
     }
     // 隔回合重新召集 1 名侍从（侍从 <2 才补，凑回护驾形态）
     unit._recall = !unit._recall;
-    const twoSlots = aliveEnemies(bs).length <= (bs.config?.maxEnemies ?? DEFAULT_MAX_ENEMIES) - 2;
+    const twoSlots = aliveEnemies(bs).length <= enemySlotCap(bs) - 2;
     if (unit._recall && squires < 2 && twoSlots) {
       actx.kernel.submitInstruction(new UnitSpawnInstruction({
         unit: getEnemyDefinition('courtSquire').createUnit(), source: unit }));
@@ -596,7 +597,7 @@ registerEnemy({
 registerEnemy({
   difficulty: { base: 11, floorMin: 22, floorMax: 22 },
   id: 'candleWarden', name: '烛厅守钟人·卡珊',
-  createUnit: () => new Enemy({ defId: 'candleWarden', name: '烛厅守钟人·卡珊', maxHp: 44 }),
+  createUnit: () => new Enemy({ defId: 'candleWarden', name: '烛厅守钟人·卡珊', maxHp: 240 }),
   act(actx) {
     const { unit, battleState: bs } = actx;
     const atk = unit.getStat('attack');
@@ -654,7 +655,7 @@ registerEnemy({
 registerEnemy({
   difficulty: { base: 11, floorMin: 22, floorMax: 22 },
   id: 'bishopMarchand', name: '宴厅主教·马尔尚',
-  createUnit: () => new Enemy({ defId: 'bishopMarchand', name: '宴厅主教·马尔尚', maxHp: 46 }),
+  createUnit: () => new Enemy({ defId: 'bishopMarchand', name: '宴厅主教·马尔尚', maxHp: 226 }),
   act(actx) {
     const { unit } = actx;
     const atk = unit.getStat('attack');
@@ -707,12 +708,12 @@ registerEnemy({
 registerEnemy({
   difficulty: { base: 14, floorMin: 33, floorMax: 33 },
   id: 'gluttonLord', name: '饕餮领主',
-  createUnit: () => new Enemy({ defId: 'gluttonLord', name: '饕餮领主', maxHp: 36 }),
+  createUnit: () => new Enemy({ defId: 'gluttonLord', name: '饕餮领主', maxHp: 286 }),
   act(actx) {
     const { unit, battleState: bs } = actx;
     const phase = unit.actionIndex % 4;
     if (phase === 0) {
-      const hasSlot = aliveEnemies(bs).length < (bs.config?.maxEnemies ?? DEFAULT_MAX_ENEMIES);
+      const hasSlot = aliveEnemies(bs).length < enemySlotCap(bs);
       if (hasSlot) {
         actx.kernel.submitInstruction(new UnitSpawnInstruction({
           unit: getEnemyDefinition('footmanImp').createUnit(), source: unit }));
@@ -747,7 +748,7 @@ registerEnemy({
   getIntention: (unit, battleState) => {
     const phase = unit.actionIndex % 4;
     if (phase === 0) {
-      const hasSlot = aliveEnemies(battleState).length < (battleState.config?.maxEnemies ?? DEFAULT_MAX_ENEMIES);
+      const hasSlot = aliveEnemies(battleState).length < enemySlotCap(battleState);
       return hasSlot
         ? { kinds: ['summon'], note: '召唤庄园仆从' }
         : { kinds: ['attack'], hits: 1, damage: 10 + unit.getStat('attack') };
@@ -763,23 +764,21 @@ registerEnemy({
   },
 });
 
-// ②‴ 44 层终塔 Boss · 神兵躯壳（孤身神机 · 三阶段 · 300 血 + 200 盾）——
+// ②‴ 第 64 层 · 神兵躯壳（孤身神机 · 三阶段 · 300 血 + 120 盾）
 // 设计以本注释为准。
 //
 // 背景（wekyland 技术谱系）：古南圣国军事遗留的自律兵器，魏启驱动的造物。谱系三代——
 //   MEFM-1（11 层）残次原型，铁壳积热、笨重带锈 →
 //   完好的无人战体（33 层）量产成品，三灯状态机、智能经岁月严重错乱 →
-//   **神兵躯壳**（44 层）塔顶封存的最上位机：装甲已换成灵脉驱壳（200 盾 + 如山），
+//   **神兵躯壳**（64 层）塔顶封存的最上位机：装甲已换成灵脉驱壳（120 盾 + 如山），
 //   智能只剩「程序」。它和无人战体是同一套技术，只是更先进——无人战体还带「警戒→
 //   错乱→自爆」的智能残留，神兵躯壳的行为全是**协议**，直到协议本身烧穿。
 //
-// 定位：数值碾压式终局——300 血 + 200 盾是**入场券**，需要攻防一体的大伤害
-// 卡组正面碾过去。它每拍都在起盾，且「如山」在身（回合开始的清盾被否决）、盾只增不减，
-// 靠 DOT 慢慢磨是下策：拖长只会越垒越厚。
+// 终章第三场试炼。开场拆甲，第二阶段用破防或躲闪打断重击，第三阶段抢在自焚前斩杀。
 //
-// 【阶段一 · 协议完好】四拍循环（每轮 40 盾在记账）：
-//   【直觉】盾40 + 攻20 → 【蓄能】锁定你**最先抽到的三张牌**（牌库顶三张，抽到手即带标、
-//   你的回合结束时仍在手则焚毁）+ 5×5 → 【光能炮】攻50 →
+// 【阶段一 · 协议完好】四拍循环：
+//   【直觉】起盾攻击 → 【蓄能】锁定你**最先抽到的三张牌**（牌库顶三张，抽到手即带标、
+//   你的回合结束时仍在手则焚毁）并连击 → 【光能炮】重击 →
 //   【错误重启】力量4（此后每一拍都带着 +4，第二循环起压力翻倍）。
 // 【转阶段① · 盾碎】第一次被打穿 → **马上**净化自身全部效果 + 凝滞1（无人战体同款：
 //   先净化后冻结——此前堆的 DOT 一并清空，冻结期间玩家剩余输出打不动它；如山随之剥落，
@@ -813,6 +812,7 @@ registerEnemy({
 // 格挡链整链不参与穿透，见 effects.js 的 block），
 // 本回合被灌进 >90 点伤害 → 取消这次扫射、改起盾 50（玩家回合的意图预告同步翻成防御）。
 const SHELL_OVERHEAT = 90;
+const SHELL_OPENING = { shield: 120, recharge: 20, strike: 14, volley: 4, cannon: 32 };
 
 const purgeEffectInstructions = (unit) => [...unit.effects].map((e) => new AddEffectInstruction({
   target: unit, effectId: e.effectId, stacks: -e.stacks,
@@ -825,8 +825,9 @@ registerEnemy({
   id: 'divineShell', name: '神兵躯壳',
   createUnit: () => new Enemy({ defId: 'divineShell', name: '神兵躯壳', maxHp: 300 }),
   onBattleStart(ctx, unit) {
-    // 灵脉护壳（如山存续）：只增不减，必须真打穿
-    ctx.kernel.submitInstruction(new GainShieldInstruction({ target: unit, amount: 200 }));
+    // 灵脉护壳单独承伤，拆甲后才切换到守势。
+    unit.guard = null;
+    ctx.kernel.submitInstruction(new GainShieldInstruction({ target: unit, amount: SHELL_OPENING.shield }));
     ctx.kernel.submitInstruction(new AddEffectInstruction({ target: unit, effectId: 'mountain', stacks: 1 }));
     ctx.kernel.submitInstruction(new AddEffectInstruction({ target: unit, effectId: 'pure', stacks: 3 }));
     const owner = `enemy:${unit.uniqueID}:divineShell`;
@@ -864,7 +865,7 @@ registerEnemy({
         c.kernel.veto(instr, 'divineShellOverdrive', [
           ...purgeEffectInstructions(unit),
           new DealDamageInstruction({
-            source: instr.source, target: unit,
+            source: unit, target: unit, // 机体自损到 1 血，不计入玩家破防
             amount: Math.max(unit.hp - 1, 0) + unit.shield,
             fixed: true, tags: ['divineShellOverdrive'], type: 'minor',
           }),
@@ -876,7 +877,7 @@ registerEnemy({
     ctx.kernel.addSubscription({
       when: ApplyDamageInstruction, phase: 'post', owner,
       filter: (instr) => instr.target === unit && instr.tags?.includes('divineShellOverdrive'),
-      react: () => { unit._phase = 3; unit._beat = 0; },
+      react: () => { unit._phase = 3; unit._beat = 0; unit.guard = null; },
     });
     // 锁定结算：【蓄能】锁的是**牌库顶三张**（你最先抽到的牌），所以标要活到那几张牌
     // 抽进手里为止——本轮只结算「已在手」的锁定卡（回合末仍在手则焚毁），牌库里的标
@@ -916,19 +917,18 @@ registerEnemy({
     if (phase === 1) {
       const b = beat % 4;
       if (b === 0) {
-        // 【直觉】盾40 + 攻20
-        actx.kernel.submitInstruction(new GainShieldInstruction({ target: unit, amount: 40 }));
-        hit(20);
+        actx.kernel.submitInstruction(new GainShieldInstruction({ target: unit, amount: SHELL_OPENING.recharge }));
+        hit(SHELL_OPENING.strike);
       } else if (b === 1) {
-        // 【蓄能】锁定你最先抽到的三张牌（牌库顶三张）+ 5×5
+        // 【蓄能】锁定你最先抽到的三张牌（牌库顶三张）并连击
         const top = bs.zones.deck.slice(0, 3);
         if (top.length > 0) {
           actx.kernel.submitInstruction(new LockCardsInstruction({
             uniqueIDs: top.map((c) => c.uniqueID) }));
         }
-        for (let i = 0; i < 5; i++) hit(5);
+        for (let i = 0; i < 5; i++) hit(SHELL_OPENING.volley);
       } else if (b === 2) {
-        hit(50); // 【光能炮】
+        hit(SHELL_OPENING.cannon);
       } else {
         // 【错误重启】力量4
         actx.kernel.submitInstruction(new AddEffectInstruction({
@@ -940,6 +940,7 @@ registerEnemy({
     // ---- 阶段二 · 战术失控（首拍回忆，此后固定序列，走到头重复处决扫射）----
     if (phase === 2) {
       if (beat === 0) {
+        initGuard(unit, actx.runState.storyMode);
         // 【回忆】洗入 7 张躲闪（随机插入牌库——不是牌库顶，得自己找）
         for (let i = 0; i < 7; i++) {
           actx.kernel.submitInstruction(new AddCardInstruction({
@@ -958,6 +959,7 @@ registerEnemy({
         hit(65); // 【轰落】
       } else if (beat === 5) {
         // 【怜悯】净化自身全部效果，本拍不攻击（唯一的白给窗）
+        unit.guard = null; // 处决倒计时改走原有过热反制，避免两条打断口径重叠
         for (const i of purgeEffectInstructions(unit)) actx.kernel.submitInstruction(i);
       } else {
         // 【处决扫射】14×4 穿透；【过热自保】：本回合被灌进
@@ -974,6 +976,7 @@ registerEnemy({
 
     // ---- 阶段三 · 过载自焚 ----
     if (beat === 0) {
+      initGuard(unit, actx.runState.storyMode);
       // 【过载重启】回满生命值、空过一拍；此形态不再加盾
       if (unit.hp < unit.maxHp) {
         actx.kernel.submitInstruction(new ApplyHealInstruction({
@@ -1018,9 +1021,10 @@ registerEnemy({
     };
     if (phase === 1) {
       const b = beat % 4;
-      if (b === 0) return { kinds: ['defend', 'attack'], hits: 1, damage: 20 + atk, shield: 40, note: '直觉：自身护盾+40' };
-      if (b === 1) return { kinds: ['attack', 'debuff'], hits: 5, damage: 5 + atk, note: '蓄能：锁定你最先抽到的3张牌（回合结束时仍在手则焚毁）' };
-      if (b === 2) return { kinds: ['attack'], hits: 1, damage: 50 + atk, note: '光能炮' };
+      if (b === 0) return { kinds: ['defend', 'attack'], hits: 1, damage: SHELL_OPENING.strike + atk,
+        shield: SHELL_OPENING.recharge, note: '直觉，击碎护盾可迫使它进入下一阶段' };
+      if (b === 1) return { kinds: ['attack', 'debuff'], hits: 5, damage: SHELL_OPENING.volley + atk, note: '蓄能：锁定你最先抽到的3张牌（回合结束时仍在手则焚毁）' };
+      if (b === 2) return { kinds: ['attack'], hits: 1, damage: SHELL_OPENING.cannon + atk, note: '光能炮' };
       return { kinds: ['buff'], note: '错误重启：力量+4' };
     }
     if (phase === 2) {
@@ -1029,7 +1033,7 @@ registerEnemy({
       if (beat === 2) return { kinds: ['defend', 'buff'], shield: 30, note: '腾空：闪避+3，自身护盾+30' };
       if (beat === 3) return scatterPreview(8, 10, '羽翼风暴');
       if (beat === 4) return { kinds: ['attack'], hits: 1, damage: 65 + atk, note: '轰落' };
-      if (beat === 5) return { kinds: ['buff'], note: '怜悯：净化自身全部效果，本拍不攻击' };
+      if (beat === 5) return { kinds: ['buff'], note: '怜悯，净化自身并解除守势。之后只能靠过热打断处决' };
       if ((unit._pressure ?? 0) > SHELL_OVERHEAT) {
         return { kinds: ['defend'], shield: 50, note: `过热自保：本回合生命值伤害已超 ${SHELL_OVERHEAT}，取消扫射，自身护盾+50` };
       }
@@ -1388,7 +1392,7 @@ registerEnemy({
       owner: `enemy:${unit.uniqueID}:essenceResonance`,
       filter: (instr) => instr.target === unit
         && instr.payload?.stacks > 0
-        && getEffectDefinition(instr.effectId)?.type === 'debuff',
+        && getEffectDefinition(instr.effectId).type === 'debuff',
       react: (instr, c) => c.kernel.submitInstruction(
         new AddEffectInstruction({ target: unit, effectId: 'strength', stacks: 1 }), instr),
     });
@@ -1447,7 +1451,7 @@ registerEnemy({
       if (beat === 0) {
         // 【灵脉虹吸】偷玩家一个增益的全部层数（黑名单外的非空 buff；无可偷则退化为攻6）
         const buffs = player.effects.filter(e => e.stacks > 0
-          && getEffectDefinition(e.effectId)?.type === 'buff'
+          && getEffectDefinition(e.effectId).type === 'buff'
           && !ESSENCE_STEAL_BLACKLIST.has(e.effectId));
         if (buffs.length > 0) {
           const pick = buffs[actx.battleState.rng.int(0, buffs.length - 1)];
@@ -1481,8 +1485,7 @@ registerEnemy({
           source: unit, target: player, amount: 6 + atk }));
       }
     } else if (beat === 1) {
-      // 【掠夺成性】偷2魏启 + 力量1 + 攻8（原案偷1AP——AP每回合开始置满，敌方拍
-      // 偷取对玩家无感，折成直伤才有牙）
+      // 【掠夺成性】偷2魏启 + 力量1 + 攻8（不偷 AP：AP 每回合开始置满，敌方拍偷取对玩家无感）
       actx.kernel.submitInstruction(new GainManaInstruction({ amount: -2 }));
       actx.kernel.submitInstruction(new AddEffectInstruction({
         target: unit, effectId: 'strength', stacks: 1 }));
@@ -1520,10 +1523,10 @@ registerEnemy({
   },
 });
 
-// ⑦ 44 层 Boss · 怪异的瑞米（章4 Boss 池之二；设计卡 = BOSSES_4.md「怪异的瑞米」）。
+// ⑦ 第 63 层 · 怪异的瑞米（终章第二场试炼，见 BOSSES_4.md）。
 // 诅咒输出流：血少（相对神兵躯壳的 300+200 盾而言的 360 裸血）但极难打死——
 // 灵态/灵体兜底（净效果 = 每第二次伤害被清理到 1，回合开始重置引擎永不下线）
-// + 节拍 3 自回 33% 已损失血量；真压力全在诅咒污染上：
+// + 节拍 3 自回 33% 已损失血量（最多 30）；真压力全在诅咒污染上：
 //   · 开局往你牌库洗 5 张恶意（受 7 伤抽 3 的消耗牌——处理它们要付血）；
 //   · 每回合随机塞 1 张非恶意诅咒（忘却/歪曲/痛楚/缄默/邪咒，见 weirdRemiCurses.js）；
 //   · 第 5 拍一性塞 3 张恶意（该拍不塞其它诅咒）。
@@ -1580,11 +1583,11 @@ registerEnemy({
       for (let i = 0; i < 4; i++) hit(4);
       seedCurse();
     } else if (b === 2) {
-      // 回复 33% 已损失血量（低血时回复压手——它越残血越难终结）
+      // 灵态与诅咒会持续压低有效输出。限制每轮回血，留出绕过灵体的爆发窗口。
       const lost = unit.maxHp - unit.hp;
       if (lost > 0) {
         actx.kernel.submitInstruction(new ApplyHealInstruction({
-          target: unit, amount: Math.floor(lost * 0.33) }));
+          target: unit, amount: Math.min(30, Math.floor(lost * 0.33)) }));
       }
       seedCurse();
     } else if (b === 3) {
@@ -1603,7 +1606,7 @@ registerEnemy({
     const b = (unit._beat ?? 0) % 5;
     if (b === 0) return { kinds: ['attack', 'debuff'], hits: 1, damage: 20 + atk, note: '污染：向你牌库塞入1张诅咒' };
     if (b === 1) return { kinds: ['attack', 'debuff'], hits: 4, damage: 4 + atk, note: '污染：向你牌库塞入1张诅咒' };
-    if (b === 2) return { kinds: ['buff'], note: '回流：回复已损失血量的33%，塞入1张诅咒' };
+    if (b === 2) return { kinds: ['buff'], note: '回流，回复已损失生命的33%（最多30），塞入1张诅咒' };
     if (b === 3) return { kinds: ['attack', 'debuff'], hits: 4, damage: 5 + atk, note: '污染：向你牌库塞入1张诅咒' };
     return { kinds: ['debuff'], note: '恶意横流：向你牌库塞入3张恶意' };
   },

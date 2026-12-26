@@ -2,7 +2,7 @@
 // 原点=墙脚挂点（z=0 贴墙面，+z 朝室内，同 pilasterHalf 约定），占 2 墙段；全宽约 9、全高约 12。
 // 火塘暗腔用 unlit P.night 体块读深；柴堆=woodDark 交叉圆木；余焰参照 wallTorch 的
 // shade(P.flameCore, 压暗) 双锥。布光职责：tags 声明 lightSource/fire 即"这里有火"，
-// 不私设 PointLight（CATALOG §6）。变体走 build(opts)：柴量/火星数/燃灭/压顶缺角。
+// 不私设 PointLight。变体走 build(opts)：柴量/火星数/燃灭/压顶缺角。
 
 import * as THREE from 'three';
 import { P, K, shade } from '../kit/index.js';

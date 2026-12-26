@@ -30,7 +30,7 @@ import { preloadAllArt } from '../stage/art/assetManifest.js';
 import { startCloudNoiseBake } from '../stage/scenes/cloudNoise.js';
 import { probeWebGpuAdapter } from '../stage/webgpuProbe.js';
 // 内容注册表（卡牌/敌人/事件定义，随内容膨胀只会更重）切出急加载图（L2，
-// quest_prompts/ASSET_PACK.md）：动态 import 与 GPU 探测/美术预载**并行**下载；
+// handoffs/ASSET_PACK.md）：动态 import 与 GPU 探测/美术预载**并行**下载；
 // 放行门 = 美术 ∧ 内容双就绪。若走静态 import，内容代码（tooltipHub 块
 // 1.55MB 的主要成分）会随 modulepreload 急加载，放行时间随内容膨胀线性恶化。
 const contentReady = ref(false);
@@ -221,7 +221,7 @@ async function autoStartFromUrl() {
   if (wantDebug) settings.debugMode = true;
   debugUi.open = true;
   if (!saveName) return;
-  // 内容注册表可能仍在路上（L2 切分后它不再随主包急加载）——等它落定才开局，
+  // 内容注册表可能仍在路上（L2 内容切分：不随主包急加载）——等它落定才开局，
   // 否则战斗装配查注册表直接抛「未注册的技能」。
   await loadContent().catch(() => {});
   if (!contentReady.value) return;   // 内容失败：壳已挂失败态+重试，不开局
@@ -256,7 +256,7 @@ function toTitle() {
 // 画在战斗舞台的 uiScene 上，背景保持战斗房间，直到领奖后的切幕中点才换回塔楼）；
 // 休息房 = 场景式 RoomStage（仅赌厅这类有休息房配方的房间才有，占位房间回退 MapStage）；
 // 其余阶段（prep/ascension/end）都是地图舞台上的 Three 面板。
-// ⚠ 房内进阶（训练改版）期间 gameStage 是 'ascension' 但 RoomStage 仍存活
+// ⚠ 房内进阶期间 gameStage 是 'ascension' 但 RoomStage 仍存活
 // 且仍是**渲染中的舞台**——种子包等阶段模态面板画在它的 uiScene 上。此时指针必须继续
 // 喂 RoomStage，否则会喂给不可见的 MapStage（它也建了同一份面板：tooltip 走全局总线
 // 照常弹、点击却在操作看不见的副本）。
@@ -364,9 +364,9 @@ onBeforeUnmount(() => {
     <StartScreen v-if="assetsReady && contentReady && phase === 'menu'" :saves="saves" @start="onStart" />
     <template v-else-if="ctrl">
       <!-- 玩家常驻状态：战斗内/地图背景均由 three.js PlayerStatusObject 绘（左下角） -->
-      <!-- prep / reward 面板已迁入 Three（MapStage 的 PanelObject；数据经 core/run/panelSnapshot 下行） -->
+      <!-- prep / reward 面板由 Three 绘制（舞台的 PanelObject；数据经 core/run/panelSnapshot 下行） -->
       <BattleHud v-if="stage === 'battle'" :ctrl="ctrl" />
-      <!-- 终局结算屏已迁入 Three 层（EndStage，切幕进入），不再有 Vue 弹窗 -->
+      <!-- 终局结算屏是 Three 层（EndStage，切幕进入），没有 Vue 弹窗 -->
       <!-- 游戏内弹出菜单：Esc 呼出（存档/设置/回主菜单） -->
       <button class="menu-fab" @click="menuOpen = true">菜单</button>
       <!-- 调试面板入口（仅调试模式）：F9 或点这里开合；面板 z 压过幕间层，卡住时也能用 -->
@@ -386,7 +386,7 @@ onBeforeUnmount(() => {
     <SceneWipeOverlay :wipe="menuWipe" />
     <!-- 菜单级全局 toast 提示（两 phase 均可用，无阻塞，3s 自然消亡 / × 手动关闭） -->
     <MenuPopup :toasts="menuToasts" @close="dismissMenuToast" />
-    <!-- 菜单级全局模态弹窗（confirm / confirmCancel / input，语义见 menuDialog.js） -->
+    <!-- 菜单级全局模态弹窗（确认 + 取消，语义见 menuDialog.js） -->
     <MenuDialog />
     <!-- tooltip 唯一渲染宿主：塔楼/房间两层共享（状态机见 tooltipHub.js） -->
     <TooltipOverlay />

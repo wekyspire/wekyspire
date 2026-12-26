@@ -12,7 +12,6 @@ const LABEL_GAP = 1.0;
 let _gritImg = null;
 let _gritReady = false;
 function ensureGrit(onReady) {
-  if (typeof document === 'undefined') return;
   if (_gritImg) { if (_gritReady) onReady?.(); return; }
   _gritImg = new Image();
   _gritImg.onload = () => { _gritReady = true; onReady?.(); };
@@ -20,10 +19,9 @@ function ensureGrit(onReady) {
 }
 
 export class RelicSlotMeterObject extends THREE.Group {
-  constructor({ bakeText = null } = {}) {
+  constructor() {
     super();
     this.name = 'relicSlotMeter';
-    this._bakeText = bakeText;
     this._used = 0;
     this._total = 0;
     this._fill = 0;
@@ -31,10 +29,10 @@ export class RelicSlotMeterObject extends THREE.Group {
     this._pop = 0;
 
     // 标签 + 读数（文本烘焙）
-    this._label = new TextBlockObject({ bakeText, fontPx: 12, tint: '#8f8f8f' });
+    this._label = new TextBlockObject({ fontPx: 12, tint: '#8f8f8f' });
     this._label.setText('遗物槽');
     this.add(this._label);
-    this._count = new TextBlockObject({ bakeText, fontPx: 12, tint: '#c2c2c2' });
+    this._count = new TextBlockObject({ fontPx: 12, tint: '#c2c2c2' });
     this.add(this._count);
 
     // 轨道（含分隔刻线，setSlots 重烘）
@@ -57,7 +55,7 @@ export class RelicSlotMeterObject extends THREE.Group {
 
   /** 填充纹理：粗粝白纹平铺（未就绪时保持纯色回落）。 */
   _rebakeFill() {
-    if (!_gritReady || typeof document === 'undefined') return;
+    if (!_gritReady) return;
     const S = 3, Wpx = Math.round((BAR.w - 0.24) * 20), Hpx = Math.round((BAR.h - 0.26) * 20);
     const c = document.createElement('canvas');
     c.width = Wpx * S; c.height = Hpx * S;
@@ -76,7 +74,6 @@ export class RelicSlotMeterObject extends THREE.Group {
 
   /** 轨道重烘：分隔刻线随槽位总数（签名驱动）。 */
   _rebakeTrack() {
-    if (typeof document === 'undefined') return;
     const segs = Math.max(1, this._total);
     const S = 3, Wpx = Math.round(BAR.w * 20), Hpx = Math.round(BAR.h * 20);
     const c = document.createElement('canvas');

@@ -8,15 +8,15 @@ import { DealDamageInstruction, GainShieldInstruction, ApplyHealInstruction } fr
 import { AddEffectInstruction } from '../../instructions/effects.js';
 import { UnitSpawnInstruction } from '../../instructions/units.js';
 import { PlayerTurnEndInstruction } from '../../instructions/turn.js';
-import { aliveEnemies, zoneOf, DEFAULT_MAX_ENEMIES } from '../../state/battleState.js';
+import { aliveEnemies, zoneOf, enemySlotCap } from '../../state/battleState.js';
 
 // ==== 精英怪：机制更强 / 基准数值更高 / 战力≈两个普通敌人 ====
 // 精英只经「精英怪房」模板出场（difficulty.elite: true 同时把它挡在普通通配池外）。
-// v2 起精英也是固定数值（createUnit() 授权面板，不缩放）——base 只是战力档位标签
+// 精英也是固定数值（createUnit() 授权面板，不缩放）——base 只是战力档位标签
 //（雪狼 base 10 ≈ 两个 d5 白板），见 ENEMY_GENERATION.md。
 
 // 震慑（雪狼衍生塞牌）：消耗，无效果，1AP——纯手牌淤积（占手牌位 + 打出收 AP 税），
-// 可换牌/弃牌处理。只经 AddCard 入场，不入奖励池（同碎铁口径）。
+// 可弃牌处理。只经 AddCard 入场，不入奖励池（同碎铁口径）。
 registerSkill({
   id: 'shockCard', name: '震慑', type: 'normal', tier: 'C', series: 'enemyJunk',
   cost: { mana: 0, actionPoint: 1 },
@@ -211,7 +211,7 @@ registerEnemy({
     if (all.length <= 2) {
       const seeds = all.filter(e => e !== unit && CORRUPT_SEED_IDS.includes(e.defId));
       const missing = CORRUPT_SEED_IDS.filter(id => !seeds.some(s => s.defId === id));
-      const cap = bs.config?.maxEnemies ?? DEFAULT_MAX_ENEMIES;
+      const cap = enemySlotCap(bs);
       // 召唤指令异步结算（unit 到子节点才入列）：按当前余量一次数清，不重读现势
       const n = Math.min(3 - seeds.length, missing.length, cap - aliveEnemies(bs).length);
       for (let i = 0; i < n; i++) {
@@ -291,19 +291,19 @@ corruptSeedDef('corruptSeedA', { beat0: 'strength' });
 corruptSeedDef('corruptSeedB', { startBeat: 1, beat1: 'attack8' });
 corruptSeedDef('corruptSeedC', { beat0: 'attack' });
 
-// ㉒ 庄园主（章3 精英·召唤主题：大史莱姆退役后接班）——四拍循环：
+// ㉒ 庄园主（章3 精英·召唤主题）——四拍循环：
 // 攻9 → 召唤仆人（场上无仆人且有空位）→ 攻13 → 自身盾8。
 // 仆人护主（给它盾5）——先杀仆人还是抢主人，是每回合的账。
 registerEnemy({
   difficulty: { base: 7, floorMin: 23, floorMax: 32, elite: true },
   id: 'manorLord', name: '庄园主',
-  createUnit: () => new Enemy({ defId: 'manorLord', name: '庄园主', maxHp: 60 }),
+  createUnit: () => new Enemy({ defId: 'manorLord', name: '庄园主', maxHp: 148 }),
   act(actx) {
     const { unit, battleState: bs } = actx;
     const phase = unit.actionIndex % 4;
     if (phase === 1) {
       const noServant = !aliveEnemies(bs).some(e => e.defId === 'footmanImp');
-      const hasSlot = aliveEnemies(bs).length < (bs.config?.maxEnemies ?? DEFAULT_MAX_ENEMIES);
+      const hasSlot = aliveEnemies(bs).length < enemySlotCap(bs);
       if (noServant && hasSlot) {
         actx.kernel.submitInstruction(new UnitSpawnInstruction({
           unit: getEnemyDefinition('footmanImp').createUnit(),
@@ -326,7 +326,7 @@ registerEnemy({
     const phase = unit.actionIndex % 4;
     if (phase === 1) {
       const noServant = !aliveEnemies(battleState).some(e => e.defId === 'footmanImp');
-      const hasSlot = aliveEnemies(battleState).length < (battleState.config?.maxEnemies ?? DEFAULT_MAX_ENEMIES);
+      const hasSlot = aliveEnemies(battleState).length < enemySlotCap(battleState);
       if (noServant && hasSlot) return { kinds: ['summon'], note: '召唤仆人' };
       return { kinds: ['attack'], hits: 1, damage: 9 + unit.getStat('attack') };
     }
@@ -337,11 +337,11 @@ registerEnemy({
 
 // 庄园仆从（召唤物，不进生成池：无 difficulty 元数据 = 通配/精英池都取不到它——
 // 「difficulty 缺失视为不可生成」的生成器防御口径）。护主 ↔ 攻4 两拍。
-// 护主对象 = 庄园主或饕餮领主（后者 Boss 波 2 复用此件作「盛宴」资粮）。
+// 护主对象 = 庄园主或饕餮领主（后者复用此件作「盛宴」资粮）。
 const footmanMasterOf = (e) => e.defId === 'manorLord' || e.defId === 'gluttonLord';
 registerEnemy({
   id: 'footmanImp', name: '庄园仆从',
-  createUnit: () => new Enemy({ defId: 'footmanImp', name: '庄园仆从', maxHp: 12 }),
+  createUnit: () => new Enemy({ defId: 'footmanImp', name: '庄园仆从', maxHp: 28 }),
   act(actx) {
     if (actx.unit.actionIndex % 2 === 0) {
       const master = aliveEnemies(actx.battleState).find(footmanMasterOf);

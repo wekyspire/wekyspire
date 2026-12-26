@@ -1,7 +1,7 @@
-// 燃烧火星（粒子池 v2 的首个 custom 类型实例，自 gpuParticles.js 旧池迁入）——
+// 燃烧火星（粒子池 v2 的 custom 类型）——
 // spawn 逻辑超 uber 参数化包络（燃烧条目表 rejection 采样），所以走 custom 通道：
 // 独立编译 dispatch 只管自己的段；积分/寿命用与 uber 同式的参数（读类型行，调参仍在
-// desc）；渲染外观走统一 present（ageHeat 复现旧「新鲜火星更亮」）。
+// desc）；渲染外观走统一 present（ageHeat 给出「新鲜火星更亮」）。
 // 链路：aura recipes（gpuEmit:'burn'）→ createBurnLink(pool).burnAddUnit(unit)
 //   → emission 逐帧压缩火缘热纹素条目 → 本类型 spawn 随机取条目 + 强度门控。
 import {
@@ -18,7 +18,6 @@ const hash1 = Fn(([n]) => fract(sin(n).mul(43758.5453123)));
 export const BURN_SPARKS = defineParticleType({
   name: 'burnSparks', space: 'world', cap: 2048, kind: 'custom',
   // rate 口径 = 每单位每秒 spawn 尝试次数（rateScale = 活跃燃烧单位数，CPU 侧乘）；
-  // 数值与旧池内建燃烧发射器逐字段对齐
   spawn: { rate: 110, ttl: 1.4, ttlJit: 0.3, vel: [0, 5.2, 0], velJit: 1.8, spread: 0, gravity: 1.2, drag: 0.55, windK: 1.0 },
   render: { size: 0.9, sizeEndK: 0.5, color: [2.2, 0.85, 0.18], alpha: 1, heat: 0.6, ageHeat: 2.5 },
   custom: {
@@ -124,15 +123,12 @@ export const BURN_SPARKS = defineParticleType({
 
 /**
  * 燃烧联动门面（recipes.js 的 gpu 入参）：addUnit/removeUnit + 发射开关/速率倍率
- * （× 活跃单位数，与旧池口径一致）。类型首次 addUnit 时懒分配段。
+ * （× 活跃单位数）。类型首次 addUnit 时懒分配段。
  */
 export function createBurnLink(pool) {
-  if (!pool) return null;
   return {
     burnAddUnit(unit) {
       const api = pool.typeApi(BURN_SPARKS);
-      if (!api) return;
-      const before = api.count;
       api.addUnit(unit);
       if (api.count > 0) {
         pool.setTypeActive(BURN_SPARKS, 1);
@@ -141,11 +137,9 @@ export function createBurnLink(pool) {
     },
     burnRemoveUnit(unit) {
       const api = pool.typeApi(BURN_SPARKS);
-      if (!api) return;
       api.removeUnit(unit);
       if (api.count === 0) pool.setTypeActive(BURN_SPARKS, 0);
       else pool.setTypeRateScale(BURN_SPARKS, api.count);
     },
-    get burnUnitCount() { return pool.typeApi(BURN_SPARKS)?.count ?? 0; },
   };
 }

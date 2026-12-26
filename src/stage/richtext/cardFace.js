@@ -1,12 +1,12 @@
 // 牌面烘焙器：一张卡的完整视觉（底板/边框/开销徽章/名称/卡图/正文/关键词）→ 单张纹理 + hit map。
-// 布局盒固定 200x270（10px = 1 世界单位，对应 20x27 牌面 plane）。
+// 布局盒固定 200x270（牌面 plane 为 26x35.1 世界单位，见 objects/cardMetrics.js）。
 // 视觉语言：
 //   灵脉（series 归口，见 cardTheme）→ 主题色：底板着色 + 边框 + 斜纹饰面 + 名称分隔线 + 页脚
 //     ——整卡色相只认灵脉，一眼区分系别；通用灰卡（pack='common'）例外：
 //     走偏白主题色 COMMON_THEME，靠色相与所有体系卡拉开距离（不加文字角标）；
-//   等阶（tier）→ 只有等阶标记（左上菱形徽章）随等阶着色；边框粗细/内描边/箔金是等阶的
-//     「形」，色相仍属灵脉；
-//   特殊词条（固有/消耗/迷你/不朽/短暂）→ 顶部彩条（居中 1/4 卡宽，多词条从上往下
+//   等阶（tier）→ 等阶标记（左上菱形徽章）、内描边与四边饰钉用等阶色；边框粗细/箔金是
+//     等阶的「形」，外框色相仍属灵脉（明度随等阶压哑）；
+//   特殊词条（固有/消耗/迷你/短暂）→ 顶部彩条（居中 1/4 卡宽，多词条从上往下
 //     堆叠全数显示，见 KEYWORD_ACCENTS）+ 页脚词条逐词点缀色；
 //   开销徽章（右上，右对齐）：魏启=蓝 + 水晶素材（options.manaCrystal，缺省蓝色圆回落）、
 //     行动点=黄圆；初始为 0 的开销不显示；
@@ -44,7 +44,7 @@ function drawCardIcon(ctx, { iconType, name, x, y, size }) {
   defaultDrawIcon(ctx, { iconType, name, x, y, size });
 }
 
-export const CARD_FACE_SIZE = Object.freeze({ width: 200, height: 270 });
+const CARD_FACE_SIZE = Object.freeze({ width: 200, height: 270 });
 
 // 等阶 style：边框宽度 + 是否内描边（B 及以上）
 const TIER_FRAME = Object.freeze({
@@ -62,25 +62,23 @@ const BODY_TOP_PLAIN = 56;          // 无卡图时正文区顶
 const ART_RECT = { x: 12, y: 46, w: 176, h: 88 };
 const BODY_TOP_WITH_ART = ART_RECT.y + ART_RECT.h + 8; // 142
 
-// 特殊词条点缀色：固有白 / 消耗亮橙 / 迷你淡紫 / 不朽灰白 / 短暂淡蓝。
-// 键 = 页脚词条标签（KEYWORD_LABELS 翻译后的中文，与 drawFooter 的 bits 同语）；
-// 「不朽」当前无卡在用，先入表待实装。两处消费：顶部彩条（多词条全数堆叠）+ 页脚逐词着色。
-export const KEYWORD_ACCENTS = Object.freeze({
+// 特殊词条点缀色：固有白 / 消耗亮橙 / 迷你淡紫 / 短暂淡蓝。
+// 键 = 页脚词条标签（KEYWORD_LABELS 翻译后的中文，与 drawFooter 的 bits 同语）。
+// 两处消费：顶部彩条（多词条全数堆叠）+ 页脚逐词着色。
+const KEYWORD_ACCENTS = Object.freeze({
   '消耗': '#ff9a45',
   '固有': '#ffffff',
-  '不朽': '#d3dae8',
   '短暂': '#a8cdf2',
   '迷你': '#c7b3f7',
   '锁定': '#e8a23c', // 焚毁烙印 modifier（瞬时状态——只着色页脚词条，不进顶部彩条）
 });
 // 顶部彩条堆叠序（多词条卡从上往下全数显示）：消耗（一次性经济）
-// > 固有（起手位）> 不朽 > 短暂 > 迷你——排序只为堆叠稳定，不再取舍。
-const ACCENT_PRIORITY = ['消耗', '固有', '不朽', '短暂', '迷你'];
+// > 固有（起手位）> 短暂 > 迷你——排序只为堆叠稳定，不做取舍。
+const ACCENT_PRIORITY = ['消耗', '固有', '短暂', '迷你'];
 
 /** 卡面顶部彩条颜色列表：命中的特殊词条按堆叠序返回（多枚 = 多条）；无 → 空数组（不画）。 */
 function keywordAccentBars(card) {
   const bits = new Set(card.keywords ?? []);
-  if (card.cardMode && card.cardMode !== 'normal' && card.cardMode !== 'chant') bits.add(card.cardMode);
   return ACCENT_PRIORITY.filter(k => bits.has(k)).map(k => KEYWORD_ACCENTS[k]);
 }
 
@@ -95,14 +93,13 @@ function rgbToHex([r, g, b]) {
 }
 
 // 两色线性混合（t=0 → a，t=1 → b）
-export function mixHex(a, b, t) {
+function mixHex(a, b, t) {
   const ca = hexToRgb(a);
   const cb = hexToRgb(b);
   return rgbToHex(ca.map((v, i) => v + (cb[i] - v) * t));
 }
 
 // 色表与主题色（cardTheme/seriesGlyph/外观解析）统一在 appearance.js，本模块只消费
-export { TIER_COLORS, cardTheme, seriesGlyph } from './appearance.js';
 
 /** #rrggbb → rgba(r,g,b,a) */
 function hexA(hex, a) {
@@ -113,28 +110,15 @@ function hexA(hex, a) {
 /**
  * @param {object} card  projectCardFull 视图（name/tier/type/cost/text/keywords/cardMode/power/series）
  * @param {object} options
- *   scale = 2, createCanvas, measure, drawIcon —— 同 texture.js（单测全注入）
+ *   scale = 2 烘焙超采样倍率
  *   art = CanvasImageSource | null —— 卡面图案（已加载完成的图像/canvas），缺省无图（画程序化占位）
  *   decor = CanvasImageSource | null —— 系列装饰图层（整面贴图、自带透明镂空），缺省跳过
  *   manaCrystal = CanvasImageSource | null —— 魏启开销徽章的水晶素材（缺省蓝色圆回落）
  */
-export function bakeCardFace(card, options = {}) {
-  const {
-    scale = 2,
-    createCanvas = (w, h) => {
-      const c = document.createElement('canvas');
-      c.width = w;
-      c.height = h;
-      return c;
-    },
-    measure = createCanvasMeasurer(BODY_FONT),
-    drawIcon = drawCardIcon,
-    art = null,
-    decor = null,
-    manaCrystal = null,
-  } = options;
-
-  const canvas = createCanvas(CARD_FACE_SIZE.width * scale, CARD_FACE_SIZE.height * scale);
+export function bakeCardFace(card, { scale = 2, art = null, decor = null, manaCrystal = null } = {}) {
+  const canvas = document.createElement('canvas');
+  canvas.width = CARD_FACE_SIZE.width * scale;
+  canvas.height = CARD_FACE_SIZE.height * scale;
   const ctx = canvas.getContext('2d');
   ctx.scale(scale, scale);
 
@@ -148,21 +132,21 @@ export function bakeCardFace(card, options = {}) {
   const bodyTop = art ? BODY_TOP_WITH_ART : BODY_TOP_PLAIN;
   const layout = layoutRichText(parseRichText(chantPrefixedText(card)), {
     maxWidth: BODY_MAX_WIDTH,
-    measure,
+    measure: createCanvasMeasurer(BODY_FONT),
     style: BODY_FONT,
-    resolveEffect: options.resolveEffect ?? ((name) => {
+    resolveEffect: (name) => {
       const { color } = effectLook(name);
       return color ? { color } : {};
-    }),
+    },
     // named 术语特征色（斩/咏唱等，core/skills/namedTerms.js 供表）
-    resolveNamed: options.resolveNamed ?? ((name) => {
+    resolveNamed: (name) => {
       const { color } = namedLook(name);
       return color ? { color } : {};
-    }),
+    },
     // card 引用：id 反查显示名（印出的名字永远等于定义名）+ 卡面主题色作特征色
-    resolveCard: options.resolveCard ?? cardLook,
+    resolveCard: cardLook,
   });
-  drawPlacements(ctx, layout.placements, { style: BODY_FONT, drawIcon, offsetX: 12, offsetY: bodyTop });
+  drawPlacements(ctx, layout.placements, { style: BODY_FONT, drawIcon: drawCardIcon, offsetX: 12, offsetY: bodyTop });
   const hitRegions = layout.hitRegions.map(r => ({
     ...r,
     rect: { x: r.rect.x + 12, y: r.rect.y + bodyTop, w: r.rect.w, h: r.rect.h },
@@ -212,15 +196,15 @@ function drawFrame(ctx, card) {
   const frame = TIER_FRAME[tier] || TIER_FRAME.D;
   const theme = cardTheme(card);
 
-  // 等阶明度阶（2026-10-11 用户定 A 方案）：低阶边框压哑、高阶满色起箔——
+  // 等阶明度阶：低阶边框压哑、高阶满色起箔——
   // 稀有度靠整卡「亮度温度」余光可读，菱形徽章退为确认件。
   const TIER_DIM = { D: 0.38, C: 0.24, B: 0.10, A: 0, S: 0 };
   const TIER_WASH = { D: 0.03, C: 0.05, B: 0.07, A: 0.10, S: 0.13 };
   const frameTheme = mixHex(theme, '#0c0e14', TIER_DIM[tier] ?? 0.24);
 
-  // 底板：深色底混入灵脉主题色（固定浓度——品阶浓度差已随「主题只认灵脉」废除）。
-  // 浓度压到 0.10：主题色相只作底味、不抬明度——浅主题（通用灰 #e8e6e0）混入过多
-  // 会把底板洗成中灰、白字对比度全丢（2026-10-11 用户验收）。边框/饰钉仍用全浓度主题色。
+  // 底板：深色底混入灵脉主题色（固定浓度）。
+  // 浓度压到 0.10：主题色相只作底味、不抬明度——浅主题（通用灰）混入过多
+  // 会把底板洗成中灰、白字对比度全丢。边框/饰钉仍用全浓度主题色。
   const themeT = 0.10;
   roundedRect(ctx, 1, 1, W - 2, H - 2, 10);
   ctx.fillStyle = mixHex('#1e2029', theme, themeT);
@@ -240,7 +224,7 @@ function drawFrame(ctx, card) {
   ctx.fillStyle = mixHex('#14151c', theme, themeT * 0.5);
   ctx.fill();
 
-  // 边框双色分工（2026-10-11 用户定 C 方案）：外框 = 灵脉主题色（体系色相，粗细随等阶、
+  // 边框双色分工：外框 = 灵脉主题色（体系色相，粗细随等阶、
   // 明度随 TIER_DIM），内描边与四边饰钉 = 等阶色——等阶从一颗徽章扩成整圈副色，
   // S 红与火红的撞衫从位置上解开（S=火系时外框红、内圈亮红箔依然分得开）。
   roundedRect(ctx, 1 + frame.width / 2, 1 + frame.width / 2, W - 2 - frame.width, H - 2 - frame.width, 9);
@@ -273,8 +257,7 @@ function drawFrame(ctx, card) {
     ctx.fillStyle = color;
     ctx.fillRect(W / 2 - (W / 4) / 2, 2.5 + i * frame.width, W / 4, frame.width);
   });
-  // 等阶标记：左上角菱形 + 字母——卡面上唯一随等阶着色的元素，
-  // 中心与标题基线对齐（标题 textBaseline=middle @y26）
+  // 等阶标记：左上角菱形 + 字母，中心与标题基线对齐（标题 textBaseline=middle @y26）
   drawTierBadge(ctx, 16, 26, tier, tColor);
 }
 
@@ -542,10 +525,7 @@ function drawFooter(ctx, card) {
   // 子体系归属小项（拳法/刀法/拆法/爆炎/叠炎）——置于词条行首位；体系通用卡无此项
   const subLabel = subsystemLabel(card.subsystem);
   if (subLabel) bits.push(subLabel);
-  // 咏唱N 已进正文前缀（chantPrefixedText），页脚不重复；其余非普通卡种仍在此标注
-  if (card.cardMode && card.cardMode !== 'normal' && card.cardMode !== 'chant') {
-    bits.push(card.cardMode);
-  }
+  // 咏唱N 已进正文前缀（chantPrefixedText），页脚不重复
   if (card.keywords?.length) bits.push(...card.keywords);
   // 充能/冷却：系统数值只进词条行，不进效果文本（冷却优先——它是玩家要规划的等待时长）
   if (card.charges && card.charges.cooldownTurns > 0) bits.push(`冷却${card.charges.cooldownTurns}`);
@@ -566,7 +546,7 @@ function drawFooter(ctx, card) {
     }
     const label = bits[i];
     const w = ctx.measureText(label).width;
-    // 特殊词条着点缀色：固有/消耗/迷你/不朽/短暂各自的特征色，
+    // 特殊词条着点缀色：固有/消耗/迷你/短暂各自的特征色，
     // 其余词条（冷却/充能/刀法等）保持灵脉主题色
     ctx.fillStyle = KEYWORD_ACCENTS[label] ?? cardTheme(card);
     ctx.fillText(label, x, y);

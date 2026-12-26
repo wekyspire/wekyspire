@@ -1,6 +1,5 @@
-// 道具资产登记表（WORKFLOW §3）：显式 import 逐件登记，禁 import.meta.glob。
-// 契约测试按 fs 扫描自动发现（过门与登记解耦，支持并行生产）——本表只负责
-// 陈列页/房型配方层的可用集合；新资产验收通过后由 orchestrator 按 id 排序插入。
+// 道具资产登记表：显式 import 逐件登记，禁 import.meta.glob。
+// 本表只负责陈列页/房型配方层的可用集合；新资产验收通过后按 id 排序插入。
 
 import alcoveNiche from './alcoveNiche.js';
 import alembicSet from './alembicSet.js';
@@ -230,6 +229,7 @@ register(benchStone);
 register(benchWood);
 register(blindArcade);
 register(bloodStain);
+register(bookcaseTall);
 register(boneScatter);
 register(bonesBound);
 register(bonfireRemnant);

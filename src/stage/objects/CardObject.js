@@ -1,11 +1,11 @@
-// CardObject（§4.2）：场景内的一张牌。
+// CardObject：场景内的一张牌。
 // 结构：Group
 //   ├─ face: PlaneGeometry(cardWidth, cardHeight)，材质 map = RichTextEngine 烘焙纹理
 //   │        （C0 牌面 shader 补丁常驻其上：焚毁吞蚀/禁用压暗/高亮提暖，见 fx/cardBodyFx.js）
 //   ├─ fx:   CardFxLayer（卡牌特效统一宿主：C0 补丁记录 + C1 盖纱 / C2 标记 / C3 发光）
 //   └─ (燃尽时) embers: 局部 Points 余烬粒子（前沿喷发，加色混合）
 // 牌面内容（名称/费用/描述文本）由注入的 bakeFace(cardData) 函数产出
-// { texture, hitRegions, width, height } —— 纹理与 hit map 永远成对替换（§4.6 铁律）。
+// { texture, hitRegions, width, height } —— 纹理与 hit map 永远成对替换。
 // 状态视觉（禁用/高亮）= setVisualState → fx 层 C0 uniform（shader 档，update 收敛过渡）。
 // 焚毁离场走 startBurn/updateBurn：C0 uBurn 自底向上吞蚀（噪声火线 + 辉光 + 炭化，
 // 补丁常驻只推 uniform 不重编译），由宿主逐帧驱动，燃尽回调 onBurnt
@@ -35,7 +35,7 @@ const _liveCards = new Set();
 let _cardShiftDown = false;
 let _shiftListenerInstalled = false;
 function _installShiftListener() {
-  if (_shiftListenerInstalled || typeof window === 'undefined') return;
+  if (_shiftListenerInstalled) return;
   _shiftListenerInstalled = true;
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Shift' && !_cardShiftDown) { _cardShiftDown = true; _broadcastCardShift(); }
@@ -49,13 +49,6 @@ function _installShiftListener() {
 }
 function _broadcastCardShift() {
   for (const c of _liveCards) c._applyShiftFace();
-}
-/** 测试/宿主直调：全局 Shift 态入口（window 监听之外的可控通道）。 */
-export function setCardShiftDown(on) {
-  on = !!on;
-  if (on === _cardShiftDown) return;
-  _cardShiftDown = on;
-  _broadcastCardShift();
 }
 
 export class CardObject extends THREE.Group {
@@ -140,7 +133,7 @@ export class CardObject extends THREE.Group {
     this._setBakedFace(this._bakeFace(data));
   }
 
-  // 纹理与 hit map 成对替换的唯一落点（§4.6 铁律）
+  // 纹理与 hit map 成对替换的唯一落点
   _setBakedFace({ texture, hitRegions, width, height }) {
     const old = this._material.map;
     this._gpu.own(texture, 'face');
@@ -189,7 +182,7 @@ export class CardObject extends THREE.Group {
   /**
    * 牌面状态档：normal | disabled（暂不可发动：去饱和压暗） | highlighted（提暖呼吸）。
    * 实现 = C0 牌面 shader 档（fx/cardBodyFx.js 的 uDim/uHighlight，fx.update 收敛过渡）；
-   * 材质 color 恒白不染（颜色占位方案已于 Phase 3 废弃）。
+   * 材质 color 恒白不染。
    */
   setVisualState(state) {
     this._visualState = state;
@@ -206,7 +199,7 @@ export class CardObject extends THREE.Group {
 
   get hasCondGlow() { return this.fx.hasCondGlow; }
 
-  /** 「将弃」标记（P9 尾弃预告，Three 层特效：红色呼吸描边 + 暗化盖纱）。幂等。 */
+  /** 「将弃」标记（超载尾弃预告，Three 层特效：红色呼吸描边 + 暗化盖纱）。幂等。 */
   setDoomMark(on) { this.fx.setDoomed(on); }
 
   get hasDoomMark() { return this.fx.hasDoomMark; }
@@ -354,7 +347,7 @@ export class CardObject extends THREE.Group {
   }
 }
 
-// 占位烘焙：无 RichTextEngine 时的纯色 1x1 纹理（§8 风险条款允许的 placeholder 链路）
+// 占位烘焙：未注入 bakeFace 时的纯色 1x1 纹理
 function defaultBakeFace() {
   const canvas = { width: 1, height: 1 };
   const texture = new THREE.Texture(canvas);

@@ -27,7 +27,7 @@ export class TargetingArrowObject extends THREE.Group {
       opacity: 0.95,
       depthTest: false,   // UI 覆盖物：不参与深度竞争（viewer 打开时 aiming 不可达，无冲突）
       depthWrite: false,
-      map: makeDotTexture(), // 浏览器：canvas 圆点贴图；node 单测：null（方块占位）
+      map: makeDotTexture(),
     });
     const dotGeo = new THREE.PlaneGeometry(DOT_SIZE, DOT_SIZE);
     this._dots = [];
@@ -125,9 +125,8 @@ function quadPoint(a, c, b, t) {
   };
 }
 
-// 圆点贴图（浏览器 canvas）；node 单测无 document → null（纯色方块占位即可）
+// 圆点贴图（径向渐变软圆点）
 function makeDotTexture() {
-  if (typeof document === 'undefined') return null;
   const size = 64;
   const canvas = document.createElement('canvas');
   canvas.width = size;

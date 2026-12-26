@@ -1,6 +1,11 @@
 import Player from './player.js';
 import { createRng } from './rng.js';
 
+// 灵脉维度 = 可升级的灵脉种类（id 与 player.leino 的键同名）：当前仅火。
+// 体修不是灵脉维度——走隐藏的 player.bodyLevel
+// （进阶事件「跳过」时 +1）；player.leino 的 wood/air/body 三键是旧档占位、恒 0。
+export const LEINO_DIMENSIONS = Object.freeze(['fire']);
+
 // runState：整局（run）寿命。战斗级状态一律不进这里（见 battleState.js）。
 // 结构依据 RUN_DESIGN §6.1；序列化纪律：只存 id 与数字，不挂闭包（§6.4，存档白捡）。
 export function createRunState({ player = null, seed = 1, profile = null } = {}) {
@@ -29,7 +34,7 @@ export function createRunState({ player = null, seed = 1, profile = null } = {})
     result: null,                // 'victory' | 'defeat'（run 终局判定）
     encounter: null,             // 当前层的敌人编成 [defId]（prep 阶段按 seed+floor 确定性生成）
     rewards: null,               // 战后奖励 { money, skillChoices, chosenSkill }（reward 阶段，rewards.js 填充/清空）
-    currentRoom: null,           // 当前奖励房类型（'training'|'slot'|'camp'|'event'）
+    currentRoom: null,           // 当前房间类型（'campTraining'|'shop'|'gurpas'|'event'|'campRest'；房间层取值见 towerLayout.roomOfKind）
     roomData: null,              // 当前奖励房临时数据（如训练抓牌候选；离房时清空）
     roomTable: null,             // 塔楼房间表 [floor→房型]：createRun 按种子一次定死（runFlow.buildRoomTable）
     eventFlags: {},              // 剧情旗标（事件内容用 setFlag 写；故事模式的分支记忆，随存档留存）
@@ -49,14 +54,14 @@ export function createRunState({ player = null, seed = 1, profile = null } = {})
     stats: { kills: {}, goldEarned: 0 }, // 战绩统计（结算屏数据源；写入一律经 run/runStats.js）
     shopPending: null,           // 买到即开的待选 { kind:'pack', packId, choices } | { kind:'relic', rarity, choices }（选完才回房）
     shopAppleBought: false,      // 售货机的苹果全流程仅一件（故事模式）
-    ascensionOffer: null,        // 进阶事件待授予能力候选（§5.3；占位恒为空）
+    ascensionOffer: null,        // 进阶事件待授予能力候选（§5.3）
     commonPity: 0,               // 通用卡注入保底计数（每 N 次开包必出一次）
     player: p,
     remi: {
       level: profile?.remiBaseLevel ?? 1, // 瑞米状态 = 基线(profile) + 局内增量（§6.4）
       fruits: 0,                          // 升级果存量
       drivenOff: false,                   // HP 归零 = 被打跑（§3），营地找回
-      activeSupport: null,                // 当前支援功能（列表待补，§9）
+      activeSupport: null,                // 当前支援功能（列表待补，§8）
       unlockedSupports: [],
     },
     profile: profile ?? null,    // 跨局持久内容（故事模式接缝；肉鸽模式传空）

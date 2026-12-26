@@ -2,7 +2,7 @@
 // 原点=火堆心（y=0 落地）；交叉柴=脚外撇、梢向心上方错开搭拢的斜架柴（余烬倒伏感），
 // 中间压暗炭堆+暗红余烬，一点残焰=单簇双锥（unlit 冷白压暗，同 wallTorch 语言）。
 // 口径约 4.5（M 档）。布光职责：tags 声明 lightSource/fire 即「这里有火」——
-// 不私设 PointLight（CATALOG §6）。变体走 build(opts)：柴数/烬数/残焰有无。
+// 不私设 PointLight。变体走 build(opts)：柴数/烬数/残焰有无。
 
 import * as THREE from 'three';
 import { P, K, shade } from '../kit/index.js';

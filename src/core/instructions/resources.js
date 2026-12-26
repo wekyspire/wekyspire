@@ -4,8 +4,8 @@ import BattleInstruction from '../kernel/BattleInstruction.js';
 // 白名单均为 ['amount']，费用管线 = 对消耗指令的 PRE 订阅。
 
 export class ConsumeManaInstruction extends BattleInstruction {
-  constructor({ amount, sourceSkillId = null }, opts = {}) {
-    super(opts);
+  constructor({ amount, sourceSkillId = null }) {
+    super();
     this.amount = amount;
     this.sourceSkillId = sourceSkillId; // 归属卡（表现层汇聚特效锚定用；纯表现载荷）
   }
@@ -22,8 +22,8 @@ export class ConsumeManaInstruction extends BattleInstruction {
 }
 
 export class GainManaInstruction extends BattleInstruction {
-  constructor({ amount }, opts = {}) {
-    super(opts);
+  constructor({ amount }) {
+    super();
     this.amount = amount;
   }
   get modifiablePayload() { return ['amount']; }
@@ -38,8 +38,8 @@ export class GainManaInstruction extends BattleInstruction {
 }
 
 export class ConsumeActionPointsInstruction extends BattleInstruction {
-  constructor({ amount, sourceSkillId = null }, opts = {}) {
-    super(opts);
+  constructor({ amount, sourceSkillId = null }) {
+    super();
     this.amount = amount;
     this.sourceSkillId = sourceSkillId; // 归属卡（表现层汇聚特效锚定用；纯表现载荷）
   }
@@ -56,8 +56,8 @@ export class ConsumeActionPointsInstruction extends BattleInstruction {
 }
 
 export class GainActionPointsInstruction extends BattleInstruction {
-  constructor({ amount }, opts = {}) {
-    super(opts);
+  constructor({ amount }) {
+    super();
     this.amount = amount;
   }
   get modifiablePayload() { return ['amount']; }

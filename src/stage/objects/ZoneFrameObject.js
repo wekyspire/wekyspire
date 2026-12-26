@@ -18,7 +18,7 @@ const CORNERS = [[-1, 1], [-1, -1], [1, -1], [1, 1]];
 // 单位 L 角码（平面中心 = 内角点，臂朝 +x/-y，臂尖渐隐；共享烘焙）
 let _bracketTex = null;
 function bracketTexture() {
-  if (_bracketTex || typeof document === 'undefined') return _bracketTex;
+  if (_bracketTex) return _bracketTex;
   const W = 64, T = 10, C = W / 2;
   const c = document.createElement('canvas');
   c.width = c.height = W;

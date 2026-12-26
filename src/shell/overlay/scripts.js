@@ -3,7 +3,7 @@
 //   fade（渐黑/渐亮）、wipe（幕间转场）、image（CG 淡入/停留/淡出）、dialogue（点击翻页）、call（瞬时回调）。
 // 复杂 cutscene = 多段组合，例如：
 //   fade to 1 → image CG1 → image CG2 → dialogue → fade to 0
-// 占位最小集：开场 + Boss 战前/战后；正式剧情内容待补（RUN_DESIGN §9）。
+// 占位最小集：开场 + Boss 战前/战后；正式剧情内容待补（RUN_DESIGN「留坑」）。
 
 export const CUTSCENE_SCRIPTS = [
   {

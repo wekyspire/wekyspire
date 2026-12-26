@@ -11,11 +11,11 @@ const DRY = process.argv.includes('--dry');
 const FORCE = process.argv.includes('--force');
 const ONLY = (process.argv.find(a => a.startsWith('--only=')) || '').split('=')[1]?.split(',') || null;
 
-// 风格锚点 = 用户手画控制点（art_src/角色/：沼泽伏击者/腐苔球/嗡嗡虫/骑士_头像）。
+// 风格锚点 = 用户手画控制点（art_src/原画角色概念/：沼泽伏击者/腐苔球/嗡嗡虫；art_src/骑士_头像.png）。
 // 真锚点口径：柔和厚涂但**完成度低**——粗笔触、边缘草莽未收；色彩**灰暗低饱和**
 // （橄榄/棕灰/墨青），主体拆成大块多边形色面（低多边形感），平光无戏剧光影，
 // 唯一高亮是眼睛/舌头这类小点缀；黑背景，主体在画框中占比偏小。
-// 纪律（沿袭遗物 PROMPT_TEMPLATE 实测结论）：完成度的第一驱动是描述里的高频名词，
+// 纪律：完成度的第一驱动是描述里的高频名词，
 // 不是风格措辞——逐怪描述只写「是什么 + 大致轮廓 + 主色/主材质 + 一个点缀」，
 // 禁写纹理/裂纹/斑点/笔触这类诱发逐一刻画的名词。
 const STYLE = 'rough gouache sketch, soft thick paint, low completion, muted desaturated dark colors, large flat polygonal facet color planes, matte flat lighting, coarse visible brush strokes, simplified geometric shapes, minimal detail, dark moody palette, full body visible from head to tail, strict side view, facing left, plain pure white background, no shadow, single subject filling the frame, stylized game creature art, unfinished sketchy edges, primitive naive folk painting, blunt clumsy shapes, dull matte surfaces, nothing else in frame';
@@ -37,7 +37,7 @@ const ENEMIES = [
   { id: 'carrionBeetle', prompt: 'a round dark brown beetle, oily sheen, small black eyes' },
   { id: 'diggerMole', prompt: 'a dark brown mole with big gray front claws, pointed snout, small black eyes' },
   { id: 'staticPuff', prompt: 'a pale yellow fluffy ball, blue sparks, small black eyes' },
-  // ==== 第一章补缺：根须家族 + 11 层 Boss 池（立绘要点 P0/P1）====
+  // ==== 第一章补缺：根须家族 + 11 层 Boss 池 ====
   { id: 'rottenRoot', prompt: 'a clump of dark brown tangled roots twisted upright into a rough bush shape, a plant not an animal, no creature anatomy, no legs, no fur, pale green sprout tips on a few ends, one small dull eye' },
   { id: 'rottenTreeHeart', prompt: 'a stout rotten tree stump creature, dark brown-black bark, pale flat cut cross-section on top showing growth rings, one dim warm glow in a crack, one small dull eye' },
   { id: 'youngRakshasa', prompt: 'a young demon imp standing on two legs, round chubby dark purple-red body, two tiny horns, small claws, angry red eyes, short stubby tail' },
@@ -70,7 +70,7 @@ const ENEMIES = [
   // 章2 精英
   { id: 'demolitions', prompt: 'a bulky demolition expert in a dark leather apron, bandolier of round black bombs, one lit fuse' },
   { id: 'hunter', prompt: 'a lean hunter mystic in a charcoal long coat, holding a slender long-barreled rifle with a small scope, pale blue dot eyes' },
-  // ==== 第二章补缺：22 层南孚宫 Boss 池（立绘要点 P1）====
+  // ==== 第二章补缺：22 层南孚宫 Boss 池 ====
   { id: 'knightCommander', prompt: 'a tall palace commander in full plate armor, pale white armor with dull gold trim painted in flat matte slabs, blunt clumsy shapes, round helmet with one tall red feather plume, the pointing gauntlet gripping the long sword with its blade fully extended horizontally forward, the whole blade visible from guard to tip, the other hand empty resting on the waist, upright commanding stance, standing on nothing, feet ending on clean pure white background, absolutely no ground shadow, no reflection, no dagger, no short blade' },
   { id: 'courtSquire', prompt: 'a small court attendant standing at attention, light white armor with blue trim, short sword at the side, a plain blue tabard on the chest, small round helmet' },
   { id: 'candleWarden', prompt: 'a warden in a hooded wax-yellow robe with long drips down the front, face fully hidden in hood shadow, holding a small brass candelabra with three lit candles, a tall grandfather clock standing right beside the figure with its round pendulum clearly visible, warm dim candle glow, standing on nothing, feet ending on clean pure white background, absolutely no ground shadow' },
@@ -78,10 +78,10 @@ const ENEMIES = [
 ];
 
 async function queuePrompt(promptText, seed) {
-  // 从 qwen21_t2i.json 子图展开的原子节点流（API 格式）
+  // ComfyUI API 格式的原子节点流
   const workflow = {
     // 模型加载（显存账本）：fp8 TE 文件载入后仍按 bf16 常驻 16.7G（fp8 只是磁盘省）——
-    // TE 挤上 GPU 会把 VAE 解码逼成逐层换页（采样 30s、解码 8 分钟的病灶）。因此 TE 挂
+    // TE 挤上 GPU 会把 VAE 解码逼成逐层换页（采样 30s、解码 8 分钟）。因此 TE 挂
     // CPU（编码慢一点），UNet fp8 运行时量化常驻 ~7G，VAE 全速解码。
     '451': { class_type: 'UNETLoader', inputs: { unet_name: 'qwen_image_2.1_bf16.safetensors', weight_dtype: 'fp8_e4m3fn' } },
     '453': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen3vl_8b_fp8.safetensors', type: 'qwen_image', device: 'cpu' } },

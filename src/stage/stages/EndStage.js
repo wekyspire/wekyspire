@@ -1,5 +1,5 @@
 // EndStage：终局结算舞台（Three 层，与塔楼/战斗/房间并列的第四舞台）。
-// 由 runController 在 gameStage='end' 时经幕间黑幕切入（取代旧 Vue EndPanel 弹窗）——
+// 由 runController 在 gameStage='end' 时经幕间黑幕切入——
 // 结算数据（击杀/金币/卡组/遗物）在 core 落成 run.stats 与 run 字段，Shell 装配成
 // **视图对象**（纯数据）注入，本舞台不反查 core 注册表。
 //
@@ -15,7 +15,6 @@ import { Picker } from '../picker/Picker.js';
 import { sharedRelicArtCache } from '../art/relicArt.js';
 import { scheduleGpuDestroy } from '../gpuResources.js';
 
-const PX_PER_WU = 10; // 与 TextBlockObject 同约定（10 逻辑像素 = 1 世界单位）
 const KILLS_SHOW_MAX = 8;   // 讨伐清单至多逐条列 8 种，余者并入「另 K 种」
 const RELIC_ICON_WU = 5.2;  // 遗物图标边长（世界单位）
 const RELIC_ICON_MAX = 10;
@@ -23,17 +22,14 @@ const RELIC_ICON_MAX = 10;
 export class EndStage {
   /**
    * @param {object} options
-   *   stageManager / bus：输入通道（attachInput 注入）
    *   view: { result:'victory'|'defeat', floor, totalFloors, kills:[{name,count}],
    *          deckCount, goldEarned, relics:[{id,name}], title, subtitle }
    *   onAction(action)：按钮语义出口（'restart'）
    */
-  constructor({ stageManager = null, bus = null, view = {}, onAction = null } = {}) {
+  constructor({ view, onAction }) {
     this.name = 'end';
     this.scene = new THREE.Scene();      // 世界层留空（结算内容全在 UI 正交层）
     this.uiScene = new THREE.Scene();
-    this._sm = stageManager;
-    this._bus = bus;
     this._view = view;
     this._onAction = onAction;
     this._picker = null;
@@ -175,7 +171,7 @@ export class EndStage {
     }
 
     // 再来一局
-    const btn = new ButtonObject({ id: 'end:restart', width: 260, height: 62, fontPx: 20 });
+    const btn = new ButtonObject({ id: 'end:restart', width: 260, height: 62 });
     btn.setData({ label: '再来一局' });
     btn.placeCenter(0, Math.max(y - 2.0, -46));
     btn.position.z = 1;
@@ -206,10 +202,9 @@ export class EndStage {
 
   // ---- 输入（仅此一颗按钮；Picker 契约与 MapStage 同构）----
 
-  attachInput({ stageManager, bus } = {}) {
-    this._picker = stageManager ? new Picker({ stageManager, bus }) : null;
-    this._sm = stageManager ?? this._sm;
-    if (this._picker && this._button) this._picker.addPickable('end:restart', this._button, { kind: 'button', space: 'ui' });
+  attachInput({ stageManager, bus }) {
+    this._picker = new Picker({ stageManager, bus });
+    if (this._button) this._picker.addPickable('end:restart', this._button, { kind: 'button', space: 'ui' });
   }
 
   detachInput() {

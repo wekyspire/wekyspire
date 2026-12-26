@@ -48,7 +48,7 @@
 - `screenToWorld(px, py, planeZ, cam?)` = 射线与 z 平面求交（任意相机姿态通用）；
   `worldToScreen(..., cam?)` 为其逆（测试基建用它，**禁止线性近似**；测试 helper 须按
   对象所在 pass 选相机——battleStage.test.js 的 `toScreen`/`toScreenUI` 二分）。
-- **单位立牌形（圆柱）billboard**：standee/hpBar/fxAnchor 挂 billboard 子组，
+- **单位立牌形（圆柱）billboard**：standee/hpBar 挂 billboard 子组，
   `faceCamera(camDir)` 逐帧 yaw 转向相机——斜视下立牌不转正会被
   透视压斜；**立面保持垂直地面，不做 pitch**（球面 billboard 的后仰像纸片倒下，已弃，
   用户定）；阴影/目标金环平贴地板不参与。
@@ -105,8 +105,7 @@
   **只 EMA 光项不 EMA 场景色**（全场 EMA 会让火焰/呼吸/卡牌动画拖影），
   首帧/resize 后 emaAlpha=1 直接定植避免从黑收敛；composite pass 场景色+EMA 光量输出。
   光柱被窗洞/柱列真实切碎，jitter 条纹被时间域抹平。
-  管线：BattleStage 在 renderer 支持 RT 时创建 composer，StageManager tick 走
-  `composeScene` 钩子、resize 走 `composeResize`（假 renderer 自动回退直接渲染）。
+  管线：BattleStage 创建 composer，StageManager tick 走 `composeScene` 钩子、resize 走 `composeResize`。
   **调试实录（全是坑）**：a) three r185 PCF 阴影深度在 `shadow.map.depthTexture`
   （UnsignedIntType + compareFunction），**color 纹理是未用的垃圾**——别采 .texture；
   b) 合成 shader 绕过 three 的线性→sRGB 输出链路，**RT 线性色必须手动 pow(1/2.2)**，
@@ -118,7 +117,8 @@
   全透明像素写假深度，体积光被矩形截断）；g) 调试工具：composer `_uniforms` 实时改
   density/lightColor/maxDist/nearZ、红色可视化（lightColor=(1,0,0) 看光束 sculpt）、
   density=0 隔离基线、冻结 tick 后 castShadow 开关差分。
-- **dungeon3D.js 其余**：水平地板（z **-80**..+95，左端止于左墙；前后排布局拉长）+
+- **手工大厅基线（原 dungeon3D.js，已由房型配方层 `scenes/rooms/` 取代，场景入口只剩
+  `getScene('pcg:<配方 id>')`）**：水平地板（z **-80**..+95，左端止于左墙；前后排布局拉长）+
   错位石板×13 + 裂板一对；扶壁×3 不对称；吊灯偏心（(-6,20,-32)，铁环+冷白烛焰）；
   **柱列不对称**：左列四根完好高低错落，右列完好微倾 + 深远柱×2、中柱断裂
   （残桩+斜茬顶+倒柱段+柱帽残块+小碎块簇）+ 断楣两段；碎石散点 + 墙脚碎石堆×3；
@@ -193,8 +193,7 @@ UnitObject
 ├─ hpBar       立牌下方：底槽 + 填充条 + 数字文本（"20/60"，对齐手绘稿）
 │   ├─ shieldGroup 护盾层（shield>0 可见）：蓝色保护框（微蓝背板+四细条）包裹血条
 │   │  + 左侧盾徽数值 chip（canvas 程序化盾形图标 + 数值文本）
-│   └─ fxRows  血条上方左对齐效果行（icon + 特征色名称 + 层数，详见效果行契约）
-└─ fxAnchor    头侧效果图标锚点（留位；当前效果呈现走 fxRows）
+└─ fxRows  血条上方左对齐效果行（icon + 特征色名称 + 层数，详见效果行契约）
 ```
 
 **效果行契约**（2026-08-02，用户定）：

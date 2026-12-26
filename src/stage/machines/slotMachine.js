@@ -141,7 +141,7 @@ export function createSlotMachine(ctx) {
    * 恶魔 roll 的选择：**轮盘本身就是选项**。
    * 三根转轮各认一个词条——"轮盘转出来的东西就是诅咒本身"，所以悬停转轮弹该词条的 tooltip、
    * 点转轮即承受。取景用 `ctx.focusMachine('slot')` 的怼脸机位（slotSubject 已框住转轮窗），
-   * 不再另拉一次相机。
+   * 不另拉相机。
    */
   function _armDemonChoice(d) {
     const machine = ctx.entryOf('slot');
@@ -248,9 +248,9 @@ export function createSlotMachine(ctx) {
   }
 
   /**
-   * 机器前"摆一排 billboard"的取景处方（安慰奖两件 / 恶魔词条三张共用）：
+   * 机器前摆一排 billboard 的取景处方（安慰奖两件）：
    * @returns { spot, dist, fwd } spot = 卡片组的中心落点（机器腰高、身前 6.5），
-   *   dist = 相机距离（**按卡片组总宽反解**：三张一排比两张宽，不按宽度退远会切边），
+   *   dist = 相机距离（**按卡片组总宽反解**，不按宽度退远会切边），
    *   fwd = 机器朝向（相机沿它后退）。
    */
   function _billboardStage(machine, totalW) {
@@ -294,7 +294,7 @@ export function createSlotMachine(ctx) {
     // 怼脸处方：主体（转轮窗 + 拉杆 + 下半身的投料口/计数器）占屏 0.88，底边抬到 0.26
     // ——窗口顶到上缘、操作区露在操纵条之上（操纵条占屏幕下沿 ~25%）
     focusOf: () => ({ fracH: 0.88, bottom: 0.26, pad: 0.92, subject: slotSubject }),
-    panel: (name, snap) => buildSlotPanel(snap, { sceneChoice: true }),
+    panel: (name, snap) => buildSlotPanel(snap),
 
     /** 老虎机正面的**投料口/计数器**热区（rig 给的可点件）：点它就是"粉碎物品"入口；
      *  **拉杆**热区：点 = 拉一次（同面板「拉杆」按钮，走同一条 spin 意图）。 */
@@ -377,7 +377,7 @@ export function createSlotMachine(ctx) {
      *  免得暗示出不存在的能力）。 */
     hover(hit) {
       const rig = ctx.rigs().get('slot');
-      const crusherHot = !!hit?.id?.startsWith?.('room:crusher:') && !!rig?.devourReady?.();
+      const crusherHot = !!hit?.id?.startsWith('room:crusher:') && !!rig?.devourReady?.();
       rig?.setCrusherHover?.(crusherHot);
       const s = ctx.snap()?.slot ?? {};
       const leverOk = hit?.id === 'room:lever'

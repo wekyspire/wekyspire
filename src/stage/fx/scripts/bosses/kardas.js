@@ -174,7 +174,7 @@ async function kardasP2({ ctx, args, cast, particles, shake, vignette, camera, r
   });
   unit.resetPose?.();
 
-  // —— 三道天雷劈体：每道一记硬直（scale 抖动由姿态通道表达）+ 白闪 + 震屏 ——
+  // —— 三道天雷劈体：每道一记白闪 + 震屏 + 常驻雷暴脉冲 ——
   for (let i = 0; i < 3; i++) {
     skyBolt(ctx, deps, {
       at: chest, height: H * (5.2 + i * 0.5), ms: 200, energy: 1.45, spread: H * 0.4,
@@ -472,7 +472,7 @@ export function registerKardasScripts(register) {
   register('bosses/kardasP2', kardasP2);
   registerEnemyHitBeat('kardas', kardasHitBeat);
   registerEnemyAct('kardas', kardasAct);
-  // 常驻雷暴导演：rage 层数 → 活弧数/重抽率/亮度；P2 起 0.3 地板（觉醒后永远带电）
+  // 常驻雷暴导演：rage 层数 → 活弧数/重抽率/亮度；P2 起 0.5 地板（觉醒后永远带电）
   registerBossStateFx('kardas', (obj, unitProj, ctx) => {
     if (unitProj.isDead) return;
     const rage = unitProj.effects?.find((e) => e.effectId === 'rage')?.stacks ?? 0;

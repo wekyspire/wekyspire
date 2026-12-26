@@ -1,8 +1,8 @@
-// Picker（§4.7）：raycast 拾取 + hit map 二级查询 + hover 事件。
+// Picker：raycast 拾取 + hit map 二级查询 + hover 事件。
 // 优先级铁律：token 热区 > 整卡 > 场景按钮 > 背景。
 // token 热区 = 任意对象挂 userData.token（{ type, payload, rect 不要求 }，与卡面
 // hitRegion 同构）——单位效果行/意图条等场景侧热区都走这个通用挂钩。
-// 命中链可见性守卫：three 的 raycast 不检查 visible（r185 实测隐藏面片照常
+// 命中链可见性守卫：three 的 raycast 不检查 visible（隐藏面片照常
 // 命中），统一在拾取层向上遍历——隐藏对象（死亡收殓的血条行、空意图条）不可
 // 命中，token 源不必各自「隐藏时摘 userData」。
 // 命中 token 热区 → 发 tooltip:*（Shell 消费）；卡面 token（富文本/S 标）同时
@@ -71,12 +71,24 @@ export class Picker {
     for (const space of ['ui', 'world']) {
       const camera = space === 'ui' ? this._sm.uiCamera : this._sm.camera;
       const entries = [...this._pickables.entries()]
-        .filter(([id, p]) => (p.space ?? 'world') === space
+        .filter(([id, p]) => p.space === space
           && (!kinds || kinds.includes(p.kind)) && !excludeIds?.includes(id));
       if (!camera || !entries.length) continue;
       camera.updateMatrixWorld(); // 相机不在场景图内，matrixWorld 需手动刷新
       this._raycaster.setFromCamera(ndc, camera);
       const hits = this._raycaster.intersectObjects(entries.map(([, p]) => p.object3D), true);
+      // 单位状态条关了深度测试，视觉上盖在立牌和护盾球前。悬浮时也按绘制顺序
+      // 先找可见的状态热区，否则透明盾壳会吞掉身后的血条、守势和效果提示。
+      if (space === 'world' && (!kinds || kinds.includes('token'))) {
+        let top = null;
+        for (const { object } of hits) {
+          if (!object.userData?.token || object.material?.depthTest !== false
+            || (top && object.renderOrder <= top.order) || !visibleUp(object)) continue;
+          const owner = this._findPickable(object);
+          if (owner?.entry.kind === 'unit') top = { id: owner.id, order: object.renderOrder, region: object.userData.token };
+        }
+        if (top) return { kind: 'token', id: top.id, region: top.region };
+      }
       for (const hit of hits) {
         if (!visibleUp(hit.object)) continue; // 隐藏对象不可命中（幽灵 token 统一防线）
         const owner = this._findPickable(hit.object);
@@ -89,8 +101,7 @@ export class Picker {
           return { kind: 'token', id: owner.id, region: tokenRegion };
         }
         // 整卡命中后做 hit map 二级查询：凡注册时带 cardObject 的 pickable 都查
-        //（战斗手牌 kind:'card' 与全屏选卡候选 kind:'button' 同一条路——此前只认
-        // kind 'card'，选卡界面的卡面 named/effect 热区整类静默失效）
+        //（战斗手牌 kind:'card' 与全屏选卡候选 kind:'button' 同一条路，不按 kind 过滤）
         if (owner.entry.cardObject && hit.uv) {
           const region = owner.entry.cardObject.hitTestUV({ u: hit.uv.x, v: hit.uv.y });
           if (region) return { kind: 'token', id: owner.id, region };

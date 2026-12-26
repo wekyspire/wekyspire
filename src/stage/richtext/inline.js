@@ -19,55 +19,45 @@ import { effectLook, namedLook, cardLook } from './appearance.js';
 
 /**
  * @param {string} text markup 文本
- * @param {object} options
- *   colorTable: 颜色名 → css 颜色
- *   defaultColor: 纯文本段颜色（缺省 null = 交给宿主 CSS 继承）
- *   resolveEffect / resolveNamed / resolveCard: 覆盖外观解析（缺省走 appearance.js）
  * @returns {Array<{ type:'text', text:string, color:string|null }
  *               | { type:'effect'|'named'|'card', label:string, color:string|null,
  *                   icon:string|null, glyph:string|null }>}
  *   `label` 是显示文本（卡引用 = 卡定义名），`icon`/`glyph` 是可选的行内图标
- *   （效果 emoji / 卡牌系列字形）。
+ *   （效果 emoji / 卡牌系列字形）；`color` 为 null = 交给宿主 CSS 继承。
  */
-export function inlineSegments(text, options = {}) {
-  const colorTable = options.colorTable ?? DEFAULT_COLOR_TABLE;
-  const defaultColor = options.defaultColor ?? null;
-  const resolveEffect = options.resolveEffect ?? effectLook;
-  const resolveNamed = options.resolveNamed ?? namedLook;
-  const resolveCard = options.resolveCard ?? cardLook;
-
+export function inlineSegments(text) {
   const out = [];
   for (const token of parseRichText(text)) {
     switch (token.type) {
       case 'text':
-        out.push({ type: 'text', text: token.content, color: defaultColor });
+        out.push({ type: 'text', text: token.content, color: null });
         break;
       case 'color':
-        out.push({ type: 'text', text: token.content, color: colorTable[token.color] ?? defaultColor });
+        out.push({ type: 'text', text: token.content, color: DEFAULT_COLOR_TABLE[token.color] ?? null });
         break;
       case 'effect': {
-        const look = resolveEffect(token.effectName) ?? {};
+        const look = effectLook(token.effectName) ?? {};
         out.push({
           type: 'effect', label: token.effectName,
-          color: tokenColor(look, colorTable) ?? defaultColor,
+          color: tokenColor(look, DEFAULT_COLOR_TABLE),
           icon: look.icon ?? null, glyph: null,
         });
         break;
       }
       case 'named': {
-        const look = resolveNamed(token.content) ?? {};
+        const look = namedLook(token.content) ?? {};
         out.push({
           type: 'named', label: token.content,
-          color: tokenColor(look, colorTable) ?? defaultColor,
+          color: tokenColor(look, DEFAULT_COLOR_TABLE),
           icon: null, glyph: null,
         });
         break;
       }
       case 'card': {
-        const look = resolveCard(token.cardId) ?? {};
+        const look = cardLook(token.cardId) ?? {};
         out.push({
           type: 'card', label: look.name ?? token.cardId,
-          color: tokenColor(look, colorTable) ?? defaultColor,
+          color: tokenColor(look, DEFAULT_COLOR_TABLE),
           icon: null, glyph: look.glyph ?? null,
         });
         break;

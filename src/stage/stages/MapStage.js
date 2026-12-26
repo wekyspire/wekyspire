@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import gsap from 'gsap';
-import { isBossFloor } from '../../core/run/runFlow.js';
 
 const _v3 = new THREE.Vector3();   // 装卸区坐标换算的复用向量（免逐帧分配）
 import { PlayerStatusObject, PLAYER_STATUS_POS } from '../objects/PlayerStatusObject.js';
@@ -11,11 +10,9 @@ import { TowerRulerObject } from '../objects/TowerRulerObject.js';
 import { FloorPreviewObject } from '../objects/FloorPreviewObject.js';
 import { FloorChromeObject } from '../objects/FloorChromeObject.js';
 import { createParticlePool } from '../fx/gpu/particlePool.js';
-import { releaseGpuResource, scheduleGpuDestroy } from '../gpuResources.js';
+import { disposeObject3DResources, releaseGpuResource, scheduleGpuDestroy } from '../gpuResources.js';
 import { ZoneFrameObject } from '../objects/ZoneFrameObject.js';
-import { UI_CAMERA_LOOK_AT_Y } from '../StageManager.js';
-import { PanelObject, PANEL_ABOVE_Z } from '../objects/PanelObject.js';
-import { SlotRollObject } from '../objects/SlotRollObject.js';
+import { PanelObject } from '../objects/PanelObject.js';
 import { BubbleLayer } from '../objects/BubbleLayer.js';
 import { PANEL_BUILDERS } from '../panels/index.js';
 import { createStagePickerKit } from '../stagePickerKit.js';
@@ -33,22 +30,23 @@ import { EventNames } from '../../bridge/events.js';
 
 // 快照 kind → builder/形态 的共享表在 panels/index.js（战斗层战后奖励面板共用同一份）
 
-// 战前准备/地图舞台：大雪荒原 + 孤立塔楼（观感重做，替占位夜空+色块塔）。
+// 战前准备/地图舞台：大雪荒原 + 孤立塔楼。
 // 塔身 = billboard 纸片塔——每层一张模块贴片（assets/tower/，全部楼层同一模块直
 // 到后续章节素材落位）。塔是世界固定的（塔基轻吻雪面，锚 TOWER_BASE_Y）；相机随层沿
-// 塔身爬升表达「到层」（arriveFloor 上升动画，替旧「当前层高亮
-// 长出」），爬升时雪盒/填充光同步跟随。贴图缺席（headless/加载中）退化为色块层。
+// 塔身爬升表达「到层」（arriveFloor 上升动画），爬升时雪盒/填充光同步跟随。贴图缺席
+// （加载中）退化为色块层。
 // 雪原/天空/雾/雪花在 scenes/towerWilderness.js（环境件），本舞台只持塔身
-// （setFloor/arriveFloor 接口不变）。
+// （对外接口 setFloor/arriveFloor）。
 // uiScene pass 绘左下角玩家状态栏（与战斗内 PlayerStatusObject 同物同位）。
 const FLOOR_GAP = 7;            // 层间纵向间距（世界单位）= 模块贴片高
 const MODULE_ASPECT = 2048 / 1199;  // 模块素材宽高比（层宽 = FLOOR_GAP × 此值）
+const INITIAL_TOTAL_FLOORS = 65; // 构造首拍铺塔身的层数（宿主 setFloor 按 run 塔高覆写）
 // 塔世界位 TOWER_X/Z/BASE_Y 在 scenes/towerWilderness.js（塔环境共享锚点，本舞台 import 取用）
 const TOWER_MODULE = '第一章_基础';  // 全楼层共用的模块（后续按章换）
 // 鼠标视差：相机随鼠标绝对位置轻微平移——**二阶弹簧阻尼平滑**
-// （：保留动量，一阶指数趋近太"黏"）。刚度/阻尼/幅度都是调参位：塔距相机 30、
+// （保留动量，一阶指数趋近太"黏"）。刚度/阻尼/幅度都是调参位：塔距相机 30、
 // 画面高 ~25 世界单位，1 单位平移 ≈ 画面 4%。ζ≈0.92 略欠阻尼，带一点惯性尾。
-export const MOUSE_SWAY = { unitsX: 0.8, unitsY: 0.48, stiffness: 5, damping: 4.1, maxDt: 0.1 };
+const MOUSE_SWAY = { unitsX: 0.8, unitsY: 0.48, stiffness: 5, damping: 4.1, maxDt: 0.1 };
 // 视差落相机的复用临时向量（tick 单协程，无重入）
 const _swayDir = new THREE.Vector3();
 const _swayRight = new THREE.Vector3();
@@ -58,13 +56,7 @@ const _swayLook = new THREE.Vector3();
 const _swayWorldUp = new THREE.Vector3(0, 1, 0);
 
 export class MapStage {
-  /**
-   * @param {object} options
-   *   totalFloors: 塔高（缺省 44）
-   *   bakeLabel: 文本烘焙（缺省浏览器用 renderRichTextBlock，node 退化为 1x1 占位）
-   *   unitArt: 立牌/图标美术缓存（缺省浏览器用 sharedUnitArtCache，node 为 null）
-   */
-  constructor({ totalFloors = 65, bakeLabel = null, unitArt = null, towerArt = null } = {}) {
+  constructor() {
     this.name = 'map';
     this.scene = new THREE.Scene();
     this.uiScene = new THREE.Scene(); // UI pass：玩家状态栏（StageManager 清深度后二次渲染）
@@ -89,17 +81,17 @@ export class MapStage {
       this._wilderness?.clouds?.composeFrame({ renderer, scene, camera });
     };
     // 逻辑机位（视差的基座）：锚点摆位与爬升 tween 只写它，tick 统一把「机位 +
-    // 鼠标视差偏移」落到共享相机（onEnter 设/onExit 还协议不变）
+    // 鼠标视差偏移」落到共享相机（onEnter 设、onExit 还）
     this._basePose = null;
     this._mouseTarget = { x: 0, y: 0 };  // 鼠标归一化目标 [-1,1]（x 右、y 上）
     this._mouseSway = { x: 0, y: 0 };    // 二阶平滑：视差位置（弹簧位移）
     this._mouseSwayVel = { x: 0, y: 0 }; // 二阶平滑：视差速度（保留的动量）
-    // 塔楼模块贴图缓存（node/headless 为 null → 层块退化色块；浏览器共享单例，
-    // 预载门 warm 过则首拍同步命中）
-    this._towerArt = towerArt ?? ((typeof document !== 'undefined') ? sharedTowerArtCache : null);
+    // 塔楼模块贴图缓存（应用级共享单例；预载门 warm 过则首拍同步命中，
+    // 未命中时层块退化色块，到图后重建）
+    this._towerArt = sharedTowerArtCache;
     this._towerTexture = this._loadTowerTexture();
     // 模块贴图晚到（首拍未命中）→ 重取并重建塔身挂图（重取即同步命中）
-    this._unsubTowerArt = this._towerArt?.addOnLoad(() => {
+    this._unsubTowerArt = this._towerArt.addOnLoad(() => {
       if (this._towerTexture) return;
       this._towerTexture = this._loadTowerTexture();
       if (this._towerTexture && this._floorState) {
@@ -110,19 +102,17 @@ export class MapStage {
     // ---- 玩家状态栏（与战斗内共享 PlayerStatusObject，同位同尺寸）----
     // 头像素材走应用级共享立牌缓存（与 BattleStage 同一份，互为预热）；
     // 必须先取缓存再构造状态栏——构造时即按缓存现状挂水晶/金币美术并订阅 onLoad
-    this._unitArt = unitArt ?? ((typeof document !== 'undefined') ? sharedUnitArtCache : null);
-    this._bakeLabel = bakeLabel || defaultBakeLabel();
+    this._unitArt = sharedUnitArtCache;
+    this._bakeLabel = makeBakeLabel();
     // 面板内卡面走与战场同一份烘焙（卡图/系列装饰/魏启水晶素材同源，所见即所得）
-    this._bakeFace = (typeof document !== 'undefined')
-      ? makeCardFaceBaker({ cardArt: sharedCardArtCache, unitArt: this._unitArt })
-      : null;
-    this._statusBar = new PlayerStatusObject({ bakeLabel: this._bakeLabel, unitArt: this._unitArt });
+    this._bakeFace = makeCardFaceBaker({ cardArt: sharedCardArtCache, unitArt: this._unitArt });
+    this._statusBar = new PlayerStatusObject({ unitArt: this._unitArt });
     this._statusBar.position.set(PLAYER_STATUS_POS.x, PLAYER_STATUS_POS.y, PLAYER_STATUS_POS.z);
     this.uiScene.add(this._statusBar);
     // 顶端居中资源行（金币数值 + 遗物槽；与战斗内同物同位）
     this._topBar = new TopResourceBarObject({ bakeLabel: this._bakeLabel });
     this.uiScene.add(this._topBar);
-    this._unsubArt = this._unitArt?.addOnLoad(() => {
+    this._unsubArt = this._unitArt.addOnLoad(() => {
       this._applyAvatar();
       // 水晶/金币的晚到补挂由 PlayerStatusObject 自身的 onLoad 订阅负责（unitArt 已注入）
     });
@@ -135,7 +125,6 @@ export class MapStage {
     this._loadout = null;  // 面板里的遗物装卸区（prep custom widget；每次重绘后重接）
     this._panelUi = null;  // 面板本地交互态（勾选缓冲等；换面板即清空）
     this._snap = null;     // 当前面板快照（本地重绘用）
-    this._slotRoll = null;  // 老虎机转轮演出对象（playSlotSpin 惰性创建）
     // 全屏选卡/选遗物界面 + 获得物特写：三舞台共用套件（stagePickerKit.js）。
     // bus 传 getter：总线在 attachInput 里才注入，而界面是惰性创建的——传快照值会让
     // 之后创建的界面永远拿不到 tooltip 出口。
@@ -159,7 +148,7 @@ export class MapStage {
     this.uiScene.add(this._deckChip);
     // ---- 战前准备阶段 chrome（仅 prep 可见；详见 _syncPrepChrome）----
     // 槽位条：顶部资源行右随从头（粗粝加载条风味）；刻度尺：塔左缘本章楼层条（逐帧锚定）。
-    this._slotMeter = new RelicSlotMeterObject({ bakeText: null });
+    this._slotMeter = new RelicSlotMeterObject();
     this._slotMeter.visible = false;
     this.uiScene.add(this._slotMeter);
     this._ruler = new TowerRulerObject();
@@ -193,20 +182,19 @@ export class MapStage {
     this.uiScene.add(this._frameSrc, this._frameDst);
     this._relicFlights = new Set();
     this._sm = null;         // StageManager（attachInput 注入：世界→UI 空间换算用）
-    // fx 门面地基（Phase 4）：塔楼目前无可寻址道具，cast 留空表——
+    // fx 门面地基：塔楼目前无可寻址道具，cast 留空表——
     // cutscene 'fx' step 在塔楼层只应做运镜/等待类演出（camera 可用）
     this._cast = new Cast();
     this._fxScripts = new Set(); // 在途剧本协程（dispose 统一 kill）
     this._fxDisposeHooks = new Set(); // 舞台寿命钩子（剧本常驻效果收尾，dispose 统一回调）
-    // 世界 GPU 粒子池（楼层通过演出的灰；与 BattleStage 同例懒建于 onEnter——
-    // 构造时还没拿到 stageManager._renderer）。非 WebGPU 后端恒 null，演出静默降级
+    // 世界 GPU 粒子池（楼层通过演出的灰；懒建于 onEnter——构造时还没拿到 stageManager._renderer）
     this._fxPool = null;
     this._bus = null;       // 事件总线（选卡界面发 tooltip 用）
     this._onIntent = null; // 面板点击上行出口（setPanelIntentHandler 注入）
     this._runSequencer = null;  // run 级动画队列（runController 后置注入：得卡演出指令化）
     this._grantBusy = false;    // 「择卡得卡」演出进行中：吞掉面板动作（见 _onPanelAction）
     this._downHit = null;  // 按压命中（抬起时配对，防"按下 A 抬起 B"误触发）
-    this.setFloor(1, totalFloors);
+    this.setFloor(1, INITIAL_TOTAL_FLOORS);
   }
 
   get statusBar() { return this._statusBar; }
@@ -529,25 +517,8 @@ export class MapStage {
     this._slotMeter.position.set(r.x1 + 1.6 + 6.5, (r.y0 + r.y1) / 2, 8);
   }
 
-  // ---- 老虎机转轮（降级宿主实现）----
-  // 编排器直调（runMachines 转轮指令 → panelStage().playSlotSpin），播完回执 sequencer；
-  // 不再从快照 diff spinning（快照只带「转动中」布尔做置灰，播放进度留 Stage）。
-  playSlotSpin(spin, onDone) {
-    if (!this._slotRoll) {
-      this._slotRoll = new SlotRollObject({ bakeText: this._bakeLabel });
-      // 必须挂在 PANEL_ABOVE_Z 之上：老虎机是模态面板，转轮低于面板背板就会被挡住
-      this._slotRoll.position.set(0, UI_CAMERA_LOOK_AT_Y - 18, PANEL_ABOVE_Z);
-      this.uiScene.add(this._slotRoll);
-    }
-    this._slotRoll.play(() => {
-      this._slotRoll.reset();   // 结果揭示后收起（下一次 spin 会重新 play）
-      onDone();
-    });
-    return true;
-  }
-
   // 卡图异步到图后重烘面板内卡面（与战场 addOnLoad 重烘同语言）；无面板/无卡时不订阅。
-  // 重烘范围含全屏选卡界面（候选卡无战斗预热，首拍常为占位——空白卡事故同源）
+  // 重烘范围含全屏选卡界面（候选卡无战斗预热，首拍常为占位）
   _syncCardArtSub() {
     const need = !!this._panel?.ownsCardArtWait || !!this._pickerKit?.cardPicker?.opened;
     if (need && !this._unsubCardArt) {
@@ -617,16 +588,6 @@ export class MapStage {
 
   get picker() { return this._picker; }
 
-  /**
-   * 某个按钮的动作记录（{ action, enabled }）。先查休息面板、再查选卡界面
-   * （两者各有自己的按钮表）；都没有则返回空记录。供契约测试断言。
-   */
-  _buttonActionsOf(pickId) {
-    return this._panel?._buttonActions?.get(pickId)
-      ?? this._pickerKit.buttonActionsOf(pickId)
-      ?? { action: null, enabled: false };
-  }
-
   /** 指针移动：hover 拾取（Picker 内部发 tooltip:*）+ 面板悬浮态。 */
   handlePointerMove(x, y) {
     this._lastPointer = { x, y };   // 滚轮门控要知道指针悬在哪（App 只转 deltaY）
@@ -645,7 +606,7 @@ export class MapStage {
     if (this._loadout?.wantsPointer()) { this._ruler.setPointer(null); this._loadout.onMove(x, y); return; }
     if (!this._picker) return;
     this.uiScene.updateMatrixWorld(true);
-    this.scene.updateMatrixWorld(true);   // 敌人预告已迁入世界场景（billboard 拾取要世界矩阵）
+    this.scene.updateMatrixWorld(true);   // 敌人预告在世界场景（billboard 拾取要世界矩阵）
     const hit = this._picker.hover(x, y);
     this._deckChip.setHovered(isDeckChipHit(hit)); // chip 在模态层之上：路由前先同步
     this._ruler.setHover(TowerRulerObject.floorOfPickId(hit?.id));
@@ -780,9 +741,9 @@ export class MapStage {
   _applyAvatar() {
     // 骑士徽章头像与战斗内同源（knight_avatar.png，近方肖像整图入圆）；
     // 瑞米专用圆像同源补挂（remi_avatar.png，素材已预翻转）
-    const img = this._unitArt?.getFile('knight_avatar.png');
+    const img = this._unitArt.getFile('knight_avatar.png');
     if (img) this._statusBar.setAvatar(img, { crop: 'full', mirror: true });
-    const remiImg = this._unitArt?.getFile('remi_avatar.png');
+    const remiImg = this._unitArt.getFile('remi_avatar.png');
     if (remiImg) this._statusBar.setRemiAvatar(remiImg);
   }
 
@@ -790,23 +751,23 @@ export class MapStage {
   onEnter(manager) {
     this._unsubTick?.();
     // 世界 GPU 池懒建（幂等；renderer 在 manager 上）
-    if (!this._fxPool && manager?._renderer) {
+    if (!this._fxPool) {
       this._fxPool = createParticlePool(manager._renderer, { space: 'world', name: 'mapWorldFx' });
-      if (this._fxPool) this.scene.add(this._fxPool.points);
+      this.scene.add(this._fxPool.points);
     }
     this._unsubTick = manager.onTick((dt) => {
       this._fxPool?.update(dt);            // 世界 GPU 粒子（楼层通过的灰）
       this._statusBar.update(dt);
       this._deckChip.update(dt);         // 卡组 chip 的 hover scale 包络
       this._loadout?.update(dt);         // 遗物装卸区（容量条缓动/图标抬升/弹回）
-      this._slotRoll?.update(dt * 1000); // dt 秒 → 转轮用毫秒
       this._pickerKit.update(dt);        // 获得物特写（自带 in/hold/out 时序）
       this._panel?.update(dt);            // 休息面板卡阵的 fx（hover 高亮收敛）
       this._slotMeter.update(dt);         // 槽位条填充缓动/脉冲（隐藏时同样无害推进）
       // 取景高度 = 楼层牌显隐的唯一驱动（爬升 tween 写 _basePose，视差不参与——
       // 否则鼠标一晃楼层牌就呼吸）；刻度尺锚 = 塔左缘在取景高度的 UI 投影（lookAt 点
-      // 恒投同一屏位，锚定天然稳定；当前层刻度自动居中在楼层牌同高）
-      const focusY = this._basePose?.lookAt.y ?? this._floorAnchorY(this._floorState?.floor ?? 1);
+      // 恒投同一屏位，锚定天然稳定；当前层刻度自动居中在楼层牌同高）。
+      // _basePose 由 onEnter 尾部的 _applyAnchorPose 落定，帧回调里恒有值
+      const focusY = this._basePose.lookAt.y;
       this._floorChrome.setFocusY(focusY);
       this._floorChrome.update(dt, this._mgr?.camera);
       {
@@ -824,8 +785,8 @@ export class MapStage {
       this._bubbles.update(dt);
       this._applyMouseParallax(dt);      // 鼠标视差：机位+偏移 → 共享相机（每帧唯一落点）
     });
-    // 塔楼层专属机位（：塔楼投影至少占屏 1/3）——世界相机三舞台共享，
-    // 走借还协议：onEnter 设、onExit restoreBaseCamera（假 manager 无相机则跳过）。
+    // 塔楼层专属机位（塔楼投影至少占屏 1/3）——世界相机三舞台共享，
+    // 走借还协议：onEnter 设、onExit restoreBaseCamera。
     // 锚在 _cameraFloor（相机所在的层）：战后换台时 setFloor 已摆新层模块，但相机
     // 停在旧层——arriveFloor 的爬升动画由此出发，上升全程可见
     this._mgr = manager ?? null;
@@ -890,11 +851,6 @@ export class MapStage {
     this._bubbleAnchors.clear();
     this._deckChip.dispose();    // 卡组 chip（纹理随父级销毁）
     this._pickerKit.dispose();   // 选卡/选遗物/特写（未创建的实例无事发生）
-    if (this._slotRoll) {
-      this.uiScene.remove(this._slotRoll);
-      this._slotRoll.dispose();
-      this._slotRoll = null;
-    }
     this.detachInput();
     this._frameSrc.dispose();
     this._frameDst.dispose();
@@ -930,7 +886,7 @@ export class MapStage {
 
   /** 模块贴图同步取：命中 → THREE 纹理（propArt 同款 sRGB/各向异性）；未命中 null。 */
   _loadTowerTexture() {
-    const img = this._towerArt?.getModule(TOWER_MODULE) ?? null;
+    const img = this._towerArt.getModule(TOWER_MODULE) ?? null;
     if (!img) return null;
     const tex = new THREE.Texture(img);
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -941,10 +897,8 @@ export class MapStage {
 
   // 重建塔身：全楼层 billboard 贴片（视锥外的自动剔除）。塔是世界固定的——塔组锚
   // TOWER_BASE_Y（塔基轻吻雪面 0.5），层 f 模块中心 = (f-0.5)×层高（层 1 坐在塔基
-  // 线上，只埋 0.5——旧 (f-1) 摆法把层 1 压低半层、79% 入土）；Boss 层红 tint、
-  // 其余白（贴图原色）。当前层金 tint 已移除（「到层」改由相机
-  // 爬升表达，等美术资源到位后再做更多动画）。贴图缺席（headless/首拍加载中）为
-  // 纯色块层。受光材质（Lambert）吃荒原灯组，与雪原同一套光照。
+  // 线上，只埋 0.5）；全部层白 tint（贴图原色），「到层」由相机爬升表达。贴图缺席
+  // （首拍加载中）为纯色块层。受光材质（Lambert）吃荒原灯组，与雪原同一套光照。
   setFloor(floor, totalFloors) {
     this._floorState = { floor, totalFloors };
     if (this._cameraFloor == null) this._cameraFloor = floor; // 首次落位初始化，之后只由 arriveFloor 推进
@@ -1054,7 +1008,7 @@ export class MapStage {
         this._wilderness?.setStormLevel(
           towerStormLevel(fromFloor) * (1 - proxy.k) + towerStormLevel(floor) * proxy.k,
           fromFloor + (floor - fromFloor) * proxy.k);
-        // 刻度尺游标与爬升同一补间（同 duration/ease 逐帧直写）——原 dt·8 指数收敛与
+        // 刻度尺游标与爬升同一补间（同 duration/ease 逐帧直写）——刻度尺自身的 dt·8 指数收敛与
         // power2.inOut 的 5s 节奏脱节（起步拖尾、收尾追不上）
         this._ruler.setScrollFloat(fromFloor + (floor - fromFloor) * proxy.k);
       },
@@ -1105,10 +1059,8 @@ installPanelHost(MapStage, {
   onCardPickerOpened(stage) { stage._syncCardArtSub(); },
 });
 
-// 缺省文本烘焙：浏览器走 RichTextEngine（与 BattleStage 小字号同参数）；
-// node 无 document 退化为 1x1 占位（与其他状态件一致）
-function defaultBakeLabel() {
-  if (typeof document === 'undefined') return null;
+// 文本烘焙：RichTextEngine（与 BattleStage 小字号同参数）
+function makeBakeLabel() {
   return (text) => renderRichTextBlock(text, {
     maxWidth: 220, scale: 3, style: { fontSize: 16, lineHeight: 20 },
   });

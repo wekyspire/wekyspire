@@ -11,7 +11,7 @@ import { playEdgeSurge } from './enemies/fxPieces.js';
 // 逐敌专属起手（Boss 主题化）：defId → async ({ctx, deps, args, unit, player, kinds})。
 // 返回 'generic' = 落回通配模板，其余（含 undefined）= 已消费（攻击拍静默、或
 // 该拍已有别的演出语言——转段剧本/命中 beat）。注册口给 fx/scripts/bosses/
-// 一文件一 Boss（内容归属原则），替代旧的 SKIP_ACT_FX 整体跳过名单。
+// 一文件一 Boss（内容归属原则）。
 const ENEMY_ACT_BEATS = new Map();
 export function registerEnemyAct(defId, fn) { ENEMY_ACT_BEATS.set(defId, fn); }
 

@@ -1,5 +1,5 @@
-// run 级浏览器 soak（P0 防回归基建）：整层循环（战斗 → 领奖 → 进房 → 离房）
-// 驱动真实页面，每步落定后手动采样静止态断言器——泄漏的锁/残留演出位在当晚可见。
+// run 级浏览器 soak：整层循环（战斗 → 领奖 → 进房 → 离房）
+// 驱动真实页面，每步落定后手动采样静止态断言器——泄漏的锁/残留演出位能被抓到。
 //
 // 用法：node tools/fuzz/runFuzzBrowser.mjs [--floors 6] [--save w6fight] [--tick-scale 3]
 //   前置：dev server 在跑（localhost:5177）；存档存在（saveForge 产出）。
@@ -42,10 +42,9 @@ await h.eval(() => {
 
 const evalx = (fn, payload) => h.eval(fn, payload);
 
-/** 页面内：等条件（快照条件式，墙钟上限）。 */
+/** 页面内：等条件（页面内表达式字符串，墙钟上限）。 */
 const waitStage = async (cond, timeoutMs = 60000) => evalx(
   ({ cond, timeout }) => new Promise((resolve) => {
-    const c = window.__shell.ctrl.value;
     const t0 = performance.now();
     const tick = () => {
       let ok = false;
@@ -54,7 +53,6 @@ const waitStage = async (cond, timeoutMs = 60000) => evalx(
       if (performance.now() - t0 > timeout) return resolve(false);
       setTimeout(tick, 120);
     };
-    void c;
     tick();
   }), { cond, timeout: timeoutMs });
 
@@ -168,7 +166,6 @@ for (let f = 0; f < FLOORS && !failed; f++) {
     const room = c.run.currentRoom;
     try {
       if (room === 'event') c.leaveEvent();
-      else if (room === 'slot') c.leaveSlot();
       else c.leaveRoom();
     } catch { /* 义务门抛错 = 合法拦截 */ }
     const t0 = performance.now();
@@ -204,8 +201,7 @@ if (vEnd > vBaseline) {
   console.error(`FAIL：全程静止态违例净增 ${vEnd - vBaseline} 条（interval 腿在层间抓到）`);
   failed = true;
 }
-// dedicated 侧保险丝门（P3 审查 #2 的教训：正常路径烧保险丝 = timeoutCount 污染，
-// 此前只盯 battle 经典侧，dedicated 无人断言）
+// dedicated 侧保险丝门（正常路径烧保险丝 = timeoutCount 污染；只盯 battle 经典侧会漏掉 dedicated）
 const dedicatedFuse = await h.eval(() => window.__shell?.ctrl?.value?.sequencer?.timeoutCount ?? 0);
 if (dedicatedFuse > 0) {
   console.error(`FAIL：dedicated 侧保险丝触发 ${dedicatedFuse} 次（正常路径 manual 收尾，不许烧）`);

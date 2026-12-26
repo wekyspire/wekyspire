@@ -1,13 +1,13 @@
-// 塔楼层场景（观感重做，替占位「纯色夜空 + 星点 + 色块塔」）：
+// 塔楼层场景：
 // 一片大雪的荒原之中，一座孤独伫立的塔楼——billboard 纸片塔（层块归 MapStage 的
 // setFloor/arriveFloor 舞台接口，本件只管环境）。
 //
-// 大气（TOWER.md 四阶段氛围的第一块基石，进入真大气渲染）：
+// 大气（TOWER.md 四阶段氛围）：
 //   · FogExp2 指数大气透视——雾色 = 低空色（**暗雾**），远端雪原、
 //     远处云堤、云下穹面三处融成同一条暗雾带（无缝的关键 = 三处同色同距离 ramp）；
 //   · HemisphereLight 两半球环境光模拟——上方灰蓝（阴雪天空）、下方偏白（雪地反光），
 //     外加一盏弱冷平行光给雪丘做体积（调参位）；
-//   · 渐变天空穹（上灰蓝 → 下雪白，BackSide 球壳，不吃雾不写深度；TSL 版，
+//   · 渐变天空穹（上灰蓝 → 下暗雾色，BackSide 球壳，不吃雾不写深度；TSL 版，
 //     fx/unitBodyFx.js 范式）+ **雪云体积层**
 //     （towerClouds.js：Worley 噪音场 raymarch，1/4 分辨率 + 小域 blur，穹顶合成；
 //     云下仰望/云内环视/云上俯瞰同一条路径，塔身穿云 = 二三阶段）。
@@ -29,20 +29,20 @@ import {
 } from 'three/tsl';
 import { buildTowerClouds, CLOUD_PRESETS } from './towerClouds.js';
 
-// ---- 调参位（浏览器验收后收紧）----
+// ---- 调参位 ----
 export const SKY_TOP = 0x82909e;       // 天顶：灰（阴雪天空，留一丝蓝）
 export const SKY_BOTTOM = 0x5c6169;    // 低空/雾色：暗板岩灰（远地/远云/穹面三处同源
                                        // 融成一条暗雾带——雾就要暗，不要亮辉光）
-export const FOG_DENSITY = 0.015;      // 指数雾密度：~50 单位能见度（50 处融 ~47%，
+const FOG_DENSITY = 0.015;            // 指数雾密度：~50 单位能见度（50 处融 ~47%，
                                        // 120 处 ~98%）——塔身约半透雾感、雪原远端全融天
-export const GROUND_BASE_Y = -58;      // 雪原高度（固定：塔世界固定，相机随层爬升）
+const GROUND_BASE_Y = -58;            // 雪原高度（固定：塔世界固定，相机随层爬升）
 const DOME_RADIUS = 900;
 // 雪花风暴配方斜风（二三章 storm 配方专用；一章平静雪不用它）。云层 advect 风是
-// towerClouds.js 独立调定的观感值，两者不再同源——风暴云的风
+// towerClouds.js 独立调定的观感值，两者不同源——风暴云的风
 // 待二三章美术 pass 时与 STORM_WIND 重新对齐。
-export const STORM_WIND = { x: 7, z: 2.5 };
+const STORM_WIND = { x: 7, z: 2.5 };
 
-// 雪相/云观感的分章混合系数（TOWER.md 四阶段，塔楼改制后按新章边界锚定）：
+// 雪相/云观感的分章混合系数（TOWER.md 四阶段，按章边界锚定）：
 // 章 1 Boss（17 层）前恰在云外（ch1 平静雪）、章 2（19-36 层）风暴入云、
 // 章 3（37-54 层）云中、章 4（55 层起）太虚回静。混合跨 5 层（17→22 入、53→58 出）——
 // 雪速渐变摊到多次攀爬里，不挤在一次爬升中造成"短暂明显加快"。云板几何由
@@ -79,7 +79,7 @@ export function towerFacingY(from = { x: 58, z: -10 }) {
  * 世界相机是三舞台共享的，机位借用走「onEnter 设、onExit restoreBaseCamera」协议。
  * @returns { position: THREE.Vector3, lookAt: THREE.Vector3 }
  */
-export const CAMERA_ELEVATION_TOWER = 9;  // 度：俯视角（眼高必须高于场内一切水平面，否则水平面露底=仰视矛盾）
+const CAMERA_ELEVATION_TOWER = 9;  // 度：俯视角（眼高必须高于场内一切水平面，否则水平面露底=仰视矛盾）
 export function towerCameraPose({
   towerX = TOWER_X, towerY = TOWER_BASE_Y, towerZ = TOWER_Z, dist = 30, lateral = 5, yOffset = -2
 } = {}) {
@@ -105,22 +105,21 @@ const smoothstep = (a, b, x) => {
   return t * t * (3 - 2 * t);
 };
 
-// GLSL 语义 mod（x - y*floor(x/y)，y>0 时结果恒非负）。⚠ TSL 的 mod 在 WGSL
+// 非负取模（x - y*floor(x/y)，y>0 时结果恒非负）。⚠ TSL 的 mod 在 WGSL
 // 侧生成原生 `%`（取余，符号随被除数）——回绕量随时间为负会把雪片甩出盒外，
-// 必须用本 Fn 还原 GLSL 行为（与 moonDust.js 的 modPos 同源，两处就地定义）。
+// 必须用本 Fn（与 moonDust.js 的 modPos 同式，两处就地定义）。
 const modPos = Fn(([x, y]) => x.sub(y.mul(floor(x.div(y)))));
 
-// ---- 雪花（GPU 常驻实例化四边形；WebGPU 迁移 TSL 版，原 GLSL 逐式平移）----
-// 雪云阶段：急迫斜向纷飞（uStorm 与云层风同源）+ 湍流扭曲 +
+// ---- 雪花（GPU 常驻实例化四边形）----
+// 雪云阶段：急迫斜向纷飞 + 湍流扭曲 +
 // 沿飞行方向拉伸（速度感）。Points 无法拉伸 → 实例化四边形（每粒一实例，4 顶点）。
 // 结构性口径：顶点合成在**局部系**做——模型矩阵仅平移（setAnchorY 抬盒），
 // 世界系的 billboard 偏移量在局部系逐分量相等，positionNode（局部）+ modelWorldMatrix
-// 取世界位两路并行，与旧 GLSL「model × base 后再加偏移」逐式等价。
+// 取世界位两路并行。
 function buildSnowfall({ count = 4800 } = {}) {
   // 近场体积盒贴视锥走廊：相机在 (≈37, 锚点y, 11) 向塔 (58, -10) 及远处雪原看——
   // 盒子罩住「相机→塔→塔后远处」这条走廊即可。全盒均匀撒点，盒体远大于视锥时粒子
-  // 都撒到画外（旧盒 3.2M 单位³ 视锥只占 ~2%，720 粒同屏只剩十几粒——
-  // 用户报大雪量不够）。盒随 setAnchorY 平移（相机爬升跟随）。
+  // 都撒到画外。盒随 setAnchorY 平移（相机爬升跟随）。
   const VOL_MIN = new THREE.Vector3(-43, -15, -40);
   const VOL_MAX = new THREE.Vector3(75, 40, 20);
   const span = VOL_MAX.clone().sub(VOL_MIN);
@@ -138,9 +137,9 @@ function buildSnowfall({ count = 4800 } = {}) {
   geometry.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 3));
   geometry.instanceCount = count;
 
-  // ---- uniforms：TSL uniform() 节点（`.value` 推值口径不变）----
+  // ---- uniforms：TSL uniform() 节点（经 `.value` 推值）----
   const uTime = uniform(0);
-  const uSize = uniform(0.12);     // 雪片截面直径（世界单位；~旧 Points 像素径同观感）
+  const uSize = uniform(0.12);     // 雪片截面直径（世界单位）
   const uStretch = uniform(0.4);   // 拉伸增益（速度单位）
   const uFall = uniform(14);       // 下落速度基准（storm 配方；calm 配方在 shader 内 mix 到 2.5）
   const uStorm = uniform(new THREE.Vector2(STORM_WIND.x, STORM_WIND.z));
@@ -178,7 +177,7 @@ function buildSnowfall({ count = 4800 } = {}) {
     wind.x.mul(uTime).add(ampX.div(wX).mul(float(1.0).sub(cos(wX.mul(uTime).add(pX))))),
     fall.mul(uTime).negate(),
     wind.y.mul(uTime).add(ampZ.div(wZ).mul(float(1.0).sub(cos(wZ.mul(uTime).add(pZ))))));
-  // 盒内回绕（出生点 + 位移后取模；斜风下三轴都回绕；GLSL 语义 mod 见 modPos 注）
+  // 盒内回绕（出生点 + 位移后取模；斜风下三轴都回绕；非负取模见 modPos 注）
   const unwrapped = origin.add(disp);
   const base = vec3(
     uVolMin.x.add(modPos(unwrapped.x.sub(uVolMin.x), uVolSpan.x)),
@@ -205,8 +204,8 @@ function buildSnowfall({ count = 4800 } = {}) {
     transparent: true,
     depthWrite: false,
     fog: false,
-    // 旧裸 GLSL 手挂 tonemapping/colorspace chunk ≡ NodeMaterial 内建输出链
-    //（toneMapped 缺省 true，渲进 RT 时 three 按目标判定跳过——语义不变）
+    // NodeMaterial 内建输出链：toneMapped 缺省 true，渲进 RT 时 three 按目标判定
+    // 跳过输出变换
   });
   // 位置节点（局部系）：长轴沿飞行方向、宽度轴 = 飞行 × 视线，角点展开成四边形
   material.positionNode = base
@@ -271,8 +270,8 @@ export function buildTowerWilderness({ towerX = TOWER_X, towerZ = TOWER_Z } = {}
   // 一致）；否则 tone map 把穹顶压暗一截 → 地平线接缝。NodeMaterial
   // 的内建输出链自动按渲染目标判定（进 RT 线性管线时跳过输出变换，整帧只在
   // towerClouds 合成段统一走）。
-  // 云层不再在此合成（旧穹顶 UV 合成会被不透明几何盖掉，云内俯视出横向分界）——
-  // 已迁入 towerClouds.js 三段管线的末段 transmittance composite。
+  // 云层不在穹顶里合成（穹顶 UV 合成会被不透明几何盖掉，云内俯视出横向分界）——
+  // 由 towerClouds.js 三段管线的末段 transmittance composite 合成。
   const domeGeo = new THREE.SphereGeometry(DOME_RADIUS, 32, 16);
   const domeMat = new MeshBasicNodeMaterial({
     side: THREE.BackSide,
@@ -284,7 +283,7 @@ export function buildTowerWilderness({ towerX = TOWER_X, towerZ = TOWER_Z } = {}
     const uTop = uniform(new THREE.Color(SKY_TOP));    // 天顶：灰蓝（阴雪天空）
     const uBottom = uniform(new THREE.Color(SKY_BOTTOM)); // 低空/雾色：暗板岩灰
     const h = clamp(positionLocal.y.div(900.0).mul(0.5).add(0.5), 0.0, 1.0);
-    // 地平线雾带压平：浓雾天观感——下半球到略高于地平线整段都是雾白
+    // 地平线雾带压平：浓雾天观感——下半球到略高于地平线整段都是雾色
     // （与 FogExp2 融掉的远端雪原无缝相接），往上才 smoothstep 渐入天顶灰蓝
     const t = tslSmoothstep(0.56, 0.92, h);
     domeMat.colorNode = vec4(mix(uBottom, uTop, t), 1.0);
@@ -304,11 +303,11 @@ export function buildTowerWilderness({ towerX = TOWER_X, towerZ = TOWER_Z } = {}
   });
   clouds.uniforms.uSkyTop.value.setHex(SKY_TOP);
   clouds.uniforms.uSkyBottom.value.setHex(SKY_BOTTOM);
-  clouds.uniforms.uFogColor.value = fog.color;   // 共享 Color 实例：远云融雾 = 地平线辉光
+  clouds.uniforms.uFogColor.value = fog.color;   // 共享 Color 实例：远云融雾 = 地平线暗雾带
 
   // ---- 光照：雪夜，两半球环境光（上灰蓝天空 / 下偏白雪地反光）+ 弱冷平行光做雪丘体积 ----
-  // 败塔氛围：全场景压暗、只留天空相对亮——雪原与塔身吃进光量
-  // 大幅削减（反照率不动，破坏性更新禁），悬空白字层号在暗底上自然醒目。
+  // 败塔氛围：全场景压暗、只留天空相对亮——雪原与塔身进光量很低
+  // （反照率不动），悬空白字层号在暗底上自然醒目。
   const hemi = new THREE.HemisphereLight(0x848b96, 0x9aa0a8, 0.045);
   group.add(hemi);
   const rim = new THREE.DirectionalLight(0xc7cad0, 0.09);
@@ -316,7 +315,7 @@ export function buildTowerWilderness({ towerX = TOWER_X, towerZ = TOWER_Z } = {}
   group.add(rim);
 
   // 中心静态光（central）：一层/塔基专属——固定不打光到高层，塔底的「门厅灯」。
-  // 位置与强度是用户调参位，别在 setAnchorY 里动它。
+  // 位置与强度是调参位，别在 setAnchorY 里动它。
   const central = new THREE.PointLight(0xe9ebed, 0.8, 300, 0.5);
   central.name = 'centralLight';
   central.position.set(TOWER_X-9, TOWER_BASE_Y+5, TOWER_Z+7);
@@ -385,7 +384,7 @@ export function buildTowerWilderness({ towerX = TOWER_X, towerZ = TOWER_Z } = {}
       for (const k in a) clouds.params[k] = a[k] + (b[k] - a[k]) * t;
       let density = FOG_DENSITY;
       if (floor != null) {
-        const clear = smoothstep(53, 58, floor);   // 四章太虚：雾密度 0.015 → 0.004（新章边界）
+        const clear = smoothstep(53, 58, floor);   // 四章太虚：雾密度 0.015 → 0.004
         density = FOG_DENSITY + (0.004 - FOG_DENSITY) * clear;
         fog.density = density;
       }

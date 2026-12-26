@@ -119,11 +119,6 @@ export class DeckChipObject extends THREE.Group {
 
 // 缺省 icon 烘焙：纯图标（无底无框）+ 右下方片张数角标；素材缺席回落叠卡 glyph
 function defaultBakeIcon(count, hovered, iconImg = null) {
-  if (typeof document === 'undefined') {
-    const texture = new THREE.Texture({ width: 1, height: 1 });
-    texture.needsUpdate = true;
-    return { texture };
-  }
   const P = hovered ? PALETTE.hover : PALETTE.normal;
   const scale = 3;
   const { width: W, height: H } = ICON_LAYOUT;

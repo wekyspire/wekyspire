@@ -1,9 +1,9 @@
-// 瑞米姿势·身份回拉段（stage 2）：stage1 的 0.78 姿势图构图对但角色漂了
+// 瑞米姿势·身份回拉段（stage 2）：stage1 的姿势图构图对但角色漂了
 // （双长耳消失/灰棕化/泰迪脸——qwen 先验在 0.8 下压过小体量参考图）。
-// 本段以 瑞米正面.png 为参考、低 denoise 0.5 再 img2img：构图来自 stage1，
-// 身份（双长耳/奶白/豆眼/极简脸）被参考拉回。
+// 本段以 stage1 姿势图为 latent 基底、低 denoise 0.5 再 img2img：构图来自 stage1，
+// 身份（双长耳/奶白/豆眼/极简脸）靠 prompt 点名拉回（身份参考图不接入工作流）。
 // 产物 art_src/remi_poses2/<pose>/cand_<i>_<seed>.png
-// 用法：node tools/genRemiPoses2.mjs [--only=pose1,pose2] [--from=sit:0]（选 stage1 候选）[--count=N]
+// 用法：node tools/genRemiPoses2.mjs [--only=pose1,pose2] [--count=N]
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -15,12 +15,6 @@ const ONLY = (process.argv.find(a => a.startsWith('--only=')) || '').split('=')[
 const COUNT = Number((process.argv.find(a => a.startsWith('--count=')) || '').split('=')[1]) || 3;
 const DENOISE = 0.5; // 身份回拉：低强度保构图、颜色/解剖向参考收敛
 
-const FROM = {};
-for (const a of process.argv) {
-  if (a.startsWith('--from=')) for (const kv of a[7:].split(',')) {
-    const k, _, v = kv.partition(':'); // eslint-disable-line
-  }
-}
 
 const POSES = ['sit', 'curious', 'sleepy', 'alert', 'hop', 'lookback', 'happy'];
 const IDENTITY = 'the same small round cream-white fluffy creature as the reference image: identical colors and proportions, two long upright rabbit-like ears, plain cream-white body with no markings, two small black dot eyes, tiny pink nose, very simple minimal face, stubby round paws';

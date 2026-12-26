@@ -8,12 +8,11 @@ import mitt from 'mitt';
 //   * 场景类（BattleStage / MapStage …）只是模型的视图，不拥有状态
 // 后端结算可以任意领先前端——前端状态只在这里、且只被节拍推进。
 //
-// Phase 1 收编战斗卡牌注册表：卡对象与战斗同寿命，zone 迁移只是状态变化（无建毁），
-// 差分翻动类 bug（幽灵抽牌 / 入手消失）由此根除。数值面（HP/资源）与房间/塔楼
-// 区块随后续阶段迁入。
+// 收编战斗卡牌注册表：卡对象与战斗同寿命，zone 迁移只是状态变化（无建毁），
+// 差分翻动类 bug（幽灵抽牌 / 入手消失）由此根除。
 //
 // 纯数据 + 迁移方法，不 import three；视图经事件订阅或由场景导演直接驱动
-// （节拍 = 模型迁移 + 视图演出，当前阶段走后者，事件留给跨层视图与测试）。
+// （节拍 = 模型迁移 + 视图演出，走后者，事件留给跨层视图与测试）。
 //
 // zone ∈ 'hand' | 'deck'
 //      | 'held'（发动展示毕、等待离场节拍的停留位——布局跟踪让位）
@@ -26,14 +25,13 @@ export class DisplayModel {
     this.cards = new Map(); // uniqueID -> { zone, faceSig, prevPower }
   }
 
-  /** 视图/测试订阅模型变化（'card-created' | 'card-zone' | 'card-removed' | 'battle-begin'）。 */
+  /** 视图订阅 zone 迁移（'card-zone'）。 */
   on(event, handler) { return this._bus.on(event, handler); }
-  off(event, handler) { this._bus.off(event, handler); }
+  off(event, handler) { return this._bus.off(event, handler); }
 
   /** 战斗边界（新 BattleStage 接管时）重置卡牌面：模型跨场存活，内容按场清空。 */
   beginBattle() {
     this.cards.clear();
-    this._bus.emit('battle-begin', {});
   }
 
   get(id) { return this.cards.get(id) ?? null; }
@@ -45,7 +43,6 @@ export class DisplayModel {
     if (!entry) {
       entry = { zone, faceSig: null, prevPower: null };
       this.cards.set(id, entry);
-      this._bus.emit('card-created', { id, zone });
     }
     return entry;
   }
@@ -65,8 +62,6 @@ export class DisplayModel {
 
   /** 卡终结（焚毁）：条目出册。焚毁区不回流；未来"焚毁区捞回"机制须重建条目。 */
   removeCard(id) {
-    if (!this.cards.delete(id)) return false;
-    this._bus.emit('card-removed', { id });
-    return true;
+    return this.cards.delete(id);
   }
 }

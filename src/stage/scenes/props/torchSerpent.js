@@ -1,7 +1,7 @@
 // 蛇形火把座（CATALOG #72）：「扭曲铁艺单托，托焰」——wallDecor（metal+unlit 双族）。
 // 原点=墙面挂点（z=0 贴墙，+z 朝室内，同 wallTorch 约定）；band=mid；全高约 5。
 // 蛇形铁艺=分段 cyl 折线扭曲：蛇身左右/进深交替摆动攀升，座侧一小卷钩收尾（铁艺扭花）。
-// 布光职责：tags 声明 lightSource/fire 即"这里有火"——不私设 PointLight（CATALOG §6），
+// 布光职责：tags 声明 lightSource/fire 即"这里有火"——不私设 PointLight，
 // 托焰用 unlit 冷白双锥（同 wallTorch 语言）。变体走 build(opts)：蛇弯数/焰高/燃灭。
 
 import * as THREE from 'three';

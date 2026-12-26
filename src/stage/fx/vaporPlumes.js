@@ -1,4 +1,4 @@
-// 毒雾萦绕（L1 贴体层，poison 主题件，VFX 结构大更新 Phase 2）：
+// 毒雾萦绕（L1 贴体层，poison 主题件）：
 // 青绿雾团沿立绘缓慢升腾——毒是浸润不是烧：低亮（不过 bloom 阈，毒不喧宾夺主）、
 // 低对比、循环上升 + 中途淡入淡出。与叠火的「锚点猛火」读出区分。
 // 颜色参数化：未来水系/酸雾/瘴气类主题可直接换色复用本件。
@@ -16,10 +16,9 @@ const PLUMES = [
 /**
  * 在宿主层的 L1 分组里建毒雾萦绕。
  * @param {UnitFxLayer} layer 单位特效宿主（unitFxLayer.js）
- * @returns {{ group, setLevel(0..1), dispose } | null}（headless 无画布 → null）
+ * @returns {{ group, setLevel(0..1), dispose }}
  */
 export function makeVaporPlumes(layer, { color = 0x7fe06a } = {}) {
-  if (typeof document === 'undefined') return null;
   const unit = layer.unit;
   const H = unit._standeeHeight ?? 22;
   const group = new THREE.Group();

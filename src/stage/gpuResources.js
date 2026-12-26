@@ -132,7 +132,7 @@ export function pinGpuResource(res, label = '') {
 
 /**
  * 无条件入延迟销毁队列（不做引用计数）。
- * 用途：换图点「旧图已经没人会再主动 release」的资源，语义等同旧 deferDisposeTexture。
+ * 用途：换图点「旧图已经没人会再主动 release」的资源。
  */
 export function scheduleGpuDestroy(res, label = '') {
   if (!res || typeof res.dispose !== 'function') return;
@@ -159,7 +159,7 @@ function cancelPending(e) {
 
 /**
  * 立即销毁（换件路径专用）：旧资源已经脱离渲染路径，等三帧反而会撞上新件的管线
- * （实测 vertex buffer slot 未绑定）。拆台/离场仍走 release 的三帧队列。
+ * （症状是 vertex buffer slot 未绑定）。拆台/离场仍走 release 的三帧队列。
  */
 export function disposeGpuResourceNow(res) {
   if (!res || typeof res.dispose !== 'function') return;
@@ -235,7 +235,7 @@ const MATERIAL_TEXTURE_KEYS = [
 
 /**
  * 释放一棵 Object3D 子树持有的 GPU 资源。
- * @param {object} root Object3D（有 traverse 即可；headless 假件也兼容）
+ * @param {object} root Object3D（有 traverse 即可；没有 traverse 的当单个对象处理）
  * @param {object} opts { detach = true 从父级摘下, label }
  * @returns {number} 本次 release 的资源数（去重后）
  */
@@ -425,11 +425,6 @@ export function gpuResourceStats() {
   };
 }
 
-/** 兼容旧探测口：只报帧号与队列。 */
-export function gpuResourceSnapshot() {
-  return { frameNo, queued: queue.length };
-}
-
 // ---- 存量调用点兜底：把 three 资源类的 dispose() 统一接管 ----
 // 项目里还有大量「特效结束就地 dispose」的调用点。它们语义正确，但直接 destroy 仍会
 // 撞上在飞 submit。这里在原型层接管一次：dispose 一律转成「入队 + 三帧后销毁」；
@@ -441,7 +436,7 @@ export function installGpuDisposeGuards() {
   if (disposeGuardsInstalled) return;
   disposeGuardsInstalled = true;
   // BufferGeometry 不在此列：three 内部会复用/共享几何（Sprite 的模块级几何是典型），
-  // 全局接管会把「某处 dispose」放大成跨帧的共享几何失效（实测 vertex buffer slot
+  // 全局接管会把「某处 dispose」放大成跨帧的共享几何失效（症状是 vertex buffer slot
   // 未绑定 + 设备挂起）。几何一律走显式 scheduleGpuDestroy / scope 释放。
   const { Texture, Material, RenderTarget } = THREE;
   for (const [Ctor, label] of [
@@ -472,9 +467,9 @@ let bufferGuardInstalled = false;
 /** @type {{ buf: GPUBuffer, orig: () => void, due: number }[]} */
 let bufferGuardQueue = [];
 
-/** 安装一次性垫片（渲染器宿主启动时调用；非浏览器/重复调用安全）。 */
+/** 安装一次性垫片（渲染循环启动时调用；重复调用安全）。 */
 export function installBindingBufferGuard() {
-  if (bufferGuardInstalled || typeof globalThis.GPUBuffer === 'undefined') return;
+  if (bufferGuardInstalled) return;
   bufferGuardInstalled = true;
   const origDestroy = GPUBuffer.prototype.destroy;
   GPUBuffer.prototype.destroy = function destroyPatched() {

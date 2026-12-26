@@ -12,7 +12,7 @@ import { createVolumetricMoonlight } from '../stage/scenes/volumetricMoon.js';
 import { applyToneMapping, DEFAULT_TONE_MODE } from '../stage/post/passes.js';
 import { getScene, slotTransform } from '../stage/scenes/index.js';
 import { UnitObject } from '../stage/objects/UnitObject.js';
-import { StageAnimator, gsapTween } from '../stage/animator/StageAnimator.js';
+import { StageAnimator } from '../stage/animator/StageAnimator.js';
 import { ScreenShake } from '../stage/objects/screenImpactFX.js';
 import { Cast } from '../stage/fx/cast.js';
 import { runScript } from '../stage/fx/script.js';
@@ -55,11 +55,11 @@ uiCamera.lookAt(0, UI_CAMERA_LOOK_AT_Y, 0);
 
 // 战场场景（章1 战斗房型 + 月光 composer——与 BattleStage 同渲染链）
 const SCENE_ID = 'fortress';
-const sceneDef = getScene(SCENE_ID, 'fxgallery');
+const sceneDef = getScene(`pcg:${SCENE_ID}`, 'fxgallery');
 const room = composeRoom(SCENE_ID, 'fxgallery');
 scene.add(room.group);
 let moonComposer = null;
-if (room.moonlight && typeof renderer.setRenderTarget === 'function') {
+if (room.moonlight) {
   moonComposer = createVolumetricMoonlight({ light: room.moonlight });
 }
 applyToneMapping(renderer, DEFAULT_TONE_MODE, room.grading?.exposure ?? 1);
@@ -86,7 +86,7 @@ const director = (() => {
 
 // ============ 舞台服务（BattleStage 同款能力面，缩到单场验收所需） ============
 const particles2World = createParticlePool(renderer, { space: 'world', name: 'fxGalleryPool' });
-if (particles2World) scene.add(particles2World.points);
+scene.add(particles2World.points);
 const particles = createBurstFacade(particles2World, () => camera);
 scene.add(particles.sprites);
 uiScene.add(particles.spritesUI);
@@ -100,7 +100,7 @@ for (let i = 0; i < 3; i++) {
   scene.add(l);
   cast.register(`light:fx${i}`, l);
 }
-const animator = new StageAnimator({ tween: gsapTween });
+const animator = new StageAnimator();
 const runFx = (fn) => runScript(fn, { animator });
 
 // unitBeats 的舞台桩：生死拍直接跑真实方法（零拷贝复用 BattleStage 代码）
@@ -140,7 +140,6 @@ const mkUnit = (uniqueID, side, standeeHeight = 22) => {
   return u;
 };
 const playerView = mkUnit('p', 'player', 24);
-const logicPlayer = null;
 scene.add(playerView);
 animator.register('p', playerView); // 体态拍走 ctx.custom(id)——未注册 id 秒完成、onUpdate 永不触发
 cast.register('role:player', playerView);
@@ -485,7 +484,7 @@ enemySelect.addEventListener('change', () => {
   history.replaceState(null, '', u);
 });
 
-/** 逐拍枚举：logic 偶走 actionIndex 0..7 读 getIntention 的 kinds（去重）。
+/** 逐拍枚举：logic 偶走 actionIndex 0..9 读 getIntention 的 kinds（去重）。
  *  battleState 给最小桩——召唤判定类 getIntention（bigSlime/motherNymph）硬读
  *  turn.count/enemies，传 null 会 TypeError 中断重建、目录残留上一敌的旧按钮。 */
 const BEAT_BS = { turn: { count: 1 }, enemies: [], allies: [], config: { maxEnemies: DEFAULT_MAX_ENEMIES } };
@@ -694,7 +693,7 @@ async function playItem(g, item) {
         await sleepMs(160);
       }
       setStatus(loopOn ? `循环 ${round}：${item.label}` : `播放：${item.label}`);
-      // runWith 返回 {ctx,promise,kill}——等真 promise（曾直接 await 对象 = 状态标签瞬跳「完」）
+      // runWith 返回 {ctx,promise,kill}——等真 promise（直接 await 对象 = 状态标签瞬跳「完」）
       const r = item.run();
       await (r?.promise ?? sleepMs(900)); // 无 promise 的 fire-and-forget 项给固定窗
       if (gen !== playGen) return;
@@ -910,7 +909,7 @@ renderer.setAnimationLoop(() => {
   playerView.update(dt);
   for (const v of enemyViews) v.update(dt);
   particles.update(dt);
-  particles2World?.update?.(dt);
+  particles2World.update(dt);
   if (moonComposer) moonComposer.render(renderer, scene, camera);
   else renderer.render(scene, camera);
   // UI 前景 pass（飘字/覆盖面）：清深度后正交渲染

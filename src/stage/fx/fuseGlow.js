@@ -11,10 +11,9 @@ const HOT = new THREE.Color(1.55, 0.16, 0.06);   // 引线将尽：白炽红（�
 
 /**
  * @param {UnitFxLayer} layer 单位特效宿主（unitFxLayer.js）
- * @returns {{ group, setLevel(0..1), dispose } | null}（headless 无画布 → null）
+ * @returns {{ group, setLevel(0..1), dispose }}
  */
 export function makeFuseGlow(layer) {
-  if (typeof document === 'undefined') return null;
   const unit = layer.unit;
   const H = unit._standeeHeight ?? 22;
   const group = new THREE.Group();

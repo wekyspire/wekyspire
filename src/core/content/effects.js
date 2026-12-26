@@ -103,7 +103,7 @@ registerEffect({
     // 穿透伤害整条格挡响应链都不参与（EFFECTS.md 伤害分类：「穿透伤害：防御、护盾、
     // 格挡都不减免」）。读 basePierce（应用原语的穿透在受击侧不可改，见
     // instructions/combat.js 的 modifiablePayload 注释）。
-    filter: (instr) => instr.target === unit && !instr.fixed && !instr.basePierce
+    filter: (instr) => instr.target === unit && !unit.guard?.broken && !instr.fixed && !instr.basePierce
       && instr.type === 'major',
     react: (instr, ctx) => {
       instr.setPayload('damage', Math.floor(instr.payload.damage * 0.67));
@@ -206,14 +206,15 @@ registerEffect({
   type: 'buff',
   stacking: 'count',
   name: '荆棘',
-  description: '受到攻击时，对攻击者造成层数点伤害（可被护盾抵挡）。',
+  description: '受到攻击时，对攻击者造成层数点伤害，可被护盾抵挡。破防的一击和本回合后续攻击均不触发反伤。',
   icon: '🌵',
   color: 'green',
   subscriptions: (unit) => [{
     when: ApplyDamageInstruction,
     phase: 'post',
+    // 命中结算后再检查守势。先以重击破防，后续多段攻击即可避开反伤。
     filter: (instr) => instr.target === unit && instr.source && !instr.source.isDead()
-      && instr.type === 'major',
+      && instr.type === 'major' && !unit.guard?.broken,
     react: (instr, ctx) => {
       const stacks = unit.getEffectStacks('thorns');
       if (stacks <= 0) return;
@@ -508,7 +509,7 @@ registerEffect({
     phase: 'pre',
     // 挂应用原语 PRE（受击侧拦截）+ 只认主级——附级伤害（荆棘反伤/精通抽卡伤）
     // 不消耗闪避层。
-    filter: (instr) => instr.target === unit
+    filter: (instr) => instr.target === unit && !unit.guard?.broken
       && instr.source
       && instr.type === 'major',
     react: (instr, ctx) => ctx.kernel.veto(instr, 'dodge', [
@@ -625,7 +626,7 @@ registerEffect({
   }],
 });
 
-// ---- 脆弱 / 伤残（EFFECTS.md §负面效果；恶魔 roll 与遗物共用的通用负面效果）----
+// ---- 脆弱 / 伤残（EFFECTS.md；恶魔 roll 与遗物共用的通用负面效果）----
 
 // 脆弱：获得护盾时，获得量减少层数层（不可小于 0）。层数不随触发递减（文档未写递减）。
 registerEffect({
@@ -728,7 +729,7 @@ registerEffect({
   type: 'buff',
   stacking: 'count',
   name: '纯净',
-  description: '抵消一次负面效果赋予，层数减少 1。',
+  description: '抵消一次负面效果赋予，层数减少 1。无法抵消破防造成的晕眩。',
   icon: '✨',
   color: 'blue',
   subscriptions: (unit) => [{
@@ -736,7 +737,8 @@ registerEffect({
     phase: 'pre',
     filter: (instr) => instr.target === unit
       && instr.payload.stacks > 0
-      && getEffectDefinition(instr.effectId)?.type === 'debuff'
+      && instr.source !== 'guardBreak'
+      && getEffectDefinition(instr.effectId).type === 'debuff'
       && unit.getEffectStacks('pure') > 0,
     react: (instr, ctx) => ctx.kernel.veto(instr, 'pure', [
       new AddEffectInstruction({ target: unit, effectId: 'pure', stacks: -1 }),
@@ -917,7 +919,7 @@ registerEffect({
   subscriptions: (unit) => [{
     when: ApplyDamageInstruction,
     phase: 'pre',
-    filter: (instr) => instr.target === unit && !instr.fixed && !instr.basePierce
+    filter: (instr) => instr.target === unit && !unit.guard?.broken && !instr.fixed && !instr.basePierce
       && instr.type === 'major' && unit.getEffectStacks('shell') > 0,
     react: (instr, ctx) => {
       instr.setPayload('damage', Math.ceil(instr.payload.damage / 2));
@@ -1130,14 +1132,15 @@ registerEffect({
     {
       when: DealDamageInstruction,
       phase: 'pre',
-      filter: (instr) => instr.target === unit && !instr.fixed
+      filter: (instr) => instr.target === unit && !unit.guard?.broken && !instr.fixed
         && unit.getEffectStacks('phantom') > 0 && instr.payload.damage > 1,
       react: (instr) => instr.setPayload('damage', 1),
     },
     {
       when: ApplyDamageInstruction,
       phase: 'post',
-      filter: (instr) => instr.target === unit && (instr.result?.dealt ?? 0) > 0,
+      filter: (instr) => instr.target === unit && (!unit.guard?.broken || instr.result?.guardBreak)
+        && (instr.result?.dealt ?? 0) > 0,
       react: (instr, ctx) => ctx.kernel.submitInstruction(
         new AddEffectInstruction({ target: unit, effectId: 'phantom', stacks: -1 }), instr),
     },
@@ -1160,7 +1163,7 @@ registerEffect({
     {
       when: ApplyDamageInstruction,
       phase: 'post',
-      filter: (instr) => instr.target === unit && (instr.result?.dealt ?? 0) > 1,
+      filter: (instr) => instr.target === unit && !unit.guard?.broken && (instr.result?.dealt ?? 0) > 1,
       react: (instr, ctx) => ctx.kernel.submitInstruction(
         new AddEffectInstruction({ target: unit, effectId: 'phantom', stacks: 1 }), instr),
     },

@@ -1,4 +1,4 @@
-// 火灵脉：扩容批。六个新维度各补一块机制空白，全部用火系现有语言（燃烧/魏启/自焚/咏唱/焚卡）：
+// 火灵脉：扩容。六个新维度各补一块机制空白，全部用火系现有语言（燃烧/魏启/自焚/咏唱/焚卡）：
 //   * 多段小伤（火花链）——「每段触发」下游（控火:灼 每伤上燃、灼脉/炎魔能力）等到了弹药；
 //   * 余烬注入（火种链）——火系自己的造牌语言（瞬击的镜像），造牌-翻倍-传播链条启动；
 //   * 燃烧收割（燃爆）——「燃烧→即时伤害」的变现出口（激热是提前一拍，收/爆在 B/A）；
@@ -9,7 +9,7 @@
 // （不接链的低阶卡是「拿了升不上去的负资产」）。
 
 import { registerSkill } from '../skills/registry.js';
-import { DealDamageInstruction, ApplyDamageInstruction } from '../instructions/combat.js';
+import { ApplyDamageInstruction } from '../instructions/combat.js';
 import { aliveEnemies } from '../state/battleState.js';
 import { AddEffectInstruction } from '../instructions/effects.js';
 import { GainManaInstruction } from '../instructions/resources.js';
@@ -292,7 +292,7 @@ ashRakeCard({ id: 'ashRakeB', tier: 'B', threshold: 3, extraDraw: 2, promotesTo:
 ashRakeCard({ id: 'ashRakeA', tier: 'A', threshold: 3, extraDraw: 3 });
 
 // ==== 咏唱反甲（熔岩铠甲 B/A）：受攻击给攻击方上燃烧 ====
-// 不再是一次性买盾，点亮期间**每次**被攻击都灼烧攻击者
+// 点亮期间**每次**被攻击都灼烧攻击者
 // （1AP 咏唱1：受攻击时赋予攻击方 2/3 层燃烧）。受击判定挂应用原语 POST +
 // 只认主级：有来源的**主级**伤害才算攻击——附级反伤/毒 tick
 // 不触发；订阅挂卡牌 owner，熄灭自动注销，无回合窗自清（咏唱常驻即反甲常驻）。

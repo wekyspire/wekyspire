@@ -49,9 +49,9 @@ export function render(S) {
         if ((p.equippedRelics ?? []).includes(id)) tags.push('已装备');
         return `${d?.name ?? id}(${tags.join('·')})`;
       }).join(' / '));
-    L.push('  → relic equip|unequip <遗物id>（仅 prep；非槽位式不用装备）｜ relics 查看全部遗物效果说明');
+    L.push('  → relic equip|unequip <遗物id>（prep 与奖励房可用；非槽位式不用装备）｜ relics 查看全部遗物效果说明');
   }
-  // 删卡机会：全阶段可见（Boss 奖励 / 跳过进阶反哺共用同一计数器；此前 headless 没有入口）
+  // 删卡机会：全阶段可见（Boss 奖励 / 跳过进阶反哺共用同一计数器）
   if (run.pendingCardRemoval > 0) {
     L.push(`⧉ 删卡机会 ×${run.pendingCardRemoval}（remove <构筑#> [卡名]，不用则保留）`);
   }
@@ -79,7 +79,7 @@ function renderBattle(S, L) {
   const p = S.run.player;
   const bs = S.battle.battleState;
   // 意图活体对账报警：同一回合内意图被出牌改写（喂暴怒/叠力量）——真 UI 是动态的，
-  // 文本界没有这行就是血线误判源（R12 实录：按 9×3 结算被 9×4 斩杀）
+  // 文本界没有这行就是血线误判源（按 9×3 结算被 9×4 斩杀）
   if (S.intentDelta?.length) {
     L.push('⚠ 意图更新（本回合内被你的出牌改写，按新数字结算血线）：');
     for (const line of S.intentDelta) L.push(`   ${line}`);
@@ -87,13 +87,15 @@ function renderBattle(S, L) {
   L.push(`〔回合 ${bs.turn.count}〕敌人:`);
   bs.enemies.forEach((e, i) => {
     if (e.isDead()) { L.push(`  [${i + 1}] ${e.name} ✝`); return; }
-    L.push(`  [${i + 1}] ${e.name} HP ${e.hp}/${e.maxHp}${e.shield ? ` 护盾${e.shield}` : ''}${effectsText(e) ? ` 效果:${effectsText(e)}` : ''} 意图: ${intentText(e)}`);
+    const g = e.guard;
+    const guard = !g ? '' : g.broken ? ' 已破防' : ` 守势-${g.reduction} 再掉${g.threshold - g.lost}血破防`;
+    L.push(`  [${i + 1}] ${e.name} HP ${e.hp}/${e.maxHp}${e.shield ? ` 护盾${e.shield}` : ''}${guard}${effectsText(e) ? ` 效果:${effectsText(e)}` : ''} 意图: ${intentText(e)}`);
   });
   for (const al of bs.allies) {
     if (al.isDead()) continue;
     L.push(`瑞米: HP ${al.hp}/${al.maxHp} 意图: ${intentText(al)}`);
   }
-  // 批次 13 容量分解（用户要求 headless 注明状态）：普通/咏唱容量/溢出三段；
+  // 容量分解：普通/咏唱容量/溢出三段；
   // 迷你卡计 0 张不占位但实体在列表里——单独注记张数，免得「占用5/5 却列出 7 张」被当 bug
   const _bd = handBreakdown(bs);
   const _cap = p.chantCapacity ?? 1;
@@ -104,7 +106,7 @@ function renderBattle(S, L) {
     + `${_mini ? `｜迷你${_mini}张（列得出不占位）` : ''} | `
     + `咏唱容量 ${Math.min(_bd.chantW, _cap)}/${_cap}`);
   L.push(`手牌:`);
-  // 咏唱图例（0927 实录：咏唱被当成一次性结算，第二下把引擎解除了——点亮/解除语义常驻提示）
+  // 咏唱图例（不注明的话咏唱会被当成一次性结算，第二下就把已点亮的咏唱解除——点亮/解除语义常驻提示）
   if (bs.zones.hand.some((c) => defOf(c).cardMode === 'chant')) {
     L.push('  ※ 咏唱：打出=点亮（每回合P5自动触发，占咏唱容量+手牌权重）；已点亮的再打出=解除离场');
   }
@@ -121,7 +123,7 @@ function renderBattle(S, L) {
       for (const z of ['hand', 'deck', 'burnt', 'pending']) for (const c of bs.zones[z]) byId.set(c.uniqueID, c);
       L.push(`  候选（来源 ${pi.source ?? '?'}，共 ${pi.candidates.length} 张）:`);
       // 候选可能是区内 runtime（uniqueID）或纯 defId（发现池等尚未入区的卡）——defId
-      // 也解析成中文名+卡面（0927 实录：候选只显 fireControlDisturb 裸 id，应答还得敲 id）
+      // 也解析成中文名+卡面
       pi.candidates.forEach((id, i) => {
         const rt = byId.get(id);
         if (rt) { L.push(`    [${i + 1}] ${defOf(rt).name}`); return; }
@@ -167,26 +169,25 @@ function renderRoom(S, L) {
   const room = run.currentRoom;
   // 合并房（campTraining）两部分独立计时：完成态看 run.roomData 的旗标，不看
   // S.roomDone——它是单旗标，任一部分动作都会置位，按它早退会把另一部分的动作入口
-  // 一起藏掉。2026-09-18 训练改版：训练的"完成"= 开局（trained）且可选段收束
+  // 一起藏掉。训练的"完成"= 开局（trained）且可选段收束
   // （optionalDone 或从未掷候选也不欠尾款）。
   const trainingSettled = !!run.roomData?.trained
     && !run.roomData?.drawChoices && !run.roomData?.pendingUpgrade;
   const roomDone = room === 'campTraining'
     ? (!!run.roomData?.campUsed && trainingSettled)
-    : room === 'training'
-      ? trainingSettled
-      : S.roomDone;
+    : S.roomDone;
   L.push(roomDone
     ? '状态：本房间动作已完成 → next 离开（售货机不受限，仍可 act shop buy）'
     : '状态：房间动作未完成（可选动作见下）');
   // 售货机与房间**并存**（不占房间名额）：任何房间都可能同层有货架
   if (run.shop) renderRoomShop(S, L);
+  // 三机同房：老虎机与银行机随商店房渲染，不受房间完成态限制
+  if (room === 'shop') renderRoomSlot(S, L);
   if (roomDone) {
-    // 状态行已在段首统一给出（report-r1-A 缺陷#8：避免有的房间给提示、有的不给）
+    // 状态行已在段首统一给出（避免有的房间给提示、有的不给）
     return;
   }
-  if (room === 'camp' || room === 'campRest' || room === 'training' || room === 'campTraining') renderRoomCampTraining(S, L, room);
-  else if (room === 'slot') renderRoomSlot(S, L);
+  if (room === 'campRest' || room === 'campTraining') renderRoomCampTraining(S, L, room);
   else if (room === 'gurpas') renderRoomGurpas(S, L);
   else if (room === 'event') renderRoomEvent(S, L);
 }
@@ -198,13 +199,13 @@ function renderRoomShop(S, L) {
   L.push(`自动售货机${disc}｜持有 ${p.money} 金币：`);
   if (run.shop.broken) L.push('  瑞米：“上次逃得太狼狈了……忘记补货了……”');
   // 买不起的货直接标注差额——headless 没有 GUI 的红字价格，文本口径是唯一的可负担性信息
-  // （R8-A：P0 因为"试着点了最贵的看会不会触发什么"，被动买了货，丧失了主动选择权）
+  // （否则玩家"试着点最贵的看会不会触发什么"就会被动买了货，丧失主动选择权）
   run.shop.items.forEach((it, i) => L.push(`  [${i + 1}] ${it.label} — ${it.price} 金`
     + (it.sub ? `｜${plain(it.sub)}` : '') + (it.sold ? '（已售出）' : '')
     + (!it.sold && p.money < it.price ? `（还差 ${it.price - p.money} 金）` : '')));
   if (run.shopPending) {
     if (run.shopPending.kind === 'relic') {
-      // 遗物包三选一（2026-09-13 用户定）：稀有度 + 名 + 效果，claim -1 放弃
+      // 遗物包三选一：稀有度 + 名 + 效果，claim -1 放弃
       L.push(`  遗物包待选（${run.shopPending.rarity} 级，三选一，可放弃）:`);
       run.shopPending.choices.forEach((id, i) => {
         const def = getRelicDefinition(id);
@@ -226,7 +227,7 @@ function renderRoomShop(S, L) {
 }
 
 // 营地部分与训练部分各自一段；合并房（campTraining）两段都渲染
-// 2026-09-18 训练改版：训练必做且先于篝火；可选段 = 四选一抓卡（抓了欠一次升级）
+// 训练必做且先于篝火；可选段 = 四选一抓卡（抓了欠一次升级）
 function renderRoomCampTraining(S, L, room) {
   const run = S.run;
   const renderCamp = () => {
@@ -236,7 +237,7 @@ function renderRoomCampTraining(S, L, room) {
     }
     const optCn = { recoverRemi: '找回瑞米(remi)', rest: '休整(rest)' };
     L.push(`营地。可用: ${campOptions(run).map(o => optCn[o] ?? o).join(' / ')}`
-      + `（act rest | act remi——2026-09-21 D4：营地不再能升级卡）`);
+      + `（act rest | act remi）`);
   };
   const renderTraining = () => {
     const deckIdx = (rt) => `[${run.player.deck.indexOf(rt) + 1}]`;
@@ -275,12 +276,10 @@ function renderRoomCampTraining(S, L, room) {
       L.push('训练部分：已完成（每房一次）');
     }
   };
-  if (room !== 'training') {
-    if (run.roomData?.campUsed) L.push('营地部分：已用过（每房一次）');
-    else renderCamp();
-  }
-  if (room !== 'camp' && room !== 'campRest') renderTraining();
+  if (run.roomData?.campUsed) L.push('营地部分：已用过（每房一次）');
+  else renderCamp();
   if (room === 'campTraining') {
+    renderTraining();
     L.push(run.roomData?.pendingUpgrade
       ? '（抓卡尾款未清：先 act upmode c|b 选模式，再 act up <构筑#> <卡名>）'
       : !run.roomData?.trained
@@ -293,7 +292,7 @@ function renderRoomSlot(S, L) {
   const run = S.run;
   const p = run.player;
   const v = slotView(run);
-  // 「单价」与「免费」并列展示被三路试玩先后误读成"免费也在扣钱"——免费次数在手时
+  // 「单价」与「免费」并列展示会被误读成"免费也在扣钱"——免费次数在手时
   // 直接说"本次免费"，付费才报单价（免费抽不涨价）。
   L.push(`老虎机：${v.freeRolls ? `本次拉杆**免费**（剩 ${v.freeRolls} 次）` : `本次单价 ${v.cost} 金币`}（付费每抽 +${SLOT.costStep}）｜持有 ${p.money}`
     + `｜小奖 ${Math.round(v.minorChance * 100)}% 大奖 ${Math.round(v.majorChance * 100)}%（未中累加）`);
@@ -396,7 +395,7 @@ function renderAscension(S, L) {
 function renderPrep(S, L) {
   const run = S.run;
   const p = run.player;
-  // 塔楼改制：房间类层无遭遇——报楼层身份（kind 表），战斗层照旧列编成
+  // 房间类层无遭遇——报楼层身份（kind 表），战斗层照旧列编成
   if (!run.encounter?.length) {
     const kind = run.roomTable?.[run.floor] ?? '?';
     L.push(`本层楼层: ${kind}（房间层，无战斗）→ next 进房`);
@@ -408,7 +407,7 @@ function renderPrep(S, L) {
     }).join(' + ')}`);
   }
   {
-    // 未装备遗物显式提醒（买/抽到忘装 = 整场不生效，第 2 轮试玩点名的最大摩擦点）
+    // 未装备遗物显式提醒（买/抽到忘装 = 整场不生效）
     const costOf = (id) => { const d = getRelicDefinition(id); return d?.nonSlot ? 0 : (d?.cost ?? 1); };
     const unequipped = (p.relics ?? []).filter(
       id => !(p.equippedRelics ?? []).includes(id) && !getRelicDefinition(id)?.nonSlot);
@@ -480,7 +479,7 @@ export function renderLib(S) {
   return L.join('\n');
 }
 
-// 遗物一览（只读）：拥有的全部遗物 + 效果文本 + 槽位占用（report-r1-A 缺陷#7）
+// 遗物一览（只读）：拥有的全部遗物 + 效果文本 + 槽位占用
 export function renderRelics(S) {
   const run = S.run;
   const p = run.player;
@@ -515,7 +514,7 @@ export function renderTerms() {
 }
 
 // 战斗长日志（log [N]，默认 40，上限 200）：「最近结算」只给尾部 10 条，复杂回合的
-// 中间过程（0927 实录：咏唱解除的证据行被截掉，只能靠读源码复盘）需要更长窗口核对。
+// 中间过程需要更长窗口核对。
 export function renderLog(S, tail = 40) {
   const n = Math.max(1, Math.min(200, Number.isFinite(tail) ? tail : 40));
   const log = battleLogText(S, n);
@@ -524,7 +523,7 @@ export function renderLog(S, tail = 40) {
 }
 
 // 规则速查（rules）：回合结构/基础语义/主语约定。LLM 试玩常因机制口径不清吃大亏
-// （0927 实录：咏唱当一次性结算、焰刃「正在燃烧」读成目标燃烧、以为留手会弃掉）。
+// （如把咏唱当一次性结算、焰刃「正在燃烧」读成目标燃烧、以为留手会弃掉）。
 // 事实源：instructions/turn.js（七阶段）、battleRoot.js（PreBattle/护盾清零/魏启半开）、battle.md。
 export function renderRules() {
   const L = ['【规则速查】（词条细则看 terms；本表只讲结构与时序）'];

@@ -1,7 +1,7 @@
 // 壁烛台（CATALOG #73）：「单/双烛铁托，烛泪垂凝」——wallDecor（metal+stone 蜡+unlit 焰 三族）。
 // 原点=墙面挂点（z=0 贴墙，+z 朝室内，同 wallTorch 约定）；band=['low','mid'] 双带。
 // 铁托=斜出臂 + 端头烛杯（多烛左右摊开）；烛泪=P.wax 小 cyl 自托沿下垂挂（垂凝残迹）。
-// 布光职责：tags 声明 lightSource/fire——不私设 PointLight（CATALOG §6）；烛焰=unlit
+// 布光职责：tags 声明 lightSource/fire——不私设 PointLight；烛焰=unlit
 // 冷白小锥（同 candleStand 语言）。变体走 build(opts)：烛数 1~3 / 燃灭。
 
 import * as THREE from 'three';

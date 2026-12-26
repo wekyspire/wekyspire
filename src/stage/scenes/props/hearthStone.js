@@ -1,7 +1,7 @@
 // 小火塘（CATALOG2 编号 40）：「石砌矮圈+炭堆余温」——prop/floor（stone+unlit 双族）。
 // 原点=塘心（y=0 落地）；单圈毛石+断续二层加砌读作石砌矮圈（塘径约 3.5，M 档）；
 // 塘内暗床（unlit P.night）+压暗炭块小丘+暗红余温炭块（shade(P.ember, 压暗)）。
-// 布光职责：tags 声明 lightSource/fire 即「这里有火」——不私设 PointLight（CATALOG §6）；
+// 布光职责：tags 声明 lightSource/fire 即「这里有火」——不私设 PointLight；
 // 余温只埋炭不点焰（与火盆 brazierFire 的明焰拉开差距）。变体走 build(opts)：
 // 圈石数/加砌数/余温炭块数/圈外散石。
 

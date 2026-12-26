@@ -6,18 +6,16 @@
 //
 // 结算期选牌（await input）的既有范式：技能 use(sctx, stage) 分段，段 N 提交
 // requestHandSelection/requestDeckSelection 并 return false，段 N+1 读 selected(...)。
-// 参考实现：test/asyncInput.test.js、test/deckCraft.test.js。
 
 import { aliveEnemies } from '../state/battleState.js';
 import { getSkillDefinition, hasSkill } from '../skills/registry.js';
-import { handIndexAtPlay, handLimitOf, effectiveHandCount } from '../skills/helpers.js';
 import { DealDamageInstruction, GainShieldInstruction } from '../instructions/combat.js';
 import { AddEffectInstruction } from '../instructions/effects.js';
 import {
   DrawCardsInstruction, AddCardInstruction, BurnCardInstruction,
   DiscardCardInstruction, MoveCardInstruction, GainCardPowerInstruction,
 } from '../instructions/cards.js';
-import { PlayerTurnEndInstruction, ChantTriggerInstruction } from '../instructions/turn.js';
+import { PlayerTurnEndInstruction } from '../instructions/turn.js';
 import AwaitPlayerInputInstruction from '../instructions/input.js';
 import { enemyTarget, resolvedDamageText, previewDamageAmount, previewBurnStacks } from './skills.js';
 
@@ -41,11 +39,6 @@ export function randomAliveEnemy(sctx) {
 }
 
 // ---- 位置语义（统一读「打出那一刻」，与 handIndexAtPlay 同源）----
-
-// 自身的出牌时点手位（不在手牌返回 -1）
-export function handIndex(sctx) {
-  return handIndexAtPlay(sctx);
-}
 
 // 【后手】：此牌作为手牌中**最后一张自由牌**打出（NAMED.md 同口径）——
 // 判据是位置：打出那一刻其右侧没有别的自由牌（右侧全是激活咏唱不挡；左侧的牌不管），
@@ -153,12 +146,6 @@ export function drawCards(sctx, count, opts = {}) {
   sctx.kernel.submitInstruction(new DrawCardsInstruction({ count, ...opts }));
 }
 
-// 抽到手牌上限（虚形拳「后手：抽满手牌」；按加权口径算差额）
-export function drawToHandLimit(sctx) {
-  const room = handLimitOf(sctx) - effectiveHandCount(sctx);
-  if (room > 0) drawCards(sctx, room);
-}
-
 // 造牌入场。index: null=末尾 | 数字 | 'random'（洗入类用 'random'）
 export function addCard(sctx, defId, { toZone = 'deck', index = null, overrides = {} } = {}) {
   sctx.kernel.submitInstruction(new AddCardInstruction({ defId, toZone, index, overrides }));
@@ -206,11 +193,6 @@ export function leaveHandAtTurnEnd(sctx) {
   };
 }
 
-// 【快速咏唱】：提前触发一次咏唱节拍（P5 挂载点复用）
-export function triggerChant(sctx) {
-  sctx.kernel.submitInstruction(new ChantTriggerInstruction());
-}
-
 
 // ---- 结算期选牌 ----
 
@@ -224,12 +206,12 @@ export function triggerChant(sctx) {
  *
  * 呈现口径（`picker`，前端据此选交互）：
  *   · **多选（max > 1）永远走覆盖层**（'overlay'）：卡阵 + 逐张点选 + 确认按钮——
- *     多选只有这一条路，不再有其他通道。
+ *     多选只有这一条路。
  *   · 单选（max = 1）：手牌来源**原地点牌即应答**；非手牌来源仍走覆盖层（场景里无可点对象）。
  *
  * 候选为空时**返回 null 不提交**（空集无合法应答，会把界面挂死）——调用方据此跳过。
  * 形状：`{ kind:'selectCards', source, min, max, reason, picker?, candidates:[uniqueID], flavor? }`
- * （**不再有 `count` 字段**：min/max 是规范，count 是已废弃的旧口径。）
+ * （**没有 `count` 字段**：min/max 是规范。）
  * flavor：语义风味标记（现仅 'discard' 弃牌）——前端据此给已选未确认的候选挂
  * 将弃红框预告；纯 UI 提示，不参与结算。
  */
@@ -298,7 +280,7 @@ export function selected(instr) {
 // 是否刀法牌（培植/开刃/磨刀系列的作用域判定）。
 // 判据 = **刀子体系**（def.subsystem === 'blade'）：碎铁/出鞘等**斩的衍生与处理牌**
 // 是刀法牌（吃到关于刀法牌的一切效果与增益——养刀术/锻刀术/练刀/磨刀系）；
-// 归属展示走页脚子体系小项，keywords 不再携带分类标记。
+// 归属展示走页脚子体系小项，keywords 不携带分类标记。
 export function isBladeCard(card) {
-  return getSkillDefinition(card.defId)?.subsystem === 'blade';
+  return getSkillDefinition(card.defId).subsystem === 'blade';
 }

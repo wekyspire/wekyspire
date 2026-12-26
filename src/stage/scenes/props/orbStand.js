@@ -3,7 +3,7 @@
 // 托座=柱础束腰轮廓（lathe：盘座→细腰→束颈）+ 颈上承球窝；球窝周沿三/四支爪钩斜上兜住
 // 球腰（aim 定向）。幽光球=双层：玻璃族半透明青球壳 + 内芯 unlit 幽光球（glowCyan，晶簇/
 // 微光蘑菇专用 token）——壳读体积、芯读光源。布光职责：tags 声明 lightSource 即"这里有光"
-// ——不私设 PointLight（CATALOG §6）。变体走 build(opts)：球径 orbR / 爪数 claws / 球芯燃否 lit。
+// ——不私设 PointLight。变体走 build(opts)：球径 orbR / 爪数 claws / 球芯燃否 lit。
 
 import * as THREE from 'three';
 import { P, K, shade } from '../kit/index.js';

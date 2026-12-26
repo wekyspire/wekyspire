@@ -15,15 +15,14 @@ import { getEffectDefinition } from '../effects/registry.js';
 import { getRelicDefinition } from '../relics/registry.js';
 import { draftRelic } from '../relics/draft.js';
 import { BODY_STARTER_DECK } from '../content/bodySkills.js';
-import { refreshRunModifiers, grantRelic, equipRelic, unequipRelic } from '../run/prep.js';
-import { promoteCard, gatedPromotionTargets } from '../run/promotion.js';
+import { refreshRunModifiers, grantRelic, removeRelic, equipRelic, unequipRelic } from '../run/prep.js';
+import { promoteOrThrow, gatedPromotionTargets } from '../run/promotion.js';
 import { LEINO_DIMENSIONS } from '../run/ascension.js';
 import { ensureEncounter, enterRoomEffects } from '../run/runFlow.js';
 import { spawnRewards, chooseRewardPack, availablePacks } from '../run/rewards.js';
 
-// 走 baseStats + 重算的「上限类」字段 → 该字段在 baseStats 里的键名
+// 走 baseStats + 重算的「上限类」字段 → 该字段在 baseStats 里的键名（maxHp 走上方特例）
 const BASE_STAT_FIELDS = Object.freeze({
-  maxHp: 'maxHp',
   maxMana: 'maxMana',
   maxActionPoints: 'maxActionPoints',
   maxHandSize: 'maxHandSize',
@@ -87,18 +86,18 @@ export function removeCard(run, uniqueID) {
   const i = deck.findIndex(rt => rt.uniqueID === uniqueID);
   if (i < 0) throw new Error(`调试：牌组中没有这张卡（${uniqueID}）`);
   const [rt] = deck.splice(i, 1);
-  return `移除卡牌「${getSkillDefinition(rt.defId)?.name ?? rt.defId}」`;
+  return `移除卡牌「${getSkillDefinition(rt.defId).name}」`;
 }
 
-/** 升级一张卡（走正式晋升：等阶门禁 + 分叉目标，与营地/训练同一函数）。 */
+/** 升级一张卡（走正式晋升：等阶门禁 + 分叉目标，与营地/训练同一函数）。
+ * 未指定分叉目标时取第一个可用目标（不消耗 run.rng，调试操作保持确定）。 */
 export function promoteCardAt(run, uniqueID, targetId = null) {
   const before = run.player.deck.find(rt => rt.uniqueID === uniqueID);
   if (!before) throw new Error(`调试：牌组中没有这张卡（${uniqueID}）`);
-  const fromName = getSkillDefinition(before.defId)?.name ?? before.defId;
+  const fromName = getSkillDefinition(before.defId).name;
   const target = targetId ?? gatedPromotionTargets(run, getSkillDefinition(before.defId))[0] ?? null;
-  const out = promoteCard(run, uniqueID, target);
-  if (!out) throw new Error(`「${fromName}」暂无可用晋升目标`);
-  return `升级：${fromName} → ${getSkillDefinition(out.defId)?.name ?? out.defId}`;
+  const out = promoteOrThrow(run, uniqueID, target);
+  return `升级：${fromName} → ${getSkillDefinition(out.defId).name}`;
 }
 
 /** 牌组重置为初始卡组（默认起始卡组 = 体修基础包）。 */
@@ -113,14 +112,9 @@ export function grantRelicById(run, relicId) {
   return `获得遗物「${relicId}」`;
 }
 
-/** 移除一件遗物（背包 + 装备表 + 次数表全清，随后重算修正）。 */
+/** 移除一件遗物（走 removeRelic：背包、装备表、次数表全清，重算修正）。 */
 export function removeRelicById(run, relicId) {
-  const p = run.player;
-  if (!p.relics.includes(relicId)) throw new Error(`调试：背包中没有遗物 ${relicId}`);
-  p.relics = p.relics.filter(id => id !== relicId);
-  p.equippedRelics = p.equippedRelics.filter(id => id !== relicId);
-  delete run.relicUses[relicId];
-  refreshRunModifiers(run);
+  removeRelic(run, relicId);
   return `移除遗物「${relicId}」`;
 }
 
@@ -149,7 +143,7 @@ export function setInvulnerable(run, on) {
 export function clearDebuffs(run) {
   const p = run.player;
   const before = p.effects.length;
-  p.clearEffects(e => getEffectDefinition(e.effectId)?.type === 'debuff');
+  p.clearEffects(e => getEffectDefinition(e.effectId).type === 'debuff');
   return `清除负面效果 ${before - p.effects.length} 项`;
 }
 
@@ -225,5 +219,5 @@ export function grantRandomRelic(run, rarity = null) {
   if (!id) return '随机遗物：池空（无兜底件）';
   grantRelic(run, id);
   const def = getRelicDefinition(id);
-  return `获得随机遗物「${def?.name ?? id}」（${def?.rarity ?? '?'}）`;
+  return `获得随机遗物「${def.name}」（${def.rarity ?? '?'}）`;
 }

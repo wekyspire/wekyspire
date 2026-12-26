@@ -17,10 +17,12 @@
 // 占位说明：事件美术只是"取图用的 key"，真素材丢 `src/assets/images/events/<key>.webp` 自动顶替。
 import { allEvents, hasEvent, getEventDefinition } from '../../events/registry.js';
 import { createRunContext } from '../runContext.js';
-import { fixedEventOfKind, kindStaticOf } from '../towerLayout.js';
+import { fixedEventOfKind } from '../towerLayout.js';
+import { roomOf } from '../runFlow.js';
+import { weightedPick } from '../../state/rng.js';
 
 /** 该事件是否允许在当前 run 出现（模式门禁 + 内容自定义前提；固定事件不进池）。 */
-export function eventEligible(run, def) {
+function eventEligible(run, def) {
   if (def.fixed) return false;
   const mode = def.mode ?? 'both';
   if (mode === 'story' && !run.storyMode) return false;
@@ -29,7 +31,7 @@ export function eventEligible(run, def) {
 }
 
 /** 当前可用事件池（按注册序；权重在抽取时用）。 */
-export const eventPool = (run) => allEvents().filter(def => eventEligible(run, def));
+const eventPool = (run) => allEvents().filter(def => eventEligible(run, def));
 
 // 缓存命中才复用；内容被删/改名（本地开发）时退回重抽，不让旧 id 把房间打死
 const findScript = (id) => (id && hasEvent(id) ? getEventDefinition(id) : null);
@@ -43,21 +45,17 @@ export function eventScriptOf(run) {
   if (run.currentRoom !== 'event') throw new Error('当前不在事件房');
   const cached = findScript(run.roomData?.eventId);
   if (cached) return cached;
-  const fixed = fixedEventOfKind(run.roomTable?.[run.floor] ?? kindStaticOf(run.floor));
+  const kind = roomOf(run, run.floor);
+  const fixed = fixedEventOfKind(kind);
   if (fixed) {
-    if (!hasEvent(fixed)) throw new Error(`固定事件未注册：${fixed}（kind=${run.roomTable?.[run.floor]}）`);
+    if (!hasEvent(fixed)) throw new Error(`固定事件未注册：${fixed}（kind=${kind}）`);
     run.roomData = { ...(run.roomData ?? {}), eventId: fixed };
     return getEventDefinition(fixed);
   }
   const pool = eventPool(run);
   if (!pool.length) throw new Error('没有可用的事件（事件池为空或全被 requires/模式挡掉）');
-  const total = pool.reduce((s, d) => s + Math.max(0, d.weight ?? 1), 0);
-  let roll = run.rng.next() * total;
-  let script = pool[pool.length - 1];
-  for (const d of pool) {
-    roll -= Math.max(0, d.weight ?? 1);
-    if (roll < 0) { script = d; break; }
-  }
+  const picked = weightedPick(pool.map(d => [d, Math.max(0, d.weight ?? 1)]), run.rng);
+  const script = picked ? picked[0] : pool[pool.length - 1];
   run.roomData = { ...(run.roomData ?? {}), eventId: script.id };
   return script;
 }
@@ -105,8 +103,8 @@ export function resolveEvent(run, choiceId, ctx = null) {
   };
 }
 
-/** 该事件的默认选项（无头驱动/兜底用：不选就是第一个）。 */
-export const defaultEventChoice = (run) => eventView(run).choices[0]?.id ?? null;
+/** 该事件的默认选项（无头驱动用：不选就是第一个）。 */
+const defaultEventChoice = (run) => eventView(run).choices[0]?.id ?? null;
 
 /**
  * 无头入口（RunDriver / 试玩引擎 / 测试）：抽事件 + 用默认选项结算。

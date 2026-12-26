@@ -1,6 +1,6 @@
 // 小陶罐（CATALOG2 #23）：「矮胖小罐（柱顶件）」——容器类 prop（陶器 stone + 罐口 unlit 双族）。
 // 原点=底面中心（y=0 落地）；矮胖剪影：小底→圆鼓腹→急收短颈外翻小口，高约 1.2、腹径约 1.4。
-// mount 双宿主 ['floor','smallWallTop']（S 档柱顶件，宿主准入见 CATALOG §1.2）。
+// mount 双宿主 ['floor','smallWallTop']（S 档柱顶件）。
 // 变体走 build(opts)：fat 丰满度（0.85 偏瘦 ~ 1.2 圆胖）；rng 驱动确定性。
 
 import * as THREE from 'three';

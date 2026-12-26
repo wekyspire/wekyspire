@@ -71,10 +71,9 @@ function fitText(ctx, text, { fontPx, maxW, weight = 'normal' }) {
  * ⚠ **不加底板、不加边框**：美术素材自带 alpha，售货机柜内色彩干净、
  * 没有可辨认性问题——加一层深色货盘/描边只会把"立在货架上的实物"读成一张 UI 卡片。
  * 文字直接浮在图下方（黑描边保证在亮柜内也读得清）。
- * @returns {{texture, canvas}|null} 无 document（node/headless）→ null
+ * @returns {{texture, canvas}}
  */
 function bakeCard(item, artTex) {
-  if (typeof document === 'undefined') return null;
   const { w: W, h: H } = CARD_PX;
   const canvas = document.createElement('canvas');
   canvas.width = W;
@@ -162,9 +161,9 @@ export function createVendingMachineRig({
     focused: false,   // 相机怼脸中（商品 hover 说明的门禁：未怼脸时商品完全不可交互）
   };
 
-  // ---- 显示条：烘字（余额），与银行机同一套（bakeBoldText 小字号 + 描边） ----
+  // ---- 显示条：烘字（余额），bakeBoldText 小字号 + 描边 ----
   function bakeDisplay(text) {
-    if (!display || typeof document === 'undefined') return;
+    if (!display) return;
     const out = bakeBoldText(text || '', { fontPx: 26, tint: '#f4f8ff', stroke: 'rgba(6,10,16,0.85)' });
     display.material.map?.dispose?.();
     display.material.map = out.texture;
@@ -210,7 +209,6 @@ export function createVendingMachineRig({
     if (key === tile.texKey) return;
     const baked = bakeCard(it, artTex);
     tile.texKey = key;
-    if (!baked) return;                                // node/headless：只有几何，不烘字
     tile.mat.map?.dispose?.();
     tile.texture?.dispose?.();
     tile.texture = baked.texture;

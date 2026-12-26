@@ -1,8 +1,11 @@
-// 剧本注册表（fx 架构「剧本」筐，Phase 3）：
+// 剧本注册表：
 // 一文件一剧本，显式装配（不用 import.meta.glob——与 core 内容注册表同律）。
 //   bosses/     Boss 转阶段/特殊战斗演出（core 经 presenter.playScript 触发）
-//   cutscenes/  幕间/事件编排（cutscene 播放器直调，不经 core）
-//   cameras/    跨战斗复用的相机行为（内容归属原则：Boss 专属机位跟 Boss 剧本同文件）
+//   enemies/    小怪演出：逐章文件（chapter1/chapter2）、起手族模板（families）、
+//               形体件库（fxPieces）
+//   enemyAct.js 敌方行动起手剧本（core aiAct 经 presenter.playScript 触发）
+// Boss 专属机位跟 Boss 剧本同文件（随 pushOverride 的 controller.poses 登记）。
+// 取用口：BattleStage 的 ANIM_SCRIPT 节拍、cutscene 播放器的 fx 步骤，都按 id 查 getScript。
 // 剧本签名：async (sctx) => {}；sctx = {
 //   ctx        协程原语（tween/custom/wait/waitEvent/spawn/onKill，见 fx/script.js）
 //   args       core 侧透传的标量参数（unit 等一律 uniqueID 标量，wire 可序列化）
@@ -38,7 +41,6 @@ export function registerScript(id, fn) {
 }
 
 export function getScript(id) { return REG.get(id) ?? null; }
-export function hasScript(id) { return REG.has(id); }
 
 // ---- 显式装配 ----
 registerPyroScripts(registerScript);

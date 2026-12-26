@@ -1,4 +1,4 @@
-// StageAnimator（§4.5）。
+// StageAnimator。
 // 注册表 uniqueID → { object3D, state, currentTweens }。两态模型：
 //   free（idle）    无租约——常驻驱动权归 HandSprings（朝 zone 静止位收敛）
 //   leased（animating | dragging）指令动画/玩家拖拽临时租借；租约结束
@@ -12,7 +12,6 @@
 // 缺省取 onComplete（落地语义：被顶杀的动画就地硬化终态并回执）；需要区分
 // 「正常完成/被杀」的调用方显式传 onInterrupt。
 //
-// tween 工厂可注入（缺省 gsap timeline），node 单测用同步假 tween 验证状态机。
 // 完成回调链：BattleStage 在 animate() 的 onComplete 里回发 animation-instruction-finished。
 
 import gsap from 'gsap';
@@ -25,7 +24,7 @@ export const ANIMATOR_STATES = Object.freeze({
 
 const DEFAULT_EASE = 'power2.out';
 
-// 默认 tween：一条 timeline 同步推 position/scale/rotation，返回可 kill 句柄
+// gsap tween：一条 timeline 同步推 position/scale/rotation，返回可 kill 句柄
 // delayMs：延迟启动（用于"停留"节拍——保持某姿态一段时间再进下一步）
 // onUpdate(progress)：逐帧进度回调——只服务通用键补间（进度代理 {t:0→1}）。
 //   gsap 原生 onUpdate 不带实参，这里必须显式回传被补间键的当前值，
@@ -66,12 +65,7 @@ export function gsapTween(object3D, to, { durationMs, ease = DEFAULT_EASE, onCom
 }
 
 export class StageAnimator {
-  /**
-   * @param {object} options
-   *   tween: (object3D, to, opts) => { kill() }   缺省 gsap 实现
-   */
-  constructor({ tween = gsapTween } = {}) {
-    this._tween = tween;
+  constructor() {
     this._registry = new Map(); // id -> { object3D, state, tweens: [] }
   }
 
@@ -135,11 +129,10 @@ export class StageAnimator {
     this._killTweens(id);
     entry.state = ANIMATOR_STATES.ANIMATING;
     const { onInterrupt = null, ...tweenOpts } = opts;
-    const record = { handle: null, onInterrupt: onInterrupt ?? opts.onComplete ?? null, done: false };
-    const handle = this._tween(entry.object3D, to, {
+    const record = { handle: null, onInterrupt: onInterrupt ?? opts.onComplete ?? null };
+    const handle = gsapTween(entry.object3D, to, {
       ...tweenOpts,
       onComplete: () => {
-        record.done = true;
         const i = entry.tweens.indexOf(record);
         if (i >= 0) entry.tweens.splice(i, 1);
         entry.state = ANIMATOR_STATES.IDLE;
@@ -147,7 +140,7 @@ export class StageAnimator {
       },
     });
     record.handle = handle;
-    if (!record.done) entry.tweens.push(record); // 同步假 tween 已完成的直接弃记录
+    entry.tweens.push(record);
     return handle;
   }
 
@@ -155,8 +148,6 @@ export class StageAnimator {
    * 自定义演出动画：补间一个进度代理 t∈[0,1]，逐帧回调 onUpdate(t)——
    * 曲线飞行/淡入淡出等自管轨迹的动画由此表达，同时保持租约语义
    * （ANIMATING 期间弹簧让位，完成后自动回落 idle，kill 走注册表）。
-   * onUpdate 只在真 gsap 下逐帧触发；同步测试 tween 至少保证 onComplete
-   * （调用方在 onComplete 里硬化终态，使无 onUpdate 的路径也能落位）。
    * onInterrupt 缺省取 onComplete（完成契约杀不死——见文件头）。
    */
   animateCustom(id, { durationMs = 300, ease, delayMs = 0, onUpdate = null, onComplete = null, onInterrupt = null } = {}) {
@@ -168,11 +159,10 @@ export class StageAnimator {
     this._killTweens(id);
     entry.state = ANIMATOR_STATES.ANIMATING;
     const proxy = { t: 0 };
-    const record = { handle: null, onInterrupt: onInterrupt ?? onComplete, done: false };
-    const handle = this._tween(proxy, { t: 1 }, {
+    const record = { handle: null, onInterrupt: onInterrupt ?? onComplete };
+    const handle = gsapTween(proxy, { t: 1 }, {
       durationMs, ease, delayMs, onUpdate,
       onComplete: () => {
-        record.done = true;
         const i = entry.tweens.indexOf(record);
         if (i >= 0) entry.tweens.splice(i, 1);
         entry.state = ANIMATOR_STATES.IDLE;
@@ -180,7 +170,7 @@ export class StageAnimator {
       },
     });
     record.handle = handle;
-    if (!record.done) entry.tweens.push(record);
+    entry.tweens.push(record);
     return handle;
   }
 

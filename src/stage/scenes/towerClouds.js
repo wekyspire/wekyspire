@@ -1,6 +1,5 @@
-// 雪云体积渲染（towerWilderness 的大气件，开工）——WebGPU 迁移 TSL 版
-// （原三段 GLSL（march/blur/composite）逐式平移，.glsl 源文件随之删除）：
-// **三段管线**（正确修法，结构与 GLSL 版一致）：
+// 雪云体积渲染（towerWilderness 的大气件）：
+// **三段管线**：
 //   ① mesh pass：场景（穹顶/雪原/塔/雪粒子）渲进 rtScene——HalfFloat linear 色 + 深度纹理
 //     （进 RT 时渲染器按目标判定不套 tone map/sRGB，整帧只在末段走一次）；
 //   ② 云 raymarch：1/4 分辨率 → rtCloud，**逐像素读场景深度线性化，march 到几何面
@@ -8,30 +7,26 @@
 //   ③ transmittance 合成：col = cloudInscatter + scene * T → 屏幕。
 // 接入 = StageManager 的 composeScene 钩子（MapStage 委托 composeFrame，BattleStage
 // 体积光同范式）；云体 = Worley base + perlin+worley detail 侵蚀 + 独立随风 offset 场。
-// **噪声源 = cloudNoise.js 烘焙的 64³ RGBA8 3D 纹理**（性能修复：WGSL
-// 程序噪声循环较 GLSL 慢 2-3 倍，1080p march 曾占帧耗 82%、4K 跌破 60fps——
-// 全部噪声改纹理采样后单步 ~110 次 hash → ~10 次采样；观感统计等价，公式未动）。
+// **噪声源 = cloudNoise.js 烘焙的 64³ RGBA8 3D 纹理**（WGSL 程序噪声循环慢，
+// 实时求值时 1080p march 占帧耗 82%、4K 跌破 60fps；全部噪声走纹理采样后单步约
+// 10 次采样，观感统计等价，公式未动）。
 // 云板按 y 求交，相机在云下/云内/云上三种相对位置同一路径（TOWER.md 四阶段）。
 // node/headless 可安全构造（RT/材质创建不触 GL；管线只在浏览器 composeFrame 里跑）。
 //
-// TSL 化要点（范式见 fx/unitBodyFx.js 头注六条；结构参照 scenes/volumetricMoon.js）：
-//   · 满屏大三角形顶点 trick → passes.js 的 makeFullScreenPass（PlaneGeometry(2,2)+
-//     正交相机）；四角世界射线的插值改在片元做 mix(mix(A,B,x),mix(C,D,x),y)——
-//     quad 上逐像素与旧 vUv 线性插值相等（双线性 vs 线性外推在可见区内逐像素同值）；
-//   · **NDC 深度不翻倍**：sceneRayDist 的线性化式本就是 [0,1] 深度约定（d=1 →
-//     viewZ=-far），对 WebGL 窗口深度与 WebGPU 投影 z∈[0,1] 逐项成立（three 的
-//     WebGPU 坐标系投影恰使 ndc z 与旧窗口深度同值）——无 z*2-1 类残留可删；
+// 实现要点（范式见 fx/unitBodyFx.js 头注六条；结构参照 scenes/volumetricMoon.js）：
+//   · 满屏 pass 用 passes.js 的 makeFullScreenPass（PlaneGeometry(2,2)+
+//     正交相机）；四角世界射线在片元做 mix(mix(A,B,x),mix(C,D,x),y) 插值；
+//   · **NDC 深度不翻倍**：sceneRayDist 的线性化式按 [0,1] 深度约定（d=1 →
+//     viewZ=-far），对 WebGPU 投影 z∈[0,1] 逐项成立，不需要 z*2-1；
 //   · march 早退：uMaxSteps 是调参位 uniform（非编译期常量）→ Loop 用固定 64 上界 +
-//     Break（步数用尽 / 走出板 / 透射率趋零，GLSL break 三条件逐条对应）；
+//     Break（步数用尽 / 走出板 / 透射率趋零）；
 //   · blur 自译而非复用 passes.js 的 tslBlur——后者只糊 rgb 且 alpha 写 1，会毁掉
 //     march 输出的透射率 alpha（composite 的 1-cl.a 依赖它）；本件 rgba 全通道同核；
 //   · **composite 直出线性 HDR**：tone map + sRGB 统一由渲染器帧末输出 blit 施加
-//     （flavor A，passes.js 头注「输出变换铁律」）——本件不碰
-//     renderer.toneMapping；曾短暂改回节点内 tone（UI pass 摘除窗口冲掉 blit tone
-//     的病灶，probe-blit 实测），flavor A 统一后病灶根除；
-//   · uniforms 全部 TSL uniform() 节点：key 与 .value 语义逐字不变（towerWilderness/
+//     （flavor A，passes.js 头注「输出变换铁律」）——本件不碰 renderer.toneMapping；
+//   · uniforms 全部 TSL uniform() 节点（towerWilderness/
 //     cloudGallery 的 syncParams 与 knob 直推 uniforms.uXxx.value——含 Vector2/Color
-//     的 set/setHex/copy 与 uFogColor 换共享 Color 实例，零改动）；纹理输入 =
+//     的 set/setHex/copy 与 uFogColor 换共享 Color 实例）；纹理输入 =
 //     TextureNode，composeFrame 每帧换 .value（场景深度 / blur 源 / composite 双源）；
 //     blackTex 兜底初始化防首帧 null。
 import * as THREE from 'three';
@@ -45,12 +40,12 @@ import {
   CLOUD_NOISE_CELLS, CLOUD_NOISE_SIZE, getCloudNoiseTexture, getCloudNoiseTextureAsync,
 } from './cloudNoise.js';
 
-const RT_SCALE = 0.25;          // 云 RT 1/4 分辨率（：省性能 + blur 降噪）
+const RT_SCALE = 0.25;          // 云 RT 1/4 分辨率（省性能 + blur 降噪）
 const CORNER_NDC = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
 const PI = 3.141592653589793;
 
-// ---- 分章观感预设（TOWER.md 四阶段；全部为用户 cloudGallery 实调值）----
-// 云板几何对齐塔楼（塔楼改制后：章 1 Boss 17 层前恰在云外、19-54 层云中、55 层起云上）：
+// ---- 分章观感预设（TOWER.md 四阶段）----
+// 云板几何对齐塔楼（章 1 Boss 17 层前恰在云外、19-54 层云中、55 层起云上）：
 // 层 f 相机锚 y = -58.5+(f-0.5)×7 → 17 层 57 / 19 层 71 / 53 层 309 / 55 层 323。
 // base 60 = 17 层上方 3 / 19 层下方 11；top 314 = 53 层上方 5 / 55 层下方 9。
 // ch1 = 一章塔外·云底仰视；ch2 = 二/三章·云中。towerWilderness.setStormLevel 按层
@@ -78,7 +73,7 @@ export const CLOUD_PRESETS = {
 
 // ================= 云 march 节点链（噪声源 = cloudNoise.js 烘焙 3D 纹理，见该文件头注）====
 
-// 烘焙采样帮手：原 tcWorley(q, cell) ≡ R 通道 q/(cell×格数)；tcVnoise(q) ≡ B 通道
+// 烘焙采样帮手：R 通道 = worley，采样坐标 q/(cell×格数)；B 通道 = 值噪声，坐标
 // q/格数。平铺周期 = 格数×格长（世界单位），Repeat 包裹。通道语义见 cloudNoise.js。
 const texR = (u, q, cell) => texture3D(u.uNoise, q.div(cell.mul(CLOUD_NOISE_CELLS.R))).r;
 const texG = (u, q, cell) => texture3D(u.uNoise, q.div(cell.mul(CLOUD_NOISE_CELLS.G))).g;
@@ -103,7 +98,7 @@ const tcCloudField = Fn(([u, p]) => {
 
 // 细节侵蚀场：**perlin(B) + worley(G)**，独立于主场的更快随风 advect——
 // 高频絮条以错速扫过云体 → 云内视角读作薄纱掠面。
-// gust = 云内阵风倍率（GLSL 版的文件级 g_gust 可变全局在 TSL 无对应物，改穿参）。
+// gust = 云内阵风倍率（穿参）。
 const tcDetailField = Fn(([u, p, gust]) => {
   const q = p.add(vec3(u.uCloudWind.x, 0.0, u.uCloudWind.y)
     .mul(u.uCloudTime.mul(1.45).mul(gust))).mul(u.uDetailFreq);
@@ -112,7 +107,7 @@ const tcDetailField = Fn(([u, p, gust]) => {
 });
 
 // 独立随风 offset 场：**perlin(B) + worley(A)**——主场采样点被它水平推着走。
-// 云内视角 gust 加速 → 阵风脉冲 + 薄纱层掠过的大风感；wo y 分量为 0（风是水平的）。
+// 云内视角 gust 加速 → 阵风脉冲 + 薄纱层掠过的大风感；warpOffset 的 y 分量为 0（风是水平的）。
 const tcWarpOffset = Fn(([u, p, gust]) => {
   const q = p.add(vec3(u.uCloudWind.x, 0.0, u.uCloudWind.y)
     .mul(u.uCloudTime.mul(0.85).mul(gust))).mul(u.uWarpFreq);
@@ -151,8 +146,7 @@ const tcLightMarch = Fn(([u, p, L, distL]) => {
   return od;
 });
 
-// 多重散射近似（Schneider multi-octave，实时渲染惯用；用户描述的「更 smooth 的
-// phase + 指数衰减后的光强」即第 2+ 档=间接光估计）：od = 朝光光学深度，每档
+// 多重散射近似（Schneider multi-octave，实时渲染惯用）：od = 朝光光学深度，每档
 // 消光衰减 a、贡献衰减 b、相位平滑 c——低档 = 锐银边直接光，高档 = 包绕的间接光。
 const tcMultiscatter = Fn(([od, cosT]) => {
   const sum = float(0.0).toVar();
@@ -170,14 +164,14 @@ const tcMultiscatter = Fn(([od, cosT]) => {
 
 // 云 march 主 Fn：输出**线性空间**预乘色（RT 为 HalfFloat）：合成在末段做，tone map/sRGB
 // 只在渲染器输出 blit 走一遍（RT 不编码——与 r185 雾语义约定一致）。
-// 视线由四角射线在片元插值（GLSL 版在顶点插值 vRay——quad 上逐像素等价，见文件头注）。
+// 视线由四角射线在片元插值。
 const tcMarch = Fn(([u]) => {
   const vUv = uv();
   const vRay = mix(mix(u.uRayA, u.uRayB, vUv.x), mix(u.uRayC, u.uRayD, vUv.x), vUv.y);
   const rd = vRay.normalize();
   const outc = vec4(0.0).toVar();
 
-  // ---- 云板与视线求交（GLSL slabRange 内联——out 参数/bool 返回在 TSL 拆不开）；
+  // ---- 云板与视线求交（slab 法内联——out 参数/bool 返回在 TSL 拆不开）；
   // 相机在板内时 t0 = 0（内部环视），t1 ≤ 0 = 背离云板（无交）----
   const span = max(1.0, u.uCloudTop.sub(u.uCloudBase));
   const t0v = float(0.0).toVar();
@@ -220,7 +214,7 @@ const tcMarch = Fn(([u]) => {
         u.uCamPos.y.greaterThan(u.uCloudBase).and(u.uCamPos.y.lessThan(u.uCloudTop)),
         1.0, 0.0);
       const gust = mix(1.0, u.uGustBoost, inside);
-      // 云内步长收紧（特调）：近场细节更密；密度积分/抖动/截断同用有效步长
+      // 云内步长收紧：近场细节更密；密度积分/抖动/截断同用有效步长
       const effStep = u.uStepSize.mul(mix(1.0, u.uInnerStepScale, inside));
       t1v.assign(min(t1v, t0v.add(effStep.mul(40.0 * 8.0)))); // 掠射射线距离截断（步数上限兜底）
       // 抖动起步 + 1/4 分辨率 + 后端 blur → 步进条带不可见
@@ -230,8 +224,8 @@ const tcMarch = Fn(([u]) => {
       const acc = vec3(0.0).toVar();
       const cosSun = dot(rd, u.uSunDir);
       const phase = mix(tcHgPhase(cosSun, 0.55), tcHgPhase(cosSun, -0.25), 0.55).mul(u.uSunAmt);
-      // 早退三条件（GLSL break 逐条对应）：步数用尽（uMaxSteps 调参位 uniform，比较
-      // 用浮点）/ 走出云板 / 透射率趋零。固定 64 上界 = GLSL 原循环上界。
+      // 早退三条件：步数用尽（uMaxSteps 调参位 uniform，比较
+      // 用浮点）/ 走出云板 / 透射率趋零。固定 64 上界。
       Loop(64, ({ i }) => {
         If(float(i).greaterThanEqual(u.uMaxSteps)
           .or(t.greaterThanEqual(t1v))
@@ -266,7 +260,7 @@ const tcMarch = Fn(([u]) => {
               c.addAssign(u.uLanternColor.mul(atten).mul(tcMultiscatter(od, dot(rd, L))));
             });
             c.addAssign(vec3(0.9, 0.93, 1.0).mul(phase)
-              .mul(float(0.25).add(lit.mul(0.75)))); // 月光银边（原 ambient 项）
+              .mul(float(0.25).add(lit.mul(0.75)))); // 月光银边
             const a = oneMinus(exp(eroded.mul(densityScale).mul(u.uDensity).mul(effStep).negate()));
             acc.addAssign(c.mul(a.mul(T)));
             T.mulAssign(oneMinus(a));
@@ -274,15 +268,14 @@ const tcMarch = Fn(([u]) => {
         });
         t.addAssign(effStep);
       });
-      // 远云融雾（：融进**体积雾色调**，不融进天空盒）——只把颜色 lerp 到雾色，
+      // 远云融雾（融进**体积雾色调**，不融进天空盒）——只把颜色 lerp 到雾色，
       // 透射率不衰减（alpha 保留 = 远云是雾色云堤，不露出背后的天空渐变）。
       // 公式与场景 FogExp2 同形（平方指数，uHaze 语义 = 云雾等效密度，由
       // towerWilderness 随雾密度同步缩放）：远云堤在与地面全雾**同距离**处同步全融，
       // 地/云/穹面融成同一条暗雾带（地平线亮带）。
       // ⚠ 雾色必须以**预乘**形式进合成（composite = cl.rgb + scene·(1−cl.a)）：acc 本身
       // 预乘，融雾若裸写雾色，「远处没云 alpha≈0」的像素会输出满强度雾色叠在穹顶上
-      // = 雾色被记两次（雾+穹底 ≈ 2×亮度）——地平线上方一圈幽灵亮带的真凶
-      // （红色雾探针实测：alpha≈0 行 rgb=满红 + 穹底透出）。
+      // = 雾色被记两次（雾+穹底 ≈ 2×亮度）——地平线上方一圈幽灵亮带的真凶。
       const farF = oneMinus(exp(t0v.mul(t0v).mul(u.uHaze).mul(u.uHaze).negate()));
       // 云下仰视压暗：跨云底 smooth 过渡（爬升穿板不瞬跳），只压云体散射、融雾色不动
       const under = mix(u.uUnderShade, 1.0,
@@ -335,7 +328,7 @@ export function buildTowerClouds({
 } = {}) {
   // ---- 调参位（gallery / knob 实时改；运行期直接改 uniforms 的 .value）----
   // 观感初值 = ch1 预设（一章塔外）；游戏内由 towerWilderness.setStormLevel 按层
-  // 在 ch1/ch2 之间插值覆写。测试点光默认熄灭（：正式塔灯由 stage pass-in）。
+  // 在 ch1/ch2 之间插值覆写。测试点光默认熄灭（正式塔灯由 stage pass-in）。
   const params = {
     ...CLOUD_PRESETS.ch1,
     lanternDist: 24,      // 灯距相机（世界单位，沿视线前方）
@@ -379,7 +372,7 @@ export function buildTowerClouds({
   const tCompCloud = texture(blackTex);   // composite：云 march 结果
   // 烘焙云噪声（cloudNoise.js）：先建空 3D 纹理（全 0 = 暂时无云），烘焙完成
   // 就地填数 + needsUpdate 重传（同实例换内容，链不重编）；烘焙在启动期完成，
-  // 实践中无云窗口不可见）
+  // 实践中无云窗口不可见。
   const noiseTex = new THREE.Data3DTexture(
     new Uint8Array(CLOUD_NOISE_SIZE ** 3 * 4), CLOUD_NOISE_SIZE, CLOUD_NOISE_SIZE, CLOUD_NOISE_SIZE);
   noiseTex.minFilter = THREE.LinearFilter;
@@ -397,7 +390,7 @@ export function buildTowerClouds({
   const uTexel = uniform(new THREE.Vector2()); // 1/云 RT 尺寸
   const uDir = uniform(new THREE.Vector2(1, 0)); // blur 方向 (1,0)/(0,1)
 
-  // ---- uniforms（TSL uniform 节点；key 与 .value 语义逐字不变，调用侧零改动）----
+  // ---- uniforms（TSL uniform 节点，运行期直推 .value）----
   const uniforms = {
     uCamPos: uniform(new THREE.Vector3()),
     uCloudTime: uniform(0),
@@ -409,7 +402,7 @@ export function buildTowerClouds({
     uDensity: uniform(params.density),     // 消光峰值（每单位）
     uStepSize: uniform(params.stepSize),   // raymarch 步长（世界单位）
     uMaxSteps: uniform(params.steps),      // 步数上限（调参位）
-    uHaze: uniform(params.haze),           // 距离雾化系数：远云融进天空（防 RT 结果与雾带脱节）
+    uHaze: uniform(params.haze),           // 距离雾化系数：远云融进体积雾色调（防 RT 结果与雾带脱节）
     uSkyTop: uniform(new THREE.Color(0x82909e)),    // 与 towerWilderness SKY_TOP 同源（JS 侧覆盖）
     uSkyBottom: uniform(new THREE.Color(0x5c6169)), // 同 SKY_BOTTOM
     uFogColor: uniform(new THREE.Color(0x5c6169)),  // 场景雾色（towerWilderness 共享 FogExp2.color 实例）
@@ -448,7 +441,7 @@ export function buildTowerClouds({
   // ---- 全屏 pass（makeFullScreenPass = PlaneGeometry(2,2) + 正交相机，见 passes.js）----
   // march/blur 的 RT alpha 承载透射率语义（composite 的 1−cl.a 依赖它）→ keepAlpha
   // 必开：非透明材质片元末段被 NodeBuilder 强制 alpha=1（opaque_fragment），
-  // 塔楼全黑病灶即此（probe-cloudgal9 实测：rtCloud 全帧 alpha=1、无云区 rgb=0）。
+  // 塔楼全黑病灶即此。
   const marchScene = makeFullScreenPass(tcMarch(uniforms), { keepAlpha: true });
   const blurScene = makeFullScreenPass(tcBlur(tBlurSrc, uTexel, uDir), { keepAlpha: true });
   const compScene = makeFullScreenPass(tcComposite(tCompScene, tCompCloud));

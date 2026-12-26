@@ -7,7 +7,7 @@
 //   · notify()/panelStage()/roomStage() —— runController 里这些在构造之后才初始化；
 //     箭头闭包捕获词法绑定，运行期才取值，初始化顺序安全。
 //   · slot —— 同一对象引用（房间层舞台侧瞬态：老虎机演出播放态）。
-// 模块内的 core 调用随函数一起搬进来（见下方 import）。
+// 模块内的 core 调用见下方 import。
 
 import {
   bankDeposit, bankWithdraw, bankOverdraft, bankUpgrade, bankBurn,
@@ -17,7 +17,7 @@ import {
 } from '../core/run/rooms/gurpas.js';
 import {
   spinSlot, slotUpgrade,
-  devourSlot, devourableRelics, devourableCards, devourReady, slotView,
+  devourSlot, devourableRelics, devourableCards, devourReady,
 } from '../core/run/rooms/slotMachine.js';
 import { answerQuestion } from '../core/run/questions.js';
 import { panelSnapshot } from '../core/run/panelSnapshot.js';
@@ -30,7 +30,7 @@ export function createRunMachines(ctx) {
   const { run, slot, dedicatedSequencer, cutscene, showcase } = ctx;
 
   // ---- 机器内容触发 ----
-  // 恶魔 roll 解说（面板指引文本全删，改对话简述）——超额取款入账、机器切恶魔形态
+  // 恶魔 roll 解说（面板不放指引文本，走对话简述）——超额取款入账、机器切恶魔形态
   // 那一刻讲：生涯首次讲清规则（持久化 settings），之后每次只一句「你知道该干什么。」。
   // 让位必须带重试：上一发词条→金币特写常常还没收完（uiBusy），等待期间 pendingRoll
   // 翻篇即不解说（无墙钟：玩家节奏段）。
@@ -70,7 +70,7 @@ export function createRunMachines(ctx) {
   // 持久化在 settings（跨局只弹一次）；UI 上不放任何吞噬说明文本。
   function maybeTutorDevour() {
     if (settings.slotDevourTutored) return;
-    if (run.gameStage !== 'room' || run.currentRoom !== 'slot' || !devourReady(run)) return;
+    if (run.gameStage !== 'room' || run.currentRoom !== 'shop' || !devourReady(run)) return;
     if (dedicatedSequencer.findPending(i => i.meta?.event === 'room:devour-tutor')) return;   // 已有一份在等/在播
     enqueueFlowInstruction(dedicatedSequencer, {
       tag: 'devour-tutor', meta: { event: 'room:devour-tutor' },
@@ -80,14 +80,14 @@ export function createRunMachines(ctx) {
           if (settings.slotDevourTutored) return;   // 排队期间首份已播（无早消费后的防重入）
           // 限期让位（无墙钟：玩家节奏段）：模态开着等它收。⚠ 等待期出现产出待领
           // （slotPending）立即放弃本次——产出特写/选卡的呈现被本指令占队推迟会互等
-          // 死锁（P4a 门控实测形态）；放弃不消费标记，下一杆 onEnd / 进房钩子自然重试
+          // 死锁；放弃不消费标记，下一杆 onEnd / 进房钩子自然重试
           let bailed = false;
           await waitFor(() => {
             if (run.slotPending) { bailed = true; return true; }
             return !ctx.panelStage()?.uiBusy;
           });
           if (bailed) return;
-          if (run.gameStage !== 'room' || run.currentRoom !== 'slot' || !devourReady(run)) return;
+          if (run.gameStage !== 'room' || run.currentRoom !== 'shop' || !devourReady(run)) return;
           settings.slotDevourTutored = true;   // 开播前消费：放弃路径不烧生涯唯一一次
           persistSettings();
           await cutscene.play({
@@ -104,17 +104,17 @@ export function createRunMachines(ctx) {
     });
   }
 
-  // 进房钩子（恢复/重进覆盖）：赌厅入场景后查两个电平——喂满待教学、恶魔 roll 挂起待解说。
+  // 进房钩子（恢复/重进覆盖）：进商店房后查两个电平——喂满待教学、恶魔 roll 挂起待解说。
   // 读档恢复带出的 pendingRoll / 满进度由此兑现（恢复即重发，同问句驱动口径）。
   function onSlotRoomEntered() {
-    if (run.gameStage !== 'room' || run.currentRoom !== 'slot') return;
+    if (run.gameStage !== 'room' || run.currentRoom !== 'shop') return;
     maybeTutorDevour();
     maybeNarrateDemonRoll();
   }
 
   // ---- 银行机（与老虎机成对；SLOT_MACHINE.md §银行机）----
   function bankDo(kind, arg, arg2 = null) {
-    if (run.gameStage !== 'room' || run.currentRoom !== 'slot') return;
+    if (run.gameStage !== 'room' || run.currentRoom !== 'shop') return;
     try {
       if (kind === 'deposit') bankDeposit(run, arg ?? null);       // 缺省 = 全部存入
       else if (kind === 'withdraw') bankWithdraw(run);
@@ -160,7 +160,7 @@ export function createRunMachines(ctx) {
             await waitFor(() => !ctx.panelStage()?.showcasing);
             // 候选快照现场投影直喂（opts.snap）：不读分布式面板快照——boss-remove 窗口期
             // gameStage 已离 reward，battleStage 的面板分发是 setPanel(null)（读 _snap 必
-            // 空手）；现场投影既带 cardRemoval 段、也含刚领的奖励卡（P4a 前的陈旧窗旧病同除）
+            // 空手）；现场投影既带 cardRemoval 段、也含刚领的奖励卡
             const opened = ctx.panelStage()?.openUpgradePicker?.('bossRemove', {
               snap: panelSnapshot(run, {}),
               // 放弃（返回/关闭）= 机会作废，不留存
@@ -171,8 +171,8 @@ export function createRunMachines(ctx) {
               ctx.notify();
               return;
             }
-            // 等收起（含焚毁演出）。静默收（切幕 dismissModals 不触发 onSkip——旧实现
-            // 在这里会永远等不到回执）：没消费就收起 = 与放弃同判，机会作废。
+            // 等收起（含焚毁演出）。静默收（切幕 dismissModals 不触发 onSkip）：
+            // 没消费就收起 = 与放弃同判，机会作废。
             await waitFor(() => !ctx.panelStage()?.uiBusy);
             if (run.pendingCardRemoval > 0) { run.pendingCardRemoval = 0; ctx.notify(); }
           } finally {
@@ -185,16 +185,15 @@ export function createRunMachines(ctx) {
     });
   }
 
-  // ---- 古尔帕斯之店（35 层固定房；SHOP.md §二）----
+  // ---- 古尔帕斯之店（57 层固定房；SHOP.md §二）----
   function gurpasDo(kind, arg, arg2) {
     if (run.gameStage !== 'room' || run.currentRoom !== 'gurpas') return;
     try {
       if (kind === 'buy') {
         const res = buyGurpas(run, arg);
-        // 删卡服务（qa 断链）：付完款**当场**开全屏选卡——购买动作此前
-        // 只扣钱计次，选卡界面没人打开（来源表/意图都在，唯独缺这一跳）
+        // 删卡服务：付完款**当场**开全屏选卡
         if (res?.kind === 'remove') ctx.panelStage()?.openUpgradePicker?.('gurpasRemove');
-        // 遗物货架：买定即获得特写（授予源显式声明，不再依赖拥有集差分）
+        // 遗物货架：买定即获得特写（授予源显式声明，不依赖拥有集差分）
         if (res?.kind === 'relic' && res.relicId) showcase.presentRelic(res.relicId);
       }
       else if (kind === 'take') takeGurpasCard(run, arg);
@@ -208,15 +207,15 @@ export function createRunMachines(ctx) {
 
   // ---- 老虎机拉杆（转轮 = 纯演出指令）----
   // 逻辑先行（spinSlot 扣费定奖挂 slotPending=问句），转轮随后揭示产出：
-  //   · start 直调当前宿主的 playSlotSpin（RoomStage 机器 rig / MapStage 降级转轮，
-  //     同一指令的两个宿主实现），播完回执 sequencer.finish；
+  //   · start 直调宿主的 playSlotSpin（RoomStage 转发给老虎机 rig；没有 rig 时
+  //     立即回执），播完回执 sequencer.finish；
   //   · onEnd（apply-point 'end'）落揭示载荷（slot.lastSpin + notify）——回执与
   //     durationMs 保险丝两条完成路径都走它，转轮卡死也不会把「转动中」闸门锁死；
   //   · 产出特写/多选一由问句驱动接管（runQuestions，等转轮落定拍）。
   function spin() { // 可重复消费（每次扣费/消耗免费 roll）；roll 动画经 run sequencer 串行编排
-    if (run.gameStage !== 'room' || run.currentRoom !== 'slot') return;
+    if (run.gameStage !== 'room' || run.currentRoom !== 'shop') return;
     if (run.slotPending) return; // 上一次产出还没处理
-    // 转轮在播即拒（类型化队列查询，不依赖面板置灰——P4a 门控下置灰随空闲沿补发，
+    // 转轮在播即拒（类型化队列查询，不依赖面板置灰——置灰随空闲沿补发，
     // 演出窗内按钮可点，连点防双扣的仲裁必须走队列真值）
     if (dedicatedSequencer.findPending(i => i.meta?.event === 'room:slot-spin')) return;
     const prize = spinSlot(run); // 逻辑先行：扣费与定奖立即结算，演出随后揭示产出
@@ -252,7 +251,7 @@ export function createRunMachines(ctx) {
       : (prize?.relicId ?? null);
     if (granted) showcase.presentRelic(granted);
     // 大奖「免费指定升级」：收下即欠一次升级选卡——编排器就地开（force 刷新面板快照，
-    // panelHost 直开读活 _snap；kit 闭包旧快照开卡必空的软锁根因即在此拍没刷新）
+    // panelHost 直开读活 _snap；不刷新则 kit 闭包拿旧快照开卡必空）
     if (run.slotUpgradePending) {
       ctx.notify({ force: true });   // 快照新鲜度契约：下一行直开选卡，此刻选卡/飞行可能占队
       ctx.panelStage()?.openUpgradePicker?.('slot');
@@ -274,13 +273,6 @@ export function createRunMachines(ctx) {
     slotUpgrade(run, uniqueID, targetId);
     ctx.notify();
   }
-  // 吞噬（粉碎换金币）
-  function slotDevour(target) {
-    if (run.gameStage !== 'room' || run.currentRoom !== 'slot') return;
-    devourSlot(run, target);
-    ctx.notify();
-  }
-
   // 离房安慰奖（可乐/鸡腿二选一 + 获得演出 + 自动续上离房）在 runShowcase.js（slotTakeGift）。
 
   // ---- 粉碎物品（老虎机吞噬）----
@@ -288,21 +280,21 @@ export function createRunMachines(ctx) {
   // 可粉碎内容动态隐藏）→ 全屏选卡 / 选遗物 → 提交 core → 金币获得特写。
   // 对话是 Shell 层的东西（CutsceneOverlay），所以这条链只能编排在这里——Stage 只负责
   // 「谁被点了」和「把候选画出来」，不做游戏判定。
-  // 单飞纪律归队列（不再手写 busy 锁）：流程 = 一条 'room:devour-flow' 指令（默认串行），
+  // 单飞纪律归队列（不手写 busy 锁）：流程 = 一条 'room:devour-flow' 指令（默认串行），
   // 在播期间的再入排在队尾，轮到它时若进度已被首份流程消费（devourReady=false）即自灭。
   // 排队等待期（前有转轮/演出指令占队）投料口照常可点——再入靠源头去重 + 队列 + 状态门拦。
   // start 内 try/finally 收尾 finish：链上任何一环抛错指令也不悬挂；玩家节奏段
   // （对话/选卡可长考）不上墙钟保险丝（时基约定同 battle-span）。
   function openDevourFlow() {
     // 源头去重：已有一份在队/在播（含排队等待期——投料口无模态遮罩照常可点）直接拒，
-    // 高速连点不再堆积重复份（重复份在「算了」/选卡开着两条不消费出路下会照播）。
+    // 高速连点不堆积重复份（重复份在「算了」/选卡开着两条不消费出路下会照播）。
     // 不可塞进 entryOk——start 复检时会找到自己导致自灭。
     if (dedicatedSequencer.findPending(i => i.meta?.event === 'room:devour-flow')) return false;
     // 壳见 flowInstruction.js：流程内部还要往同一队列排剧本步骤/特写链，故退出 'all'
     // 防互等死锁；再入由自家标签互等拦住排队，轮到时 entryOk 状态门自灭。
     return enqueueFlowInstruction(dedicatedSequencer, {
       tag: 'devour-flow', meta: { event: 'room:devour-flow' },
-      entryOk: () => run.gameStage === 'room' && run.currentRoom === 'slot'
+      entryOk: () => run.gameStage === 'room' && run.currentRoom === 'shop'
         && !run.slotPending && devourReady(run)
         && (devourableCards(run).length > 0 || devourableRelics(run).length > 0),
       play: playDevourFlow,
@@ -342,7 +334,7 @@ export function createRunMachines(ctx) {
           const res = picked === 'card'
             ? devourSlot(run, { kind: 'card', uniqueID: key })
             : devourSlot(run, { kind: 'relic', relicId: key });
-          // 金币走显示标量通道（§4.6）：core 已结算，先按住显示再 notify（那拍顶栏仍是旧值）。
+          // 金币走显示标量通道：core 已结算，先按住显示再 notify（那拍顶栏仍是旧值）。
           // 按住窗指令化（holdBeat）：特写播放挂在队列里，空闲对账不会把它冲掉
           let releaseHold = null;
           if (res.gold > 0) releaseHold = ctx.scalars.holdBeat({ scalar: 'money', amount: res.gold });
@@ -356,7 +348,7 @@ export function createRunMachines(ctx) {
           ctx.notify({ force: true });           // 进度即刻清零：排队中的再入自此全部自灭
           ctx.roomStage()?.playCrush?.();   // 机器端的"咬合 + 迸币"演出（结算已完成，这里只是表现）
           // 金币获得特写（通用组件：有素材用素材，没有就拿色块代替）：
-          // 点掉特写 → 飞行拍释放显示增量，顶栏数字此刻才 +N（§4.6 通道）；
+          // 点掉特写 → 飞行拍释放显示增量，顶栏数字此刻才 +N（显示标量通道）；
           // 切幕强收（cancel 出口）→ 立即释放（收尾 holdBeat 指令不留孤儿），
           // 不播飞行——cancel 语义 = 呈现被弃，显示直接由对账贴平
           const opened = ctx.panelStage()?.showcaseItem({
@@ -398,16 +390,8 @@ export function createRunMachines(ctx) {
   }
 
   return {
-    bankDo, bossRemoveCard, playBossRemoveNow, gurpasDo,
-    spin, slotTake, slotDecline, slotPickUpgrade, slotDevour,
-    openDevourFlow, shopTakeCard, shopTakeRelic,
+    playBossRemoveNow,
     onSlotRoomEntered,   // 进房钩子（runController enterRoomPresentation 派发：恢复/重进的电平覆盖）
-    slotView: () => slotView(run),
-    devourableRelics: () => devourableRelics(run),
-    devourableCards: () => devourableCards(run),
-    // 静止态断言（quiescence.js 消费）：全屏模态关闭的静止时刻，这些位必须回稳态。
-    // 吞噬/删卡流程均已指令化（流程指令在队 = 队列忙，断言器自然不采样）。
-    quiescenceFailures: () => [],
     intents: {
       spin: () => spin(),
       bankDeposit: (i) => bankDo('deposit', i.amount ?? null),
@@ -425,8 +409,6 @@ export function createRunMachines(ctx) {
       slotDecline: () => slotDecline(),
       slotPickUpgrade: (i) => slotPickUpgrade(i.uniqueID, i.targetId ?? null),
       requestDevour: () => openDevourFlow(),
-      slotDevourRelic: (i) => slotDevour({ kind: 'relic', relicId: i.relicId }),
-      slotDevourCard: (i) => slotDevour({ kind: 'card', uniqueID: i.uniqueID }),
       takeShopCard: (i) => shopTakeCard(i.defId),
       takeShopRelic: (i) => shopTakeRelic(i.relicId),
     },

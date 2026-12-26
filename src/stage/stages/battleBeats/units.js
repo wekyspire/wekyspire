@@ -15,7 +15,7 @@ import { unitH } from '../../fx/scripts/enemies/fxPieces.js';
 import { scheduleGpuDestroy } from '../../gpuResources.js';
 
 export const unitBeats = {
-  // 本函数只剩编排，参数一律读表不写魔法数）：按伤害落点分流——
+  // 本函数只做编排（参数一律读表不写魔法数）：按伤害落点分流——
   //   攻击方姿态（非主角行动要有身体反馈）：主级伤害的来源单位
   //     （敌人/盟友；主角除外——其反馈由卡牌演出承担）向目标「蓄势后拉 → 发力突进」，
   //     锋尖抵近那一帧 = 受击演出（火花/数字/震荡）起点；收势回位与受击方击退并行。
@@ -23,7 +23,7 @@ export const unitBeats = {
   //   生命值受伤（dealt>0）：闪色 + 火花簇 + 伤害数字 + 击退（节拍阻塞，幅度随伤害缩放；
   //     盟友受击是生动版——击退 + 向后小跳几步再跳回槽位）；
   //   附级伤害（type='minor'，燃烧/中毒/荆棘 tick 等）：配方降规格——小数字、无翻红、
-  //     无击退、无震荡、短节拍（减法即丰富：tick 不再每次满屏红闪）；
+  //     无击退、无震荡、短节拍（减法即丰富：tick 不每次满屏红闪）；
   //   致命击（killed）：配方加重——震荡加成 + 数字放大；
   //   护盾吸收（absorbed>0）：蓝色火花 + 灰色吸收数字（较小、偏移开）；
   //     吸穿护盾的最后一击（显示盾量 - 吸收 ≤ 0）追加破碎粒子——破碎只由伤害驱动，
@@ -71,7 +71,7 @@ export const unitBeats = {
       // 多段伤害逐拍触发 = 连击/乱拳的密集命中白送。fire-and-forget
       // （_fxRunScript 舞台寿命锚）：不占本节拍时序，受击既有演出（突进/击退/闪光）照常。
       const dmgFx = dealt > 0 ? resolveDamageFx(payload?.skillDefId) : null;
-      // 敌方来源回落（五模板通配）：玩家技能表查不到的 major 伤害交给敌方三式
+      // 敌方来源回落：玩家技能表查不到的 major 伤害交给敌方三式
       // （普攻撞击/连击小快/重击大冲击）——判据与配方在 enemyHitFx.js。
       // 意图 = 本次行动预告（伤害拍时点尚未刷新）：重击/连击按怪的出力口径判。
       // 不按 dealt 门控：盾整吞/闪避（dodged 拍）攻击方特效照播（攻击方施加语义）。
@@ -228,8 +228,16 @@ export const unitBeats = {
         }
       }
 
+      if (payload.guardBreak) {
+        // 命中时用碎光，血条同步时菱形裂开，给伤害数字和晕眩意图留出位置。
+        this.shake.impulse(2.4);
+        this.particles.spawn(unit.position.x, unit.position.y + unitH(unit) * 0.48, {
+          count: 38, color: 0x9bf2ff, speed: 28, ttl: 0.55, size: 2.1, z: unit.position.z,
+        });
+        if (!absorbed && this._displayShieldOf(unit.uniqueID) > 0) this._shieldBreakFx(unit);
+      }
       if (absorbed > 0) {
-        // 点粒子是真 3D：z 必须取单位实际深度（缺省 z=70 是旧 2D 特效层，斜相机下投影错位）
+        // 点粒子是真 3D：z 必须取单位实际深度（缺省 z=70 属于 2D 特效层，斜相机下投影错位）
         this.particles.spawn(unit.position.x, unit.position.y + unitH(unit) * 0.50, {
           count: 20, color: 0x9ccfff, speed: 18, ttl: 0.6, size: 1.5, z: unit.position.z,
         });
@@ -279,7 +287,6 @@ export const unitBeats = {
           const srcX = payload?.source?.uniqueID != null
             ? (this._units.get(payload.source.uniqueID)?.position.x ?? null) : null;
           // 击退方向 = 远离伤害源；无来源（环境/附级）按阵营默认：我方朝左、敌方朝右
-          // 无来源（环境/附级）按阵营默认：我方朝左、敌方朝右
           const dir = srcX != null
             ? (Math.sign(x0 - srcX) || (unit.side === 'enemy' ? 1 : -1))
             : (unit.side === 'enemy' ? 1 : -1);
@@ -651,7 +658,7 @@ export const unitBeats = {
     const startColor = body.material?.color?.clone() ?? new THREE.Color(0xffffff);
     const halves = [0, 1].map((i) => {
       // 半宽几何 + 半幅 UV（各占原位一半，两片拼回原图）：⚠ 不能用全宽几何裁 UV——
-      // 那会把半张脸横向拉伸 2 倍且两片重叠成糊（glm-flash 两轮「融化/灰斑」病根）。
+      // 那会把半张脸横向拉伸 2 倍且两片重叠成糊。
       // 几何 y 平移 +h/2：原点挪到半片脚底——rotation.x 即绕脚栽倒（死亡节拍同构）
       const geo = new THREE.PlaneGeometry(width / 2, height);
       geo.translate(0, height / 2, 0);

@@ -21,7 +21,6 @@ const props = defineProps({
 const emit = defineEmits(['connect', 'disconnect']);
 
 const address = ref(props.relayInput ?? '');
-const editing = ref(false);
 
 const STATUS_CN = {
   idle: '未指定会话', connecting: '连接中…', open: '直播中', error: '连接断开（重连中）', closed: '已断开',
@@ -41,7 +40,6 @@ const hpPct = computed(() => {
 const feedDesc = computed(() => [...props.feed].reverse().slice(0, 40));
 
 function submit() {
-  editing.value = false;
   emit('connect', address.value);
 }
 </script>
@@ -60,10 +58,7 @@ function submit() {
     <section class="connect">
       <div class="title">连接中继</div>
       <form class="row" @submit.prevent="submit">
-        <input
-          v-model="address" spellcheck="false" placeholder="http://127.0.0.1:5199"
-          @focus="editing = true"
-        />
+        <input v-model="address" spellcheck="false" placeholder="http://127.0.0.1:5199" />
         <button type="submit">连接</button>
       </form>
       <p class="muted">

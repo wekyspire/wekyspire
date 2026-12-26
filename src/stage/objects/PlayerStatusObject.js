@@ -4,11 +4,10 @@
 //   │ （心形+数字挂头像内左下；          │  AP 金币徽章 3/3    │
 //   │  盾环随护盾显隐；右下角悬挂蓝盾    │                     │
 //   │  护盾徽章，0 盾淡出）              │                     │
-//   ├ 瑞米区（概念图新稿）              ┴────────────────────┤
+//   ├ 瑞米区（概念图）                  ┴────────────────────┤
 //   │ 小圆头像（金环装饰）叠骑士左下；心形+当前血量挂头像内；  │
-//   │ （攻/盾横幅已删：瑞米意图显示其行动，数值面板无必要）    │
 //   └───────────────────────────────────────────────────────┘
-// 金币数值与遗物槽已拆至页面顶端居中的 TopResourceBarObject（本栏不再显示）。
+// 金币数值与遗物槽显示在页面顶端居中的 TopResourceBarObject。
 // 骑士护盾 = 盾形徽章数字（ShieldBadgeObject）+ 蓝色盾环（均仅护盾存在时显示）。
 // 血条走 RingGaugeObject（环绕头像、低量红脉冲、11点缺口 + 共边指针 + 尾端渐变）；
 // 魏启水晶满/空与 AP 金币面用美术贴图（mana_crystal_*.png / ap_coin.png）；
@@ -29,8 +28,7 @@ import { scheduleGpuDestroy } from '../gpuResources.js';
 // BASE_LAYOUT 是设计基准值；STATUS_SCALE 一处系数整体放大面板。内嵌的烘焙控件
 // （资源点、血环数字、文本行）经 _ppw = 12/SCALE 透传，物理尺寸同步放大，
 // 「面板变大」永远只调这一个数。
-// 当前 1.8 = 旧 1.2 × 1.5：撤掉瑞米区后整体放大回填空出的左下空间（1920×1080 实测）；
-// 瑞米区回归后维持 1.8（瑞米区占骑士头像下方空带，不挤右列）。
+// 瑞米区占骑士头像下方空带，不挤右列。
 const STATUS_SCALE = 1.8;
 
 // 状态层法则（与 UnitObject 的 statusify 同律）：整面板统一关深度测试/写入、
@@ -38,9 +36,9 @@ const STATUS_SCALE = 1.8;
 // 层级只认 uiCamera 正交 z 的 painter 序：件与件之间靠局部 z 错层（骑士
 // 头像/血环栈 0.45~1.26——血环组 z=0.6，RingGauge 内件自带 +0.62/+0.66；
 // 瑞米区整组抬 0.6、件 1.3~1.8 盖过血环栈；盾徽 z=2 全组最高，数字再 +0.5），面板
-// 对外靠组 z 抬进手牌之上的层级（见 PLAYER_STATUS_POS 注释）。旧 per-part
-// renderOrder（瑞米 10/11、盾徽 40/41）已废弃——renderOrder>0 会把部件钉在
-// renderOrder-0 的悬浮手牌之上，破坏「面板压静息手牌、让位悬浮牌」的层级契约。
+// 对外靠组 z 抬进手牌之上的层级（见 PLAYER_STATUS_POS 注释）。部件 renderOrder
+// 一律归零：renderOrder>0 会把部件钉在 renderOrder-0 的悬浮手牌之上，破坏
+// 「面板压静息手牌、让位悬浮牌」的层级契约。
 function statusifyPanel(root) {
   root.traverse((o) => {
     if (!o.isMesh) return;
@@ -58,20 +56,20 @@ const BASE_LAYOUT = Object.freeze({
   PANEL_H: 18.6,
   AVATAR_X: -11.6,       // 头像列中心（肖像放大后仍收在面板左半内）
   AVATAR_Y: 3.7,
-  AVATAR_R: 4.55,        // 骑士肖像半径（新概念图：有限宽度内尽量大）
+  AVATAR_R: 4.55,        // 骑士肖像半径（概念图：有限宽度内尽量大）
   GAUGE_T: 0.9,          // 主血环厚（绿）
   BORDER_T: 0.62,        // 盾环（蓝）厚
   BORDER_GAP: 0.22,      // 蓝环与血环外缘的间隙（内含白色发丝环）
-  HEART_SIZE: 1.67,      // 心形边长（×1.2 基准=2.0 旧硬编码值；随面板缩放）
-  SHIELD_W: 2.67,        // 盾徽宽（×1.2 基准=3.2 旧缺省值；悬挂尺寸随面板缩放）
-  SHIELD_H: 3.08,        // 盾徽高（×1.2 基准=3.7）
+  HEART_SIZE: 1.67,      // 心形边长（随面板缩放）
+  SHIELD_W: 2.67,        // 盾徽宽（悬挂尺寸随面板缩放）
+  SHIELD_H: 3.08,        // 盾徽高
   ROW_MANA_Y: 8.0,       // 魏启水晶行（概念图：水晶+大号浅蓝数字，AP 之上）
   ROW_AP_Y: 1.8,         // AP 金币行（行 y = 金币圆心）
   ROW_X: -5.4,           // 右列左锚点（局部坐标）
-  COIN_R: 3.6,           // AP 金币半径（币面图案：旧 2.4 放大 50%；数字面片挂币心居中）
+  COIN_R: 3.6,           // AP 金币半径（数字面片挂币心居中）
   CRYSTAL_H: 4.7,        // 魏启水晶图标高
-  NUM_H: 5.6,            // 资源数字面片高（旧 2.8 放大一倍：魏启/AP 的当前/上限数字同为特大号）
-  // 瑞米区（概念图新稿：比例按概念图量得——头像 ≈ 骑士六成、圆缘轻搭骑士外环）
+  NUM_H: 5.6,            // 资源数字面片高（魏启/AP 的当前/上限数字同为特大号）
+  // 瑞米区（比例按概念图：头像 ≈ 骑士六成、圆缘轻搭骑士外环）
   REMI_AVATAR_X: -14.2,  // 瑞米头像中心（骑士中心左下偏移，前层遮搭骑士外环下缘）
   REMI_AVATAR_Y: -3.1,
   REMI_AVATAR_R: 2.68,   // 瑞米肖像半径（≈ 骑士 AVATAR_R × 0.59）
@@ -82,7 +80,7 @@ export const PLAYER_STATUS_LAYOUT = Object.freeze(
   Object.fromEntries(Object.entries(BASE_LAYOUT).map(([k, v]) => [k, v * STATUS_SCALE])),
 );
 
-// 左下角贴边摆放：由 UI 正交视界推导（不再手写坐标魔法数）。
+// 左下角贴边摆放：由 UI 正交视界推导。
 // uiCamera 视界垂直方向 = LOOK_AT_Y ± WORLD_HEIGHT/2，水平 ±halfW（项目固定 16:9）。
 const HALF_UI_W = ((WORLD_HEIGHT * 16) / 9) / 2;
 const UI_BOTTOM = UI_CAMERA_LOOK_AT_Y - WORLD_HEIGHT / 2;
@@ -102,14 +100,13 @@ export const PLAYER_STATUS_POS = Object.freeze({
 export class PlayerStatusObject extends THREE.Group {
   /**
    * @param {object} options
-   *   bakeLabel: 文本烘焙（透传水晶/金币/盾徽/血量数字；缺省 1x1 占位）
-   *   unitArt:   UnitArtCache 共享缓存（骑士/水晶/金币美术图源；缺省退化程序化占位）
+   *   unitArt:   UnitArtCache 共享缓存（骑士/水晶/金币美术图源）
    */
-  constructor({ bakeLabel = null, unitArt = null } = {}) {
+  constructor({ unitArt }) {
     super();
     const L = PLAYER_STATUS_LAYOUT;
 
-    // 概念图语言：无底板外框——徽章/晶粒/金币直接浮在场景上（旧暗色底板已删）
+    // 概念图语言：无底板外框——徽章/晶粒/金币直接浮在场景上
 
     // ---- 角色区（骑士徽章）：头像 + 绿血环 + 盾环 + 心形血量 + 盾形护盾徽章 ----
     // 肖像黑底盘：概念图肖像内圈为纯黑；美术头像透明底（alpha=0），需不透明衬底
@@ -128,14 +125,14 @@ export class PlayerStatusObject extends THREE.Group {
     this._avatar.position.set(L.AVATAR_X, L.AVATAR_Y, 0.5);
     this.add(this._avatar);
 
-    // 烘焙像素 → 世界单位换算密度：10px/wu @SCALE=1.2 基准（旧值），面板整体
+    // 烘焙像素 → 世界单位换算密度：10px/wu @SCALE=1.2 基准，面板整体
     // 放大时文字/数字物理尺寸同步放大（血量数字、金币行等 ppw 换算路径全走这里；
     // 水晶/AP 数字面片高度由 NUM_H 布局值直接给定，同样随 SCALE 缩放）
     this._ppw = 12 / STATUS_SCALE;
     // 血环（概念图细节）：绿色充能弧 + 全带宽压暗量槽（未充能段）+ 缺口分离
     // （缺口中心 11 点方向）+ 弧末端共边三角指针 + 尾端亮度渐变（软分割）
     this.playerGauge = new RingGaugeObject({
-      radius: L.AVATAR_R, thickness: L.GAUGE_T, showLabel: false, bakeLabel,
+      radius: L.AVATAR_R, thickness: L.GAUGE_T,
       trackColor: 0x1b4226, startAngleDeg: 120, seamGapDeg: 18,
       seamArrow: true, seamFadeDeg: 26,
     });
@@ -159,24 +156,18 @@ export class PlayerStatusObject extends THREE.Group {
     this._borderOpacity = 0;
     this._borderTarget = 0;
 
-    // 心形 + 血量数字：挂头像内左下（概念图位置；替代旧环下数字行）。
-    // 暗色圆角衬底垫在心/字之下：骑士立绘肩部偏红，裸放红心会融进背景
+    // 心形 + 血量数字：挂头像内左下（概念图位置）。
     this._hpOverlay = new THREE.Group();
     this._hpOverlay.name = 'hpOverlay';
     this._hpOverlay.position.set(L.AVATAR_X - L.AVATAR_R * 0.72, L.AVATAR_Y - L.AVATAR_R * 0.42, 1.1);
-    const heartBaked = typeof document !== 'undefined' ? bakeHeart(48) : null;
     this._heartMaterial = new THREE.MeshBasicMaterial({ transparent: true });
+    this._heartMaterial.map = bakeHeart(48);
+    this._heartMaterial.color.set(0xffffff);
+    this._heartMaterial.needsUpdate = true;
     const heart = new THREE.Mesh(
       new THREE.PlaneGeometry(L.HEART_SIZE, L.HEART_SIZE), this._heartMaterial);
     heart.name = 'heart';
     heart.position.set(L.HEART_SIZE * 0.425, 0, 0.2);
-    if (heartBaked) {
-      this._heartMaterial.map = heartBaked;
-      this._heartMaterial.color.set(0xffffff);
-    } else {
-      this._heartMaterial.color.set(0xe04343); // node 退化：红心色块
-    }
-    this._heartMaterial.needsUpdate = true;
     this._hpOverlay.add(heart);
     // 不加衬底：头像镜像后红围巾移到对侧，黑底上红心/白字天然可读（概念图同款）
     this._hpTextMaterial = new THREE.MeshBasicMaterial({ transparent: true });
@@ -191,7 +182,7 @@ export class PlayerStatusObject extends THREE.Group {
     // 血环/盾环重叠，徽章必须盖在环上（概念图层级；状态层法则下 z 差即层级差，
     // 数字面片在徽章内再 +0.5 盖住盾面）
     this.playerShieldBadge = new ShieldBadgeObject({
-      bakeLabel, width: L.SHIELD_W, height: L.SHIELD_H,
+      width: L.SHIELD_W, height: L.SHIELD_H,
     });
     this.playerShieldBadge.name = 'playerShieldBadge';
     this.playerShieldBadge.position.set(
@@ -206,7 +197,6 @@ export class PlayerStatusObject extends THREE.Group {
     // 故整组抬 z=0.6（各件面板 z 1.3~1.8）才压得住血环栈；仍低于盾徽 z=2，
     // 全组最高件 1.8 也不破坏面板对外「压静息手牌、让位悬浮牌」的 z 层级契约。
     // 未出战/被打跑整区隐藏（setRemi 驱动）。
-    // 攻/盾横幅已删：瑞米意图显示其行动，数值面板无存在必要。
     this._remi = new THREE.Group();
     this._remi.name = 'remi';
     this._remi.position.set(L.REMI_AVATAR_X, L.REMI_AVATAR_Y, 0.6);
@@ -240,17 +230,12 @@ export class PlayerStatusObject extends THREE.Group {
     // （瑞米圆像小，骑士的左锚定式会让数字探出环外；居中挂放同概念图）
     this._remiHpOverlay = new THREE.Group();
     this._remiHpOverlay.position.set(0, -L.REMI_AVATAR_R * 0.45, 0.9);
-    const remiHeartBaked = typeof document !== 'undefined' ? bakeHeart(48) : null;
     this._remiHeartMaterial = new THREE.MeshBasicMaterial({ transparent: true });
+    this._remiHeartMaterial.map = bakeHeart(48);
+    this._remiHeartMaterial.color.set(0xffffff);
+    this._remiHeartMaterial.needsUpdate = true;
     const remiHeart = new THREE.Mesh(
       new THREE.PlaneGeometry(L.REMI_HEART_SIZE, L.REMI_HEART_SIZE), this._remiHeartMaterial);
-    if (remiHeartBaked) {
-      this._remiHeartMaterial.map = remiHeartBaked;
-      this._remiHeartMaterial.color.set(0xffffff);
-    } else {
-      this._remiHeartMaterial.color.set(0xe04343); // node 退化：红心色块
-    }
-    this._remiHeartMaterial.needsUpdate = true;
     this._remiHpOverlay.add(remiHeart);
     this._remiHpTextMaterial = new THREE.MeshBasicMaterial({ transparent: true });
     this._remiHpText = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this._remiHpTextMaterial);
@@ -265,33 +250,27 @@ export class PlayerStatusObject extends THREE.Group {
     // 美术图（满/空晶、金币笔刷面）经 unitArt 缓存取用；未就绪先程序化占位，
     // 缓存 onLoad 后统一补挂（订阅随面板 dispose 退订）
     this.manaCrystal = new ManaCrystalObject({
-      bakeLabel,
       crystalHeight: L.CRYSTAL_H, numHeight: L.NUM_H,
-      fullImage: unitArt?.getFile('mana_crystal_full.png') ?? null,
-      emptyImage: unitArt?.getFile('mana_crystal_empty.png') ?? null,
+      fullImage: unitArt.getFile('mana_crystal_full.png') ?? null,
+      emptyImage: unitArt.getFile('mana_crystal_empty.png') ?? null,
     });
     this.apCoin = new ApCoinObject({
-      bakeLabel, radius: L.COIN_R, numHeight: L.NUM_H,
-      faceImage: unitArt?.getFile('ap_coin.png') ?? null,
+      radius: L.COIN_R, numHeight: L.NUM_H,
+      faceImage: unitArt.getFile('ap_coin.png') ?? null,
     });
     this.manaCrystal.position.set(L.ROW_X, L.ROW_MANA_Y, 1);
     this.apCoin.position.set(L.ROW_X + L.COIN_R - 0.2, L.ROW_AP_Y, 1);
     this.add(this.manaCrystal, this.apCoin);
-    if (unitArt?.addOnLoad) {
-      this._unitArtUnsub = unitArt.addOnLoad(() => {
-        this.manaCrystal.setCrystalImages({
-          full: unitArt.getFile('mana_crystal_full.png'),
-          empty: unitArt.getFile('mana_crystal_empty.png'),
-        });
-        this.apCoin.setFace(unitArt.getFile('ap_coin.png'));
+    this._unitArtUnsub = unitArt.addOnLoad(() => {
+      this.manaCrystal.setCrystalImages({
+        full: unitArt.getFile('mana_crystal_full.png'),
+        empty: unitArt.getFile('mana_crystal_empty.png'),
       });
-    }
+      this.apCoin.setFace(unitArt.getFile('ap_coin.png'));
+    });
 
     // 整面板套状态层法则（见 statusifyPanel 注释）
     statusifyPanel(this);
-
-    // 血量数字 node 兜底烘焙（浏览器走 bakeBoldText）
-    this._bake = bakeLabel || defaultInfoBake();
   }
 
   /** 帧推进：水晶/金币 + 角色血环 + 护盾徽章/盾环淡入淡出（两舞台 tick 各透传一次）。 */
@@ -314,10 +293,8 @@ export class PlayerStatusObject extends THREE.Group {
     const sig = `hp:${current}/${max}`;
     if (sig === this._hpSig) return;
     this._hpSig = sig;
-    // 概念图粗体手写感数字：浏览器专用烘焙（白字+深描边）；node 走注入 baker
-    const { texture, width, height } = typeof document !== 'undefined'
-      ? bakeBoldText(`${current}/${max}`)
-      : this._bake(`${current}/${max}`);
+    // 概念图粗体手写感数字（白字+深描边）
+    const { texture, width, height } = bakeBoldText(`${current}/${max}`);
     const old = this._hpTextMaterial.map;
     this._hpTextMaterial.map = texture;
     this._hpTextMaterial.color.set(0xffffff);
@@ -339,7 +316,6 @@ export class PlayerStatusObject extends THREE.Group {
   /**
    * 瑞米区同步：{ present, hp }。present=false（被打跑/未出战）整区隐藏；
    * hp = 心形当前血量（概念图口径只显当前值）。
-   * （攻/盾横幅已删：瑞米意图显示其行动，数值面板无存在必要。）
    */
   setRemi({ present = true, hp = null } = {}) {
     this._remi.visible = !!present;
@@ -348,9 +324,7 @@ export class PlayerStatusObject extends THREE.Group {
     if (hpSig !== this._remiHpSig) {
       this._remiHpSig = hpSig;
       // 与骑士血量数字同语言（白字深描边粗体）；瑞米区小一号
-      const { texture, width, height } = typeof document !== 'undefined'
-        ? bakeBoldText(hpSig, { fontPx: 12 })
-        : this._bake(hpSig);
+      const { texture, width, height } = bakeBoldText(hpSig, { fontPx: 12 });
       const old = this._remiHpTextMaterial.map;
       this._remiHpTextMaterial.map = texture;
       this._remiHpTextMaterial.color.set(0xffffff);
@@ -460,18 +434,9 @@ function cropCenterSquare(image) {
   return texture;
 }
 
-// 血量数字的 node 兜底烘焙：1x1 占位
-// （浏览器下两舞台均注入真 bakeLabel，此退化只保 node 单测可建）
-function defaultInfoBake() {
-  return () => {
-    const texture = new THREE.Texture({ width: 1, height: 1 });
-    texture.needsUpdate = true;
-    return { texture, width: 1, height: 1 };
-  };
-}
-
 // 红心烘焙：双圆弧+下尖三角的经典心形（血量数字左侧）；美术资源到位后可换贴图
-function bakeHeart(sizePx) {  const S = 2;
+function bakeHeart(sizePx) {
+  const S = 2;
   const canvas = document.createElement('canvas');
   canvas.width = sizePx * S;
   canvas.height = sizePx * S;
@@ -499,4 +464,3 @@ function bakeHeart(sizePx) {  const S = 2;
 }
 
 // 粗体血量/盾值数字烘焙见 textBakers.js（两处共用同一语言）。
-// 遗物槽烘焙随遗物行迁移至 TopResourceBarObject.js。

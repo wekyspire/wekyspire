@@ -17,7 +17,7 @@ import { recordKills } from './runStats.js';
 import { currentQuestion } from './questions.js';
 
 // run 层流程：普通确定性状态机，不套结算指令树（RUN_DESIGN §6）。
-// 塔楼改制（0.15.0，TOWER.md）：战斗层与奖励房分层——阶段机按楼层 kind 分岔：
+// 战斗层与奖励房分层（TOWER.md）——阶段机按楼层 kind 分岔：
 //   战斗类层（battle/elite/boss）：prep → battle → reward → 下一层（**战后不进房**）
 //   房间类层（rest/shop/event/challenge/market/myth/gurpas）：prep → room → 下一层
 //   挑战事件选打：room 内 resolve 挂 pendingOutcome → completeRoom 切 battle → reward → 下一层
@@ -33,18 +33,18 @@ import {
 // ---- 塔结构（唯一事实源 = towerLayout.js）----
 export const TOTAL_FLOORS = TOWER_TOTAL_FLOORS;                       // 67 = 18×3 + 13
 export const isBossFloor = (floor) => kindStaticOf(floor) === 'boss';
-// Boss 掉落遗物的稀有度带（按章爬坡）。除 Boss 掉落外，遗物来源只剩
+// Boss 掉落遗物的稀有度带（下标 = chapterOf 的章号，0 起）。除 Boss 掉落外，遗物来源只剩
 // 商店房（老虎机/售货机/银行机三机同房）与古尔帕斯，正常局一局只见 0-2 件
 // （遗物系统对玩家不可见）——Boss 掉落是遗物的结构来源而非加餐。Boss 是里程碑，
 // 掉落该有获得感：rarity 数组配 weights（章1 B 占 65%、章3 A 占 50%），等概率一半掉 C
 // 会让掉落形同空气。
-export const BOSS_RELIC_DROP = Object.freeze({
-  1: { rarity: ['C', 'B'], weights: { C: 35, B: 65 } },
-  2: { rarity: ['B'] },
-  3: { rarity: ['B', 'A'], weights: { B: 50, A: 50 } },
-  4: { rarity: ['A'] },
-});
-export { deriveBattleSeed }; // 定义在 towerLayout（建表掷取同源）；转发保旧 import 位
+const BOSS_RELIC_DROP = Object.freeze([
+  { rarity: ['C', 'B'], weights: { C: 35, B: 65 } },
+  { rarity: ['B'] },
+  { rarity: ['B', 'A'], weights: { B: 50, A: 50 } },
+  { rarity: ['A'] },
+]);
+export { deriveBattleSeed }; // 定义在 towerLayout（建表掷取同源）；本文件转发导出一份（tools/broadcast.mjs 从这里取）
 
 // 塔楼 kind 表：开局按种子一次定死（同种子同塔；事件层掷成 事件/战斗/商店），
 // 小标尺据此向玩家展示楼层身份——房间是路径级战略信息，到层才掷等于对玩家藏牌。
@@ -59,15 +59,14 @@ export function roomOf(run, floor) {
   return run.roomTable[floor];
 }
 
-// 遭遇生成：floorEnemyGenerator 按楼层分段池 + HP/攻击缩放产出可序列化描述符。
+// 遭遇生成：floorEnemyGenerator 按楼层分段池产出可序列化描述符。
 import { generateEncounter } from './floorEnemyGenerator.js';
-export { generateEncounter }; // 转发保旧引用兼容（直接 import 自 runFlow 的写法不变）
 
 // ---- 建局 ----
 // profile：跨局持久内容（故事模式接缝 §6.4；单次游玩传空，行为不变）。
 // totalFloors：塔高覆盖位（故事模式可变更塔结构；测试用）。
-// route：开局路线（routes.js）——体系专属起始牌组 + 体系能力；
-// 体系能力（体修 = AP+1，无灵脉赠送）。route = null 显式跳过（裸 fixture/调试用）；
+// route：开局路线（routes.js）——体系专属起始牌组 + 体系能力（体修路线无灵脉赠送、
+// 无基础能力）。route = null 显式跳过（裸 fixture/调试用）；
 // 读档不经这里（restoreRunFromSave 恢复现场）。
 export function createRun({ seed = 1, profile = null, player = null, totalFloors = TOWER_TOTAL_FLOORS, route = 'body' } = {}) {
   const run = createRunState({ seed, profile, player });
@@ -102,11 +101,11 @@ export function assembleBattle(run) {
   if (!run.encounter?.length) {
     throw new Error(`第 ${run.floor} 层没有遭遇（kind=${roomOf(run, run.floor)}）——战斗只能从战斗类层进入`);
   }
-  const enemies = run.encounter.map(spawnEnemy); // 描述符（楼层缩放终值）| 裸 id（测试直塞兼容）
+  const enemies = run.encounter.map(spawnEnemy); // 描述符 | 裸 id（测试直塞）
   // 敌人开局被动：onSpawn(unit, enemies) 在进战斗前执行——
   // 持盾像的群体初始盾要赶在玩家先手前生效（真·抗首回合爆发）。战斗内时点的开局特性
   // （塞牌类）不走此钩子，走敌方首拍行动（AddCard 只有战斗内才有 zones 可落）。
-  for (const unit of enemies) getEnemyDefinition(unit.defId)?.onSpawn?.(unit, enemies);
+  for (const unit of enemies) getEnemyDefinition(unit.defId).onSpawn?.(unit, enemies);
   return {
     enemies,
     allies: (!run.storyMode || run.remi.drivenOff) ? [] : [getAllyDefinition('remi').createUnit()],
@@ -114,8 +113,8 @@ export function assembleBattle(run) {
   };
 }
 
-// 按当前遭遇装配战斗（战斗种子 = derive(runSeed, floor)；瑞米是故事模式同伴
-// 起肉鸽模式不出战），故事模式里被打跑则不再出战直至营地找回）
+// 按当前遭遇装配战斗（战斗种子 = derive(runSeed, floor)；瑞米是故事模式同伴，
+// 肉鸽模式不出战），故事模式里被打跑则不再出战直至营地找回。
 export function createRunBattle(run, { presenter = null, config = {} } = {}) {
   expectStage(run, 'battle');
   const { enemies, allies, seed } = assembleBattle(run);
@@ -124,8 +123,8 @@ export function createRunBattle(run, { presenter = null, config = {} } = {}) {
 
 // 战斗终局回写：胜利 → reward（生成战后固定奖励）；失败 → end(defeat)。
 // battle 传入时同步瑞米状态：HP 归零 = 被打跑（§3），之后不再出战直至营地找回。
-// Boss 通关奖励：HP 回满（章间断层修复——「险胜 Boss 带残血进下一章被处刑」是
-// 满血进章（章间是头号死亡漏斗）；营地休整相应降档至 30%）。
+// Boss 通关奖励：HP 回满——章间是头号死亡漏斗，「险胜 Boss 带残血进下一章被处刑」
+// 由满血进章化解；营地休整比例相应下调（见 camp.js 的 restHealRatio）。
 export function finishBattle(run, verdict, battle = null) {
   expectStage(run, 'battle');
   const remi = battle?.battleState.allies.find(a => a.defId === 'remi');
@@ -135,14 +134,14 @@ export function finishBattle(run, verdict, battle = null) {
     recordKills(run, battle?.battleState?.enemies);
     // 遗物的战斗胜利钩子：**run 级资源只在 run 层改**（战斗内订阅不得直写 run 状态）。
     // 放在 spawnRewards 之前——遗物收益与战后奖励分开记账。
-    for (const id of activeRelics(run)) getRelicDefinition(id)?.onBattleVictory?.(run, battle);
+    for (const id of activeRelics(run)) getRelicDefinition(id).onBattleVictory?.(run, battle);
     if (isBossFloor(run.floor)) {
       run.pendingCardRemoval += 1; // Boss 奖励：删卡机会（§2.1）——Shell 领完奖励就地弹选卡（放弃即作废，不留存）
       run.player.hp = run.player.maxHp; // 章间休整：HP 回满
       // Boss 掉落遗物：抽取走 draft.js 统一 SDK（权重/门禁/驱重/池空兜底集中一处，
       // Boss 掉落只是又一个调用方）；特写由 Shell 的拥有集差分自动兜，这里不声明演出。
       const drop = BOSS_RELIC_DROP[chapterOf(run.floor)];
-      const relicId = draftRelic(run, { rarity: drop?.rarity ?? null, weights: drop?.weights ?? null });
+      const relicId = draftRelic(run, { rarity: drop.rarity, weights: drop.weights });
       if (relicId) grantRelic(run, relicId);
     }
     run.gameStage = 'reward';
@@ -150,7 +149,7 @@ export function finishBattle(run, verdict, battle = null) {
     // elite 通道（B/A 分布——A 直出只挂在这里）；普通战后走 normal（C/B，上限 B）。
     // encounter 元素可能是缩放描述符（{defId,...}），取 defId 反查。
     const defIdOf = (e) => (typeof e === 'string' ? e : e?.defId);
-    const isEliteFight = (run.encounter ?? []).some(e => getEnemyDefinition(defIdOf(e))?.difficulty?.elite);
+    const isEliteFight = (run.encounter ?? []).some(e => getEnemyDefinition(defIdOf(e)).difficulty?.elite);
     spawnRewards(run, { channel: (isBossFloor(run.floor) || isEliteFight) ? 'elite' : 'normal' });
   } else {
     run.gameStage = 'end';
@@ -163,7 +162,7 @@ export function finishBattle(run, verdict, battle = null) {
 }
 
 // reward 阶段完成（奖励领取逻辑在 rewards.js；未抉择完奖励不允许推进）。
-// 塔楼改制：战斗层打完**直接下一层**——「进房」只发生在 prep（enterRoomFromPrep）。
+// 战斗层打完**直接下一层**——「进房」只发生在 prep（enterRoomFromPrep）。
 export function completeRewards(run) {
   expectStage(run, 'reward');
   if (!isRewardsClaimed(run)) throw new Error('战后奖励尚未领取，不能离开 reward 阶段');
@@ -209,7 +208,7 @@ export function enterRoomFromPrep(run) {
 export function completeRoom(run) {
   expectStage(run, 'room');
   const room = run.currentRoom;
-  if ((room === 'training' || room === 'campTraining') && !run.roomData?.trained) {
+  if (room === 'campTraining' && !run.roomData?.trained) {
     throw new Error('训练是必做阶段：先完成训练才能离开');
   }
   const question = currentQuestion(run);
@@ -227,7 +226,7 @@ export function completeRoom(run) {
   if (outcome?.room) {
     return enterRoomEffects(run, outcome.room);
   }
-  if ((room === 'training' || room === 'campTraining') && ascensionReady(run)) {
+  if (room === 'campTraining' && ascensionReady(run)) {
     run.gameStage = 'ascension';
     return run;
   }

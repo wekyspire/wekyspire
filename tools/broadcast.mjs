@@ -9,7 +9,7 @@
 // 设计要点（与 tools/playSession.mjs、src/bridge/wire.js 的分工）：
 //   · 它是**只读观察者**：轮询 tmp/playtests/*.json，绝不自造 session、绝不写会话文件。
 //     agent 照旧用 tools/headlessPlay.mjs 出招，此处被动跟上——agent 工作流零改动。
-//   · 会话文件是唯一事实源；内存态由 freshState + 全量重放得到（确定性，见 PLAYBOOK）。
+//   · 会话文件是唯一事实源；内存态由 freshState + 全量重放得到（确定性）。
 //     文件一有新增动作，只对**新增的那些**开流（历史动作静默重放，不重播给观众）。
 //   · 战斗「演出」= bridge presenter 的动画指令。这里不建真 Stage，而是把 presenter
 //     接到 tap sequencer：指令描述符（可序列化，见 wire.js）直接推给浏览器，由浏览器
@@ -18,7 +18,7 @@
 //     一次动作的同步结算期间 pendingCount > 0，与前端行为一致）。
 //   · 迟到观众：补当前这场战斗的指令缓冲（battleBuf，battle:begin 处重置）再续播；
 //     mode=replay 从第 0 个动作整局重放（独立状态实例，不动直播状态）。
-//   · 会话懒加载：只有「文件有变化」或「有人订阅」才载入重放，44 个历史会话不拖慢启动。
+//   · 会话懒加载：只有「文件有变化」或「有人订阅」才载入重放，历史会话再多也不拖慢启动。
 import http from 'node:http';
 import fs from 'node:fs';
 import mitt from 'mitt';
@@ -79,7 +79,7 @@ function createRecordingForwardPresenter(target) {
  * @param onRecord (rec) => void 指令/生命周期记录出口
  * @param onBattle (S, battle) => void 战斗装配完成、startBattle 之前
  */
-function createObservedState(seed, save, { onRecord, onBattle = null }) {
+function createObservedState(seed, save, { onRecord, onBattle = null, route = 'body' }) {
   const st = { battle: null, dirty: true, seq: 0, cached: null };
 
   const makePresenter = (S) => {
@@ -145,7 +145,7 @@ function createObservedState(seed, save, { onRecord, onBattle = null }) {
   };
   // 会话可能是 `load <存档>` 建的（带内嵌存档快照）——照原样重建，否则观战端会按
   // "从零开局"重放，与真实会话错位（层数/卡组全不对）。
-  return save ? freshStateFromSave(save, opts) : freshState(seed, opts);
+  return save ? freshStateFromSave(save, opts) : freshState(seed, { ...opts, route });
 }
 
 // ---------- 战斗生命周期记录（观战页据此建/收舞台） ----------
@@ -156,7 +156,7 @@ function battleBeginRecord(S) {
   return {
     t: 'battle', phase: 'begin', floor: S.run.floor, totalFloors: S.run.totalFloors,
     scene: sceneIdForFloor(S.run.floor),
-    // 房间种子 = 战斗种子 + 层号派生（与 runController.js:187 同源）
+    // 房间种子 = 战斗种子 + 层号派生（与 runController.js 里 BattleStage 的 sceneSeed 派生同源）
     sceneSeed: `${seed}:room:${S.run.floor}`,
     enemies: bs.enemies.filter(u => !u.isDead()).map(brief),
     allies: bs.allies.map(brief),
@@ -288,7 +288,7 @@ class SessionWatcher {
     try { sub.res.write(`data: ${JSON.stringify(rec)}\n\n`); } catch { /* 忽略已断连接 */ }
   }
 
-  _reset(seed, save = null) {
+  _reset(seed, save = null, route = 'body') {
     this.seed = seed;
     this.streamed = 0;
     this.live = false;
@@ -299,6 +299,7 @@ class SessionWatcher {
     this.S = createObservedState(seed, save, {
       onRecord: (rec) => this._record(rec),
       onBattle: (S) => this._record(battleBeginRecord(S)),
+      route,
     });
   }
 
@@ -342,7 +343,7 @@ class SessionWatcher {
     const data = readSession(this.name);
     if (!data) return false; // 会话不存在或写入中途：下个轮询再试
     if (this.S === null) {
-      this._reset(data.seed, data.save ?? null);
+      this._reset(data.seed, data.save ?? null, data.route ?? 'body');
       const liveFrom = Math.max(0, data.actions.length - 1);
       for (let i = 0; i < liveFrom; i++) {
         if (!this._step(data.actions[i], i, true)) { this.live = true; return true; }
@@ -400,6 +401,7 @@ class SessionWatcher {
     const S = createObservedState(data.seed, data.save ?? null, {
       onRecord: (rec) => this._send(sub, rec),
       onBattle: (s) => this._send(sub, battleBeginRecord(s)),
+      route: data.route ?? 'body',
     });
     this._send(sub, { t: 'hello', session: this.name, seed: data.seed, mode: 'replay', total: data.actions.length });
     let stopped = false;
@@ -454,7 +456,7 @@ function scanFiles() {
     try { st = fs.statSync(sessionPath(name)); } catch { continue; }
     const stamp = `${st.mtimeMs}:${st.size}`;
     if (fileStamps.get(name) !== stamp) {
-      // 首次见到只记指纹：44 个历史会话不拖慢启动，真正载入留给「有变化」或「有人订阅」
+      // 首次见到只记指纹：历史会话再多也不拖慢启动，真正载入留给「有变化」或「有人订阅」
       if (fileStamps.has(name)) changed.push(name);
       fileStamps.set(name, stamp);
     }
@@ -572,9 +574,8 @@ server.on('error', (err) => {
 
 setInterval(() => {
   for (const name of scanFiles()) {
-    // 单个会话的快照/重放异常不得炸掉整个守护进程（2026-09-27 实录：fctest 存档的
-    // encounter 是裸 id 字符串数组，runSnapshot 按对象形状读 e.defId 抛「未注册的敌人:
-    // undefined」，中继整个退出——一个坏会话拖死全部直播流）。记日志、跳过该会话本轮。
+    // 单个会话的快照/重放异常不得炸掉整个守护进程（一个坏会话会拖死全部直播流）。
+    // 记日志、跳过该会话本轮。
     try {
       watcherFor(name).poll();
     } catch (err) {

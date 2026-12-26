@@ -1,10 +1,10 @@
 // TowerRulerObject：本章楼层刻度条（塔左缘、楼层牌右侧，Three.js uiScene）。
-// 塔楼改制（0.15.0）重构：楼层身份 = towerLayout **静态编排**，**每层都有符号**
+// 楼层身份 = towerLayout **静态编排**，**每层都有符号**
 //（战斗层是少数派，符号是身份而非房层装饰；形谱与楼层预告共享 kindGlyphs 烘焙）。
 // 事件层即使掷成了战斗/商店，标尺仍显示为事件房——掷取结果是到层才揭晓的内容，
-// 不在路径图上提前泄露（2026-10-29 用户定）。刻度语言按 kind 驱动：Boss 最长 + 敌人红、
-// 精英长 + 橙、战斗中档白、房间类短 + 冷灰；当前层 = 最长 HDR 白刻度（起辉）。
-// 旧「每 5 层中档」与房型谓词推断链已死。
+// 不在路径图上提前泄露。刻度语言按 kind 驱动：Boss 最长 + 敌人红、
+// 精英长、战斗中档（两者同为灰，只靠刻度长短区分）、房间类短 + 冷灰；
+// 当前层 = 最长 HDR 白刻度（起辉）。
 // 只列**本章**楼层（章长 18/13 由 layout 定）：楼层 1 在下、章末 Boss 在上；
 // 条带顶部挂章号小标（一/二/三/四）。
 // 滚动形式：条带窗口半高 WIN_H，滚轮/换层驱动 scroll（楼层单位的平滑游标）——
@@ -41,7 +41,7 @@ const _smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - 
 // 刻度纹理（共享烘焙）：白线 + 线下软阴影——白刻度在雪地上靠这团影衬出
 let _tickTex = null;
 function tickTexture() {
-  if (_tickTex || typeof document === 'undefined') return _tickTex;
+  if (_tickTex) return _tickTex;
   const c = document.createElement('canvas');
   c.width = 32; c.height = 24;
   const g = c.getContext('2d');
@@ -160,7 +160,7 @@ export class TowerRulerObject extends THREE.Group {
       hit.scale.set(hitW, SPACING * 0.72, 1);
       hit.position.set(-hitW / 2 + 0.9, this._yOf(f), -0.5);
       this.add(hit);
-      // 楼层身份符号：每层都有（改制核心——符号 = 身份）；独立小面片挂线尖
+      // 楼层身份符号：每层都有（符号 = 身份）；独立小面片挂线尖
       //（位置/明度逐帧随刻度同步，见 update）
       const tex = kindGlyphTexture(kind);
       const glyph = new THREE.Mesh(
@@ -179,26 +179,24 @@ export class TowerRulerObject extends THREE.Group {
       if (this._picker) this._register(entry);
     }
     // 章号小标：条带顶部（章末 Boss 之上），常显弱亮度、总览时随包络抬升
-    if (typeof document !== 'undefined') {
-      const numeral = CHAPTER_NUMERALS[this._chapter] ?? String(this._chapter + 1);
-      const c = document.createElement('canvas');
-      const S = 3;
-      c.width = 40 * S; c.height = 40 * S;
-      const g = c.getContext('2d');
-      g.font = `700 30px ${UI_FONT}`;
-      g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.shadowColor = 'rgba(6,8,14,0.9)'; g.shadowBlur = 6; g.shadowOffsetY = 2.5;
-      g.fillStyle = '#e8eef6';
-      g.fillText(numeral, 20 * S, 21 * S);
-      const tex = new THREE.CanvasTexture(c);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = 4;
-      this._chapterMark = new THREE.Mesh(this._geo, new THREE.MeshBasicMaterial({
-        map: tex, transparent: true, opacity: 0.3, depthWrite: false,
-      }));
-      this._chapterMark.scale.set(4.2, 4.2, 1);
-      this.add(this._chapterMark);
-    }
+    const numeral = CHAPTER_NUMERALS[this._chapter] ?? String(this._chapter + 1);
+    const c = document.createElement('canvas');
+    const S = 3;
+    c.width = 40 * S; c.height = 40 * S;
+    const g = c.getContext('2d');
+    g.font = `700 30px ${UI_FONT}`;
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.shadowColor = 'rgba(6,8,14,0.9)'; g.shadowBlur = 6; g.shadowOffsetY = 2.5;
+    g.fillStyle = '#e8eef6';
+    g.fillText(numeral, 20 * S, 21 * S);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    this._chapterMark = new THREE.Mesh(this._geo, new THREE.MeshBasicMaterial({
+      map: tex, transparent: true, opacity: 0.3, depthWrite: false,
+    }));
+    this._chapterMark.scale.set(4.2, 4.2, 1);
+    this.add(this._chapterMark);
   }
 
   /**

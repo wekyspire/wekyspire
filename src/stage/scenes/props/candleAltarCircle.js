@@ -1,7 +1,7 @@
 // 祭坛烛阵（CATALOG2 编号 39）：「一圈矮烛+中央高烛」——prop/floor（stone 蜡+unlit 焰 双族）。
 // 原点=阵心（y=0 落地）；环烛坐小石托（一圈矮烛，高矮错落、燃残微歪），中央高烛坐
 // 双层烛盘+盘沿垂凝烛泪，圈径约 4（M 档）。布光职责：tags 声明 lightSource/fire 即
-// 「这里有火」——不私设 PointLight（CATALOG §6）；烛焰=unlit 冷白小锥（同 candleStand 语言）。
+// 「这里有火」——不私设 PointLight；烛焰=unlit 冷白小锥（同 candleStand 语言）。
 // 变体走 build(opts)：环烛数/圈径/中央烛高/燃灭。
 
 import * as THREE from 'three';

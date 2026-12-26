@@ -13,7 +13,7 @@
 // 使用面：战后奖励三选一（BattleStage 模态面板）、老虎机卡多选一（RoomStage 操纵条）、
 // 古尔帕斯卡包（MapStage 模态面板）、训练抓牌（RoomStage 操纵条）、商店卡包
 // （stagePickerKit 全屏选卡界面）。事件给卡是直接入组（走通用获得特写），多选确认类
-// （种子包九选三）语义不同——都不走这里。
+// 语义不同——都不走这里。
 
 import gsap from 'gsap';
 import { EventNames } from '../bridge/events.js';

@@ -16,12 +16,12 @@
 //     + renderOrder 50（UnitObject 层级基值：盖立绘(0)、让位状态层(60+)/粒子(70+)）；
 //   · 色参用线性三元组 [r,g,b]（shaders.js 尾注的 Color 构造约定）。
 import * as THREE from 'three';
-import { uniform, uv, vec3, vec4, float } from 'three/tsl';
+import { uniform, uv, vec3, vec4 } from 'three/tsl';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import { pinGpuResource, releaseGpuResource, scheduleGpuDestroy } from '../../gpuResources.js';
 import { additiveLight } from '../../post/passes.js';
 import { WORLD_HEIGHT, UI_CAMERA_LOOK_AT_Y } from '../../StageManager.js';
-import { slashShade, darkSlashShade, projectileShade, tracerShade, crystalShade, globShade, hexSigilShade, ringFlashShade, punchShade, fireBurstShade, beamShade, veilShade, fireOrbShade, qiGatherShade, groundRingShade, SLASH_QUAD_SPAN, PUNCH_QUAD_SPAN } from './shaders.js';
+import { slashShade, darkSlashShade, projectileShade, tracerShade, crystalShade, globShade, hexSigilShade, ringFlashShade, punchShade, fireBurstShade, beamShade, fireOrbShade, groundRingShade, SLASH_QUAD_SPAN, PUNCH_QUAD_SPAN } from './shaders.js';
 
 const FX_RENDER_ORDER = 50;   // 施术面片层级（见文件头纪律）
 // 色参 → 常量 vec3 节点（烘进 Fn，不走 Color uniform——管线缓存坑，见 shaders.js 头注）
@@ -54,8 +54,7 @@ export function warmSpellQuad(key, mkQuad) {
 export function compileWarmSpellQuads(renderer, camera) {
   if (!_warmScene.children.length) return false;
   try {
-    const p = renderer?.compileAsync?.(_warmScene, camera);
-    if (!p) renderer?.compile?.(_warmScene, camera);
+    renderer.compileAsync(_warmScene, camera);
     return true;
   } catch (err) {
     console.warn('[fx/spells] 预热编译异常（忽略）：', err);
@@ -148,7 +147,7 @@ export async function arcProjectile(ctx, deps, {
                   // 'crystal' = crystalShade 晶片（回蓝语汇——魏启的蓝色异形资源粒）；
                   // 'glob' = globShade 液弹彗星（吐弹族）；'sigil' = hexSigilShade 咒印双环
   fadeInMs = 0,   // >0：发射段生长（0.15→1 的 smoothstep）——弹体从口部「成形-长大-飞出」，
-                  // 不再全尺寸于身体中线凭空蹦出（ENEMY_FX.md 迭代#4）
+                  // 不从身体中线全尺寸凭空蹦出（见 ENEMY_FX.md）
 } = {}) {
   let arrive = null;
   if (track) {
@@ -159,10 +158,10 @@ export async function arcProjectile(ctx, deps, {
     arcH = arcH * (1 - arcJitter / 2 + Math.random() * arcJitter);
     ms = Math.round(ms * (0.88 + Math.random() * 0.24));
   }
-  // 曳光弹是直线实弹：不摆尾（圆形弹体时代残留的 darting 会让条形弹体看着在扭）
+  // 曳光弹是直线实弹：不摆尾（darting 会让条形弹体看着在扭）
   if (shape === 'tracer') darting = 0;
-  // 曳光弹朝向按**发射弦**锁死一次（不逐帧追弧线切线——老的 per-frame 旋转
-  // 在圆形光珠上看不见，换成长条形就成了肉眼可见的「子弹在转」）。
+  // 曳光弹朝向按**发射弦**锁死一次（不逐帧追弧线切线——逐帧旋转在圆形光珠上
+  // 看不见，长条形弹体上就是肉眼可见的「子弹在转」）。
   // 朝向必须用**屏幕投影方向**：机炮从 Boss 纵深（z≈-55）打向玩家（z≈15），
   // 相机带俯仰/偏航时 3D 弦的 z 分量会投到屏幕 y 上——只按 atan2(dy, dx) 世界
   // XY 角会让长条和实际飞行线错开。有真相机时把条带 billboard 到相机平面，
@@ -364,15 +363,15 @@ export async function slashSweep(ctx, deps, {
 } = {}) {
   if (!at) return;
   width *= scale; height *= scale;   // 伤害量驱动尺寸（弧度不变——新月形状是身份）
-  width *= SLASH_QUAD_SPAN;          // 画布横向加宽（shader 内坐标补偿保形——扫掠头不再冲出直边）
-  // ⚠ TSL 实测坑之二：uniform(0) 整型字面量有绑定风险（暗层 α 曾无视强度恒为 1）；
+  width *= SLASH_QUAD_SPAN;          // 画布横向加宽（shader 内坐标补偿保形——扫掠头不冲出直边）
+  // ⚠ TSL 坑之二：uniform(0) 整型字面量有绑定风险（暗层 α 无视强度恒为 1）；
   // 数值 uniform 一律写浮点 0.0，暗层强度烘成 float 常量节点（不走 Fn 末参）
   const uProg = uniform(0.0);
   const uColor = linearColor(color);
   const uFringe = linearColor(fringe);
   const uArc = uniform(arc);
   const uDir = uniform(dir);
-  // ⚠ 暗层暂缓上线：TSL Fn 管线缓存坑——darkSlashShade 的 alpha 实测恒等于 body 单项
+  // ⚠ 暗层暂缓上线：TSL Fn 管线缓存坑——darkSlashShade 的 alpha 恒等于 body 单项
   // （tail/fade/强度全部不生效，α≈1 黑带），换 uniform/常量/硬编码均不触发重编。
   // 根治（Fn 缓存键查明）前暗层**不构造不挂场**（免得每次挥刀白付一套 JS 构建）；
   // 亮刃单层已可读。
@@ -380,7 +379,7 @@ export async function slashSweep(ctx, deps, {
   let dProg = null, dark = null;
   if (SPELL_DARK_LAYER) {
     // 暗切口层：亮敌人上纯加色读不出对比——贴核窄软阴影垫对比。
-    // 独立 uniforms/几何（不与亮层共享节点——TSL 中间量跨表达式复用有实测黑屏坑）
+    // 独立 uniforms/几何（不与亮层共享节点——TSL 中间量跨表达式复用有黑屏坑）
     dProg = uniform(0.0);
     const dArc = uniform(arc);
     const dDir = uniform(dir);

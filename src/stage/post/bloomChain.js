@@ -1,10 +1,10 @@
-// bloom 三段链（bright → 半分辨率 H blur → V blur）抽成的共享件——TSL 版（W2）：
+// bloom 三段链（bright → 半分辨率 H blur → V blur）共享件，TSL 版：
 // 体积月光 composer 与 uiScene composer 各持一条，参数各自、实现一份。
-// 阈值约定（volumetricMoon 迁移注释）：管路是 HDR 的（HalfFloat 线性），但内容不是
+// 阈值约定：管路是 HDR 的（HalfFloat 线性），但内容不是
 // HDR 创作的——漫反射受光面 ~1~2，阈值必须卡在其上（缺省 1.45），只有乘算推到
 // 真 HDR 的自发光体才进 bloom。
 // TSL 化：pass 输入 = TextureNode（每帧换 .value 绑新 RT 纹理），标量 = uniform 节点——
-// setBloom/render 的 `.value` 推值口径与 GLSL uniforms 时代逐字一致。
+// setBloom/render 都只改 `.value`。
 import * as THREE from 'three';
 import { uniform, texture } from 'three/tsl';
 import {

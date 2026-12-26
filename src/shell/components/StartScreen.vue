@@ -20,7 +20,7 @@
           <button v-else key="story" class="main-btn-story" @click="launch(null)">进入尖塔</button>
         </Transition>
       </div>
-      <!-- 开局路线（D2，杀戮尖塔式选角）：只影响新开局；读档以存档现场为准 -->
+      <!-- 开局路线（杀戮尖塔式选角）：只影响新开局；读档以存档现场为准 -->
       <div class="route-row">
         <button
           v-for="r in routeList" :key="r.id"
@@ -45,8 +45,8 @@
         <input id="story-checkbox" type="checkbox" v-model="isStory" />
         <label for="story-checkbox">故事模式</label>
       </div>
-      <!-- 调试模式（仅调试用）：新开局进调试会话——F9 调试面板 / 存档写 debug 槽 / 开局发一拳。
-           取代了旧的「无敌模式」复选框：无敌只是这个模式里的一项（面板里随时开关，或直接发一拳） -->
+      <!-- 调试模式（仅调试用）：新开局进调试会话，有 F9 调试面板、存档写 debug 槽；
+           无敌与发牌都是面板里的一项 -->
       <div v-if="IS_DEV" class="story-toggle">
         <input id="debug-checkbox" type="checkbox" :checked="settings.debugMode" @change="toggleDebug" />
         <label for="debug-checkbox">调试模式<span style="color: #ff0000;">（仅调试用）</span></label>
@@ -85,7 +85,7 @@ const IS_DEV = import.meta.env.DEV; // 构建期常量：故事/调试两开关�
 
 // 模式选择持久化：回主菜单后复选框保持上次选择；默认肉鸽（故事模式未开放）
 const isStory = ref(settings.menuStoryMode === true);
-// 开局路线（D2）：持久化到 settings，默认体修。持久化里残留的旧选择（如已移除的路线）落回体修
+// 开局路线：持久化到 settings，默认体修。持久化里残留的旧选择（如已移除的路线）落回体修
 const route = ref(ROUTE_IDS.includes(settings.menuRoute) ? settings.menuRoute : 'body');
 const ROUTE_COLORS = { body: '#b8894a', fire: '#e85a5a' };
 const routeList = ROUTE_IDS.map(id => ({ id, name: ROUTES[id].name, color: ROUTE_COLORS[id] }));
@@ -135,14 +135,12 @@ async function launch(loadSave) {
     const { ok } = await showMenuDialog({
       title: '覆盖存档？',
       message: `已有进行中的存档（${saveText.value}），开始新游戏将覆盖它。`,
-      mode: 'confirmCancel',
       confirmText: '覆盖并开始',
       cancelText: '取消',
     });
     if (!ok) return; // 取消：留在开始界面，存档不动
   }
-  // 肉鸽模式：无开场滚动动画，直接开始
-  emit('start', { storyMode: false, loadSave, debugMode: debug, route: route.value });
+  emit('start', { storyMode: story, loadSave, debugMode: debug, route: route.value });
 }
 
 // ---------- 故事模式氛围：雪花粒子 + 标题音乐 ----------
@@ -216,7 +214,6 @@ onBeforeUnmount(() => {
 .save-slot { height: 88px; }
 .save-block { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .save-title { font-size: 12px; letter-spacing: 3px; color: #8a8a8a; }
-.save-empty { font-size: 13px; color: #6a6a6a; padding: 4px 0; }
 /* 标题：白字扁平（无发光无投影），字族走标题黑体 */
 .title {
   margin: 0; font-size: 54px; letter-spacing: 8px; color: #f2f2f2;
@@ -260,7 +257,7 @@ onBeforeUnmount(() => {
   background: rgba(20, 20, 20, .92); border: 2px solid #8a8a8a;
 }
 
-/* 开局路线（D2）：小芯片一排，深底白字；选中吃体系色描边（语义色白名单） */
+/* 开局路线：小芯片一排，深底白字；选中吃体系色描边（语义色白名单） */
 .route-row { display: flex; gap: 10px; }
 .route-chip {
   font-size: 14px; color: #c2c2c2; cursor: pointer;

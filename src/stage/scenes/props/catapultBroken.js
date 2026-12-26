@@ -30,7 +30,7 @@ function brokenWheel(r, spokes, rimSegs) {
       K.tilt(seg, 0, 0, phi + Math.PI / 2); // 切向摆位
       w.add(K.put(seg, Math.cos(phi) * 1.5, Math.sin(phi) * 1.5, 0));
     }
-    if (k < spokes) { // 余辐：自毂外伸（辐向摆位，只在有辁段的弧上）
+    if (k < spokes) { // 余辐：自毂外伸（辐向摆位，只在有辋段的弧上）
       const sp = K.box({ color: P.woodDark, size: [0.16, 1.5, 0.15], family: 'wood' });
       if (r() > 0.6) K.chip(sp, { corner: [1, 1, 1], amount: 0.12 }); // 断辐劈茬
       K.tilt(sp, 0, 0, phi - Math.PI / 2);
@@ -70,7 +70,7 @@ export default {
     K.tilt(stub, Math.PI / 2, 0, 0);
     K.chip(stub, { corner: [1, 1, 1], amount: 0.08 }); // 折断轴头劈茬
     g.add(K.put(stub, 2.6, 0.95, 0.95));
-    // 掉落的轮圈残段：两段辁 + 一根断辐平躺一旁
+    // 掉落的轮圈残段：两段辋 + 一根断辐平躺一旁
     const arcs = new THREE.Group();
     const a1 = K.box({ color: P.wood, size: [0.95, 0.22, 0.2], family: 'wood' });
     K.tilt(a1, 0, 0, 0.3);

@@ -1,7 +1,6 @@
 // 战斗动画节拍表（BattleStage 的 _dispatchAnim 域）：ANIM_* 事件 → 节拍执行器。
 // 职责边界：本表只做「分发表」——逐事件的编排逻辑仍是 BattleStage 上的
-// `_xxxBeat` 方法（共享舞台状态的宿主）；加新演出 = 在表里登记一行 + 宿主实现方法，
-// 不再到 _dispatchAnim 的 if 链里插分支。
+// `_xxxBeat` 方法（共享舞台状态的宿主）；加新演出 = 在表里登记一行 + 宿主实现方法。
 // handler 签名：(stage, payload, finish)——stage 即 BattleStage 宿主；任何分支
 // 抛异常由 _direct 兜底强制 finish（节拍卫生，坏节拍不得冻结显示链）。
 
@@ -33,9 +32,9 @@ function drawnBeat(stage, payload, finish) {
 
 // ---- 单位族 ----
 
-// 治疗：目标脉冲 + 绿色主次爆发（治疗不在「获得反馈重做」三件内，维持原样）
+// 治疗：目标脉冲 + 绿色主次爆发（治疗不走下方的「获得」反馈两件）
 // + 恢复量的绿色文本粒子（无重力上飘）。
-// 护盾/效果 = 「获得」反馈三件（fx/gainFx.js）：结构化光取代旧的整面染色+放缩——
+// 护盾/效果 = 「获得」反馈两件（fx/gainFx.js）：结构化光——
 // 护盾 → 脚下双环扩散（罩体凝实脉冲由 shieldDome 差分自播）；效果 → 剪影扫描光带
 // （增益上行/减益下行）。节拍只短阻塞（90~110ms）让光起读，余段后台播完。
 function statusBeat(type) {

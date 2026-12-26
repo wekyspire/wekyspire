@@ -4,7 +4,7 @@ import { createVendingMachineRig } from '../scenes/interactive/vendingMachineRig
 import { buildShopPanel } from '../panels/index.js';
 import { getProp } from '../scenes/props/index.js';
 import { createRng } from '../scenes/kit/scatter.js';
-import { FLOOR_Y } from '../scenes/dungeon3D.js';
+import { FLOOR_Y } from '../scenes/rooms/walls.js';
 
 /**
  * 售货机的取景主体：**货架区开口**（cards 立在托盘上，卡片顶沿再留一点余量）。
@@ -81,7 +81,7 @@ export function createVendingMachine(ctx) {
     if (!it.affordable) {
       for (const rig of ctx.rigs().values()) rig.deny?.();
       // 泡泡挂在**被点的那件货**上方（不是机器顶）：怼脸取景里机器顶在画外，
-      // 挂在机器顶上的提示玩家根本看不到（"点了没反应"的老毛病）
+      // 挂在机器顶上的提示玩家根本看不到（症状是"点了没反应"）
       const obj = _goodsObject(index);
       const sm = ctx.sm();
       const at = (obj && sm?.worldToUI)
@@ -131,7 +131,7 @@ export function createVendingMachine(ctx) {
    * 只用于**溢出柜**：主柜在配方 guaranteed 里（被 claim）。溢出柜位没有 claim，故先算一个
    * 不与已摆件重叠的落点（`_freeSpot`）；锚点缺失 → 放弃生成（宁可少一台，不重叠）。
    */
-  function _spawnShopMachine(name, index = 1) {
+  function _spawnShopMachine(name, index) {
     const anchors = ctx.sceneDef()?.anchors ?? {};
     const a = index === 0 ? anchors.shop : (anchors[`shop${index + 1}`] ?? anchors.shop2);
     if (!a || !ctx.room()) return false;
@@ -184,14 +184,11 @@ export function createVendingMachine(ctx) {
     focusLightOf: () => ({ y: 0.22, fill: false }),
     panel: (name, snap) => buildShopPanel(snap),
 
-    /** 换 picker 后：清对账集合 + 全量重登记商品卡。 */
+    /** 全量重登记商品卡拾取（宿主 _registerPickables 调：清对账集合后按货架重登）。 */
     registerPickables() {
       goodsPickIds.clear();
       _syncGoodsPickables();
     },
-
-    /** picker 撤/换后的内部簿记复位（不清这里，重 attach 后商品登记不到新 picker）。 */
-    pickerChanged() { goodsPickIds.clear(); },
 
     /**
      * 售货机同步（**商店房 'shop' = 一整间货房**）：
@@ -228,7 +225,7 @@ export function createVendingMachine(ctx) {
     },
 
     /** 吞掉型点击：点商品卡 = 买。**但没怼脸时先推近**——远景里机器中央就是货架，第一次点它
-     * 若直接成交，玩家连商品名与价格都没看清（的节奏：先 zoom in 看货，再点选购买）。 */
+     * 若直接成交，玩家连商品名与价格都没看清。节奏是先 zoom in 看货，再点选购买。 */
     handleClick(hit) {
       const gi = _goodsIndexOf(hit);
       if (gi == null) return false;

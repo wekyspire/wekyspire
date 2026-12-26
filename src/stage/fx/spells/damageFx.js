@@ -60,11 +60,11 @@ function slashVariantOf(def) {
   return { ...SLASH_VARIANTS.diagonal };
 }
 
-// 焰刃配色（自焚系的火刀：红热→金热→白热三档，卡面语言直读）
+// 焰刃配色（自焚系的火刀：红热→金热→白热三档，卡面语言直读；键 = 卡 id）
 const FLAME_BLADE_LOOKS = {
-  redHotBlade:   { color: [1.0, 0.72, 0.42], fringe: [1.7, 0.45, 0.14] },
-  goldHotBlade:  { color: [1.0, 0.85, 0.55], fringe: [1.8, 1.05, 0.18] },
-  whiteHotBlade: { color: [1.0, 0.97, 0.90], fringe: [1.5, 1.35, 0.75] },
+  selfImmolateRedC:   { color: [1.0, 0.72, 0.42], fringe: [1.7, 0.45, 0.14] },
+  selfImmolateGoldB:  { color: [1.0, 0.85, 0.55], fringe: [1.8, 1.05, 0.18] },
+  selfImmolateWhiteA: { color: [1.0, 0.97, 0.90], fringe: [1.5, 1.35, 0.75] },
 };
 const FLAME_BLADE_DEFAULT = { color: [1.0, 0.75, 0.45], fringe: [1.6, 0.5, 0.16] };
 
@@ -95,12 +95,12 @@ export function resolveDamageFx(defId) {
   try { def = getSkillDefinition(defId); } catch { return null; }
   if (!def) return null;
   // 天斩链（A/S/X）：heavenCleave 在施术拍已实体锁演完整场（压迫+巨刃+光柱+
-  // 断裂），伤害拍不再补刀光——避免双斩读感
+  // 断裂），伤害拍不补刀光——避免双斩读感
   if (def.id === 'godCleaveX' || def.id === 'skyCleaveS' || def.id === 'mountainCleaveA') return null;
   // 空形拳（S）：命中兑付归 voidStrike（施术拍只有静场蓄意，命中才炸——
   // 后手不成立则本拍根本不存在，静场收于「空」，whiff 即语义）
   if (def.id === 'emptyFistS') return { kind: 'voidStrike' };
-  // 体修 series 已拆链级：刀/拳/格挡的体系归宗改读 subsystem（火系链级行照常走 series）
+  // 刀/拳/格挡的体系归宗读 subsystem（火系链级行照常走 series）
   const seriesKey = def.subsystem === 'blade' || def.subsystem === 'block' || def.subsystem === 'fist'
     ? def.subsystem : def.series;
   switch (seriesKey) {
@@ -121,7 +121,7 @@ export function resolveDamageFx(defId) {
     }
     case 'block': {        // 格挡系攻击链（掌/腿/破架——体修同源，施术拍已逐卡走 fistCast）
       const name = def.name ?? '';
-      const heavy = /摘星|贯心|旋风腿|碎骨|扫堂/.test(name);
+      const heavy = /摘星|旋风腿|碎骨|扫堂/.test(name);
       const rapid = /二击|双击/.test(name);
       return { kind: 'punch', heavy, rapid };
     }
@@ -200,8 +200,8 @@ export async function runDotTickBeat(ctx, deps, { unit, tag, dealt }) {
 
 /**
  * 在伤害节拍跑一次命中演出（units.js _damageHit 经 _fxRunScript 调用，
- * fire-and-forget 不占节拍时序）。锚点口径：胸口锚 = 立绘中心（血条同款
- * 3.4×scale），脚边锚 = 落地爆心（火向上烧）。fromX = 攻击来向（拳面镜像）。
+ * fire-and-forget 不占节拍时序）。锚点口径：胸口锚 = 立绘中心（unitH × 0.50），
+ * 脚边锚 = 落地爆心（火向上烧）。fromX = 攻击来向（拳面镜像）。
  * projSync（投射物抵达门，projectileTrack.js）：tracked = 施术拍发射的飞行
  * （await gate() 等真实抵达）；owned = 本拍自持发射（火花乱射——发完 arcProjectile
  * 落定即 arrived() 回报，主受击拍同源等待）。

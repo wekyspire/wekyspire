@@ -51,12 +51,12 @@ export const syncBeats = {
     // 咏唱场景演出对账（激活咏唱集合 → 场景氛围包络；与 aura 同律走状态 diff，
     // 不依赖 ANIM 事件——读档/观战重连自然一致）
     this._chantSceneFx?.reconcile(snapshot);
-  }
+  },
 
   /** 直接应用投影快照（不经动画队列）：幕间黑幕预载用——黑幕后即建好单位/卡牌
    *  视图（预取已热的素材同步命中），揭幕所见即成品。预载把显示状态推到"现在"，
    *  此后队列重放的更早 sync 节拍（如 battleStart 在起手抽牌前捕获的空手牌快照）
-   *  被单调守卫丢弃；同刻/更新的快照重放幂等无副作用。 */,
+   *  被单调守卫丢弃；同刻/更新的快照重放幂等无副作用。 */
   applyProjection(snapshot) {
     this._applySnapshot(snapshot);
     // 直接应用 = 跳到"现在"：新入场单位没有立起拍可等，落站立稳态
@@ -93,7 +93,7 @@ export const syncBeats = {
     const seen = new Set();
     // 敌排 = 固定槽位：index 传投影 slot（core 分配），位置由槽位表定死——
     // 召唤/阵亡不重排既存单位；slot 缺席（异常投影）回落数组下标兜底渲染
-    const place = (unitProj, side, index, count = 1) => {
+    const place = (unitProj, side, index, count) => {
       seen.add(unitProj.uniqueID);
       let obj = this._units.get(unitProj.uniqueID);
       if (!obj) {
@@ -104,16 +104,16 @@ export const syncBeats = {
           textureAnisotropy: Math.min(8, this._smMaxAnisotropy()),
         });
         obj._defId = unitProj.defId;
-        // L0 本体补丁由 UnitFxLayer 在 UnitObject 构造时挂好（VFX Phase 2 收口）
+        // L0 本体补丁由 UnitFxLayer 在 UnitObject 构造时挂好
         this._units.set(unitProj.uniqueID, obj);
         this.scene.add(obj);
         this.animator.register(unitProj.uniqueID, obj);
         this.picker.addPickable(unitProj.uniqueID, obj, { kind: 'unit' });
         this._applyUnitArtTo(obj);
-        // 多部件挂接（fx Phase 5）：敌人 def 声明 orbs → 环绕火球部件（'orbs'，剧本可寻址）
+        // 多部件挂接：敌人 def 声明 orbs → 环绕火球部件（'orbs'，剧本可寻址）
         if (side === 'enemy') {
           const def = getEnemyDefinition(unitProj.defId);
-          if (def?.orbs) attachOrbs(obj, def.orbs); // headless 无画布返回 null，跳过即安
+          if (def?.orbs) attachOrbs(obj, def.orbs);
           if (def?.unitParts) attachUnitParts(obj, def.unitParts);
           // 新入场敌人**平躺建视图**：紧随其后的 ANIM_UNIT_SPAWN 从躺姿立起——
           // 躺姿即演出首帧，消灭「sync 先以站立姿闪现一拍再翻平」的跳出感。
@@ -142,8 +142,8 @@ export const syncBeats = {
       }
       const resolved = resolveUnitAuras(
         // ⚠ 真死单位解空效果表（在挂 aura 走 exit 收殓）——否则尸体隐藏后 aura 仍活，
-        // 燃烧发射器在尸体锚点上永远撒火星（验收 agent 抓：烧死的怪原地
-        // 喷火星 15s+）。时机天然对齐：死亡节拍「先演后变」，快照带上 isDead 时尸体
+        // 燃烧发射器在尸体锚点上永远撒火星（烧死的怪原地喷火星 15s+）。
+        // 时机天然对齐：死亡节拍「先演后变」，快照带上 isDead 时尸体
         // 恰好收殓隐藏。假死（reviving）不在此列——复苏后仍在烧，aura 保持。
         unitProj.isDead && !unitProj.reviving ? [] : unitProj.effects,
         { particles: this.particles, unit: obj, gpu: this._burnLink });
@@ -170,16 +170,14 @@ export const syncBeats = {
     // MeshBasicMaterial 小 shader，但一次性成本照样不留进演出）
     if (!this._bodyFxWarmed && this._units.size > 0) {
       this._bodyFxWarmed = true;
-      const r = this._sm?._renderer;
-      const warm = r?.compileAsync?.(this.scene, this._sm.camera);
-      if (!warm) r?.compile?.(this.scene, this._sm.camera);
+      this._sm._renderer.compileAsync(this.scene, this._sm.camera);
       // 施术面片预热：按卡组 defId 建代表性 shade 变体并编译——
       // WebGPU 首用管线异步编译 0.3~1.5s，不预热 = 首施法面片黑一拍
       try {
         warmDrainOrbs();   // 扣费光珠常色两变体（须在 warmSpellFx 之前——compile 在其尾部）
         warmEnemyProjectiles();   // 敌方曳光弹常色变体（同上，compile 在 warmSpellFx 尾部）
         warmSpellFx((proj.zones?.deck ?? []).map(c => c.defId).filter(Boolean),
-          { renderer: r, camera: this._sm.camera, worldPool: this.particles2World ?? null });
+          { renderer: this._sm._renderer, camera: this._sm.camera, worldPool: this.particles2World });
       } catch (err) {
         console.warn('[spellFx] 开场预热异常（忽略）：', err);
       }
@@ -196,7 +194,7 @@ export const syncBeats = {
         this._units.delete(id);
       }
     }
-  }
+  },
 
   /**
    * 尸体稳态收殓：把「快照已判死、视图却仍站着」的单位直接落到死后稳态（隐藏）。
@@ -205,7 +203,7 @@ export const syncBeats = {
    * 不补的话尸体会带着 0/xx 血条一直站着（观战端重放/接入即此情形）。
    * 与「动画不可序列化 → 读档/恢复落到稳态」同一口径，故实现在 Stage 而非某个页面。
    * @returns 本次收殓的尸体数
-   */,
+   */
   settleCorpses() {
     const snap = this._snapshot;
     if (!snap) return 0;
@@ -354,7 +352,7 @@ export const syncBeats = {
       // 条件金光按高亮语境三态（见 _handGlowContext）；与咏唱流光在特效层内互斥（咏唱优先）
       view.setCondGlow(zone === 'hand' && this._glowOn(glowCtx, card));
       // 冷却薄纱（特效层持久指示，高度 = 剩余冷却比例：全灰=刚入冷、半灰=冷了一半）+
-      // 剩余拍数水印（第三版视觉）；衰败推深超基准 = 暗红薄纱
+      // 剩余拍数水印；衰败推深超基准 = 暗红薄纱
       const max = card.charges?.max ?? Infinity;
       const cdTurns = card.charges?.cooldownTurns ?? 0;
       const cooling = card.remainingUses < max;
@@ -428,7 +426,7 @@ export const syncBeats = {
     let label = '结束回合';
     let enabled = inPlayerTurn && !pending && !this._endTurnRequested;
     if (this._dumpMode) {
-      // 弃牌模式：主按钮 = 确认全弃（付一次阶梯费弃掉全部手牌，D3 改制）
+      // 弃牌模式：主按钮 = 确认全弃（付一次阶梯费弃掉全部手牌）
       const n = this._dumpSel.size;
       label = n > 0 ? `弃掉全部${n}张` : '弃牌';
       enabled = n >= 1;

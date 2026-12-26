@@ -54,10 +54,7 @@ export function hasCardModifier(rt, modId) {
 }
 
 export function hasModifierFlag(rt, flag) {
-  return modsOf(rt).some((m) => {
-    const def = reg.has(m.modId) ? reg.get(m.modId) : null;
-    return def?.[flag] === true;
-  });
+  return modsOf(rt).some((m) => reg.get(m.modId)[flag] === true);
 }
 
 // 挂载实例：同 modId 不叠（原位覆盖 data/source，存储序不变——重挂保持既有优先级位置）
@@ -102,8 +99,7 @@ export function keywordsOf(rt) {
   const def = getSkillDefinition(rt.defId);
   let kw = [...(def.keywords ?? [])];
   for (const inst of modsOf(rt)) {
-    const patch = reg.has(inst.modId) ? reg.get(inst.modId).patch : null;
-    const k = patch?.keywords;
+    const k = reg.get(inst.modId).patch?.keywords;
     if (!k) continue;
     for (const add of k.add ?? []) if (!kw.includes(add)) kw.push(add);
     for (const rm of k.remove ?? []) kw = kw.filter((x) => x !== rm);
@@ -113,8 +109,7 @@ export function keywordsOf(rt) {
 
 // 费用（蓝/AP）。合成序：定义费用 → modifier patch（X 费种免疫）→ legacy 末端合成
 // （runtime costOverride = 末端 set，无覆写则 manaCostDelta / apCostShift = 末端 add）——
-// 精确复刻既有「覆写压制增量」语义，读点统一后旧通道零行为回归（按费种各自判定，
-// 单费种覆写不再误杀另一费种的增量——比旧全有全无口径更正）。
+// 覆写压制增量，按费种各自判定（单费种覆写不影响另一费种的增量）。
 // 不做隐式 floor：负费与 apCostShift 负值同哲学，由结算侧 >0 判定自然钳零；
 // 设计者需要钳制时用显式 max: 0。
 export function costOf(rt, sctx = null) {
@@ -125,13 +120,12 @@ export function costOf(rt, sctx = null) {
     let v = base[k];
     if (v !== 'X') {
       for (const inst of modsOf(rt)) {
-        const patch = reg.has(inst.modId) ? reg.get(inst.modId).patch : null;
-        v = applyNumOps(v, patch?.cost?.[k]);
+        v = applyNumOps(v, reg.get(inst.modId).patch?.cost?.[k]);
       }
     }
     const ovK = rt.costOverride?.[k];
     if (typeof ovK === 'number') {
-      v = ovK; // legacy 覆写 = 末端 set（含 X 基数的覆写，保持旧行为）
+      v = ovK; // legacy 覆写 = 末端 set（含 X 基数的覆写）
     } else if (v !== 'X') {
       if (k === 'mana' && sctx) v += def.manaCostDelta?.(sctx) ?? 0;
       if (k === 'actionPoint') v += rt.apCostShift ?? 0;
@@ -147,14 +141,13 @@ export function cooldownOf(rt) {
   const def = getSkillDefinition(rt.defId);
   let v = def.charges?.cooldownTurns ?? 0;
   for (const inst of modsOf(rt)) {
-    const patch = reg.has(inst.modId) ? reg.get(inst.modId).patch : null;
-    v = applyNumOps(v, patch?.cooldown);
+    v = applyNumOps(v, reg.get(inst.modId).patch?.cooldown);
   }
   return v;
 }
 
-// def 形状的有效对象（喂 bakeCardFace 等吃 def 形状的消费方——烘焙链结构零改动，
-// 挂上的词条自动进页脚词条行）。charges 保证存在（cooldown patch 可从无到有）。
+// def 形状的有效对象（喂 bakeCardFace 等吃 def 形状的消费方；挂上的词条自动进页脚词条行）。
+// charges 保证存在（cooldown patch 可从无到有）。
 export function effectiveDefOf(rt, sctx = null) {
   const def = getSkillDefinition(rt.defId);
   const cost = costOf(rt, sctx);
@@ -214,7 +207,7 @@ export function registerModifierHooks(ctx, sctx, inst) {
 
 // ---- 内建 modifier ----
 
-// 锁定（焚毁烙印，原 card.locked 布尔的迁移目标）：回合结束时仍在手则被焚毁，
+// 锁定（焚毁烙印）：回合结束时仍在手则被焚毁，
 // 打出/弃置即免除——**不拦出牌**。结算与清标由施加方（Boss/敌人的回合末订阅）负责。
 registerCardModifier({
   id: 'locked',
@@ -235,7 +228,7 @@ registerCardModifier({
 // addSubscription（filter 带 !unit.isDead()——施加者死亡后不再结算）。
 export function lockedCardsSettleReact(instr, c, zones = ['hand', 'burnt', 'pending']) {
   for (const card of [...c.battleState.zones.hand]) {
-    if (hasCardModifier(card, 'locked') && zoneOf(c.battleState, card.uniqueID) === 'hand') {
+    if (hasCardModifier(card, 'locked')) {
       c.kernel.submitInstruction(new BurnCardInstruction({ uniqueID: card.uniqueID }), instr);
     }
   }

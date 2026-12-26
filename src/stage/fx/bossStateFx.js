@@ -48,10 +48,9 @@ PLACEHOLDER.needsUpdate = true;
  * @param {(u:object)=>void} [o.makeUniforms]  往 u 里补自定义 uniform
  * @param {(t:TextureNode,u:object)=>Node} o.buildColor  着色链（vec4：rgb=色，a=透明度）
  * @param {(dt:number,h:object)=>void} [o.onTick] 件自推进（涟漪钟等；u.uLevel 写入之后调）
- * @returns 句柄 { group, mesh, u, setLevel(目标值), levelNow(), dispose } | null（headless）
+ * @returns 句柄 { group, mesh, u, setLevel(目标值), levelNow(), dispose }
  */
 export function makeShellPiece(layer, o) {
-  if (typeof document === 'undefined') return null;
   const unit = layer.unit;
   const bodyMesh = unit._body;
   const t = texture(PLACEHOLDER);

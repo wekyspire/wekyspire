@@ -14,13 +14,11 @@ export class ZonePileObject extends THREE.Group {
    *   zoneKey: 'deck'|'burnt'
    *   label: 显示名（牌库/焚毁）
    *   color: 边框/主题色
-   *   bakeIcon: (label, count, color) => { texture, width, height }   缺省浏览器 canvas 实现
    */
-  constructor({ zoneKey, label, color = '#5aa2e8', bakeIcon = null, width = 10, height = 12 }) {
+  constructor({ zoneKey, label, color = '#5aa2e8', width = 10, height = 12 }) {
     super();
     this.zoneKey = zoneKey;
     this.label = label;
-    this._bakeIcon = bakeIcon || defaultBakeIcon;
     this._color = color;
 
     this._gpu = new GpuResourceScope('zonePile');
@@ -40,7 +38,7 @@ export class ZonePileObject extends THREE.Group {
     this._count = n;
     this._gpu.release(this._material.map);
     const { texture } = this._gpu.createWith(
-      () => this._bakeIcon(this.label, n, this._color),
+      () => bakeIcon(this.label, n, this._color),
       (b) => b.texture,
       'icon',
     );
@@ -72,13 +70,8 @@ export class ZonePileObject extends THREE.Group {
   }
 }
 
-// 默认图标烘焙：卡背 + 区域名 + 大计数
-function defaultBakeIcon(label, count, color) {
-  if (typeof document === 'undefined') {
-    const texture = new THREE.Texture({ width: 1, height: 1 });
-    texture.needsUpdate = true;
-    return { texture, width: 1, height: 1 };
-  }
+// 图标烘焙：卡背 + 区域名 + 大计数
+function bakeIcon(label, count, color) {
   const scale = 2;
   const canvas = document.createElement('canvas');
   canvas.width = ICON_LAYOUT.width * scale;

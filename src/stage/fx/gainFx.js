@@ -1,19 +1,17 @@
-// 单位「获得」反馈两件（2026-10-15 重做，取代旧色彩mask+放缩）：
+// 单位「获得」反馈两件：
 //   · playGainSweep   获得效果——剪影扫描光带（上行=增益提振 / 下行=减益压顶），
 //                     光随体走（采样本体纹理的剪影掩码），230ms 一次性自清
 //   · playShieldRings 获得护盾——脚下双环错峰扩散（假透视水平件，挂 rig 层），
 //                     220ms；罩体脉冲仍由 shieldDome.pulse 承担（setUnit 差分）
-// （旧 playCastConverge 施法起手光点环已删——等角均布读「佛珠」，聚能起手
-//   现走 families.gatherFocus 汇流纹，见 ENEMY_FX.md 迭代#3。）
-// 纪律：不再整面染色立牌（色彩mask）、不用裸放缩脉冲——反馈一律「结构化光」；
+// 纪律：不整面染色立牌（色彩mask）、不用裸放缩脉冲——反馈一律「结构化光」；
 // 颜色烘常量（每次调用建新材质，构造期字面量进节点图）；件挂 _standee / _rig
-// （姿态通道安全）；headless（无 document）一律返回 false 零成本。
+// （姿态通道安全）；无单位或已死亡不受理。
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import { texture, uniform, uv as uvOf, smoothstep, vec3, vec4 } from 'three/tsl';
 import { pinGpuResource, scheduleGpuDestroy } from '../gpuResources.js';
 
-// 1x1 透明黑占位（WebGPU 不许绑空纹理；立绘后到换真图——同 bossStateFx 口径）
+// 1x1 透明黑占位（WebGPU 不许绑空纹理）
 const PLACEHOLDER = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1);
 PLACEHOLDER.needsUpdate = true;
 
@@ -22,10 +20,10 @@ PLACEHOLDER.needsUpdate = true;
  * @param {UnitObject} unit
  * @param {number} colorHex 特征色（buff 绿 / debuff 紫，调用方定）
  * @param {object} opts  dir: +1 上行（提振）/ -1 下行（压顶）；durMs 缺省 230
- * @returns 是否受理（headless / 尸体 = false）
+ * @returns 是否受理（无单位或尸体 = false）
  */
 export function playGainSweep(unit, colorHex, { dir = 1, durMs = 230 } = {}) {
-  if (typeof document === 'undefined' || !unit || unit._dead) return false;
+  if (!unit || unit._dead) return false;
   const bodyMesh = unit._body;
   const t = texture(PLACEHOLDER);
   const uHasBody = uniform(bodyMesh.material.map ? 1 : 0);
@@ -68,9 +66,8 @@ export function playGainSweep(unit, colorHex, { dir = 1, durMs = 230 } = {}) {
 }
 
 // 脚下环纹理（厚描边软环——读作「地面光圈」；方角语言归 UI 铬件，地面光是氛围件用圆）
-// （export：敌人起手族模板（嚎叫/震颤波）共享同一环纹理缓存）
 let _ringTex = null;
-export function ringTexture() {
+function ringTexture() {
   if (_ringTex) return _ringTex;
   const c = document.createElement('canvas');
   c.width = c.height = 128;
@@ -97,7 +94,7 @@ export function ringTexture() {
  * @returns 是否受理
  */
 export function playShieldRings(unit, colorHex = 0x8fc3ff) {
-  if (typeof document === 'undefined' || !unit || unit._dead) return false;
+  if (!unit || unit._dead) return false;
   const R = (unit._groundRadius ?? unit._standeeHeight * 0.32) * 2.1;
   const mk = (delay) => {
     const mat = new THREE.MeshBasicMaterial({

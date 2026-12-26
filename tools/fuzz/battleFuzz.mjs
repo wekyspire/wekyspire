@@ -3,7 +3,7 @@
 // 用法：
 //   node tools/fuzz/battleFuzz.mjs [--games 30] [--floors 8] [--seed 1000] [--min-coverage 0.6]
 //
-// 设计（2026-09-29 与用户定稿）：
+// 设计：
 //   · 内容（卡牌数值/敌人/遗物）频繁改——不测内容，测**系统级不变量**：
 //     每步结算后断言 zone 无重复/总数不缩水（丢卡必炸）、hp/资源边界、终局合法。
 //   · 零预言（无 oracle）：随机战斗没有正确答案，靠不变量性质兜底。
@@ -141,7 +141,9 @@ function randomInput(seed) {
     cov.inputs.set(request.kind ?? '?', (cov.inputs.get(request.kind ?? '?') ?? 0) + 1);
     if (request.kind === 'confirm') return rand() < 0.5;
     const cands = request.candidates ?? [];
-    const count = Math.min(request.count ?? 1, cands.length);
+    const min = request.min ?? 1;
+    const max = request.max ?? min;
+    const count = Math.min(min + Math.floor(rand() * (max - min + 1)), cands.length);
     const pool = [...cands];
     const out = [];
     for (let i = 0; i < count && pool.length; i++) {
@@ -185,17 +187,20 @@ for (let g = 0; g < GAMES; g++) {
       d.step();
       if (d.lastBattle && d.lastBattle.__fuzzBaseline == null) {
         d.lastBattle.__fuzzBaseline = countZones(d.lastBattle);
+        // 每场战斗只记一次，按定义去重。遭遇描述符是逐层新对象，且可能已经指向下一层。
+        for (const { defId } of d.lastBattle.battleState.enemies) {
+          cov.enemiesFought.set(defId, (cov.enemiesFought.get(defId) ?? 0) + 1);
+        }
       }
       if (d.lastBattle) {
         cov.turnsTotal = Math.max(cov.turnsTotal, d.lastBattle.ctx.battleState.turn.count);
-        for (const e of d.run.encounter ?? []) cov.enemiesFought.set(e, (cov.enemiesFought.get(e) ?? 0) + 1);
         if (d.run.gameStage !== 'battle') scanEffects(d.lastBattle);
       }
     }
   } catch (err) {
     failures++;
     console.error(`\n[FAIL] 局 #${g} seed=${seed}：${err.message}`);
-    console.error(`  复现：node tools/fuzz/battleFuzz.mjs --games 1 --seed ${seed}`);
+    console.error(`  复现：node tools/fuzz/battleFuzz.mjs --games 1 --seed ${seed} --floors ${FLOORS}`);
     if (failures >= 3) { console.error('连续失败过多，提前终止'); break; }
   }
 }

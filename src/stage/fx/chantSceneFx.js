@@ -1,9 +1,9 @@
 // 咏唱场景演出管理器（呈现层主题，不动 core）：咏唱激活期间把战场推向体系氛围——
-// 火焰旋风 = 环境余烬/火屑飘荡 + 场景暖调（后处理 uTint）+ 结构光压暗火光反抬
+// 火焰旋风 = 环境余烬/火屑飘荡 + 场景暖调（composer.setSceneTint）+ 结构光压暗火光反抬
 // （lighting.mood 口径）+ 火龙卷粒子绕身（fireWhirlOrbit，GPU 池 custom 类型）；
 // 贴身气流粒子环绕（qiOrbit）仅 qiFlow 使用。
-// drift/ring 发射器经 particles.spawnEmitter → gpu/ambientMotes.js（单 custom 类型
-// 承载、同一风场）。主题表口径：rate 随包络、按锚点布局。
+// drift/ring 发射器经 particles.spawnEmitter → gpu/ambientMotes.js（每发射器一个 uber
+// 类型承载、同一风场）。主题表口径：rate 随包络、按锚点布局。
 // 驱动 = **快照对账**（不依赖 ANIM 事件）：hand 里 isActivated 的卡经主题注册表
 // 解析出 (主题, 强度k)，激活集合变化即重定包络目标——读档恢复/观战重连/任何
 // 离手熄灭路径天然一致（状态是唯一事实源）。
@@ -17,7 +17,7 @@ import { createFireWhirlLink, FIRE_WHIRL_ORBIT_CHANT } from './gpu/fireWhirlOrbi
 import { getSkillDefinition } from '../../core/skills/registry.js';
 
 // ---- 主题表 ----------------------------------------------------------------
-// fireHeat（火系炙热场）：tint = 后处理暖调峰值色（uTint 白→此色按 k 插值）；
+// fireHeat（火系炙热场）：tint = 场景暖调峰值色（composer.setSceneTint：白→此色按 k 插值）；
 // dimDrop/fireGainUp = mood 压结构光/抬火光幅度（×k）；lightWarm = 冷结构灯染色
 // 目标（只染 b>r 的冷灯，按 k 插值、熄灭还原——pyro 染灯配方的可逆版，火把本暖
 // 不碰）；drift = 环境余烬/火屑发射器布局（rate ×k）；
@@ -37,7 +37,7 @@ const THEMES = {
     // z 一律贴机位可见带（dz 相对锚偏移）——敌锚纵深 z≈-56，那边的粒子缩成
     // 亚像素尘纯属浪费，勿把发射器钉在敌纵深
     drift: [
-      // [锚, dz, 高度分数, 率, 尺寸, 色] —— 锚：self=骑士 / mid=中场
+      // [锚, dz, 高度分数, 率, 尺寸, 色] —— 锚：self=骑士 / mid=中场 / foeAir=首敌 x + 中场 z
       // 小而亮 = 火星（急升），大而暗红 = 火屑（缓升）——大小两档空中飞荡
       { at: 'self', dz: 0, dy: 0.7, rate: 26, size: 1.9, color: 0xffd9a0, speed: 5, ttl: 3.2, gravity: 4.5, vby: 6 },
       { at: 'self', dz: -14, dy: 0.8, rate: 20, size: 2.2, color: 0xffa050, speed: 4.5, ttl: 3.4, gravity: 4, vby: 7 },
@@ -84,7 +84,7 @@ const THEMES = {
     ringAt: 0.72,
     drift: [
       // [锚, dz, 高度分数, 率, 尺寸, 色]——小亮火星急升（烧得急），淡红蒸汽大而软
-      // 慢升（热浪蒸腾），头顶热气（发烧读感）。尺寸 = floatFx 点径口径
+      // 慢升（热浪蒸腾），头顶热气（发烧读感）。尺寸 = spawnEmitter 点径口径
       //（桥内统一换算成池世界单位，勿按世界单位直写——见 ambientMotes.js 头注）
       { at: 'self', dz: 0, dy: 0.55, rate: 22, size: 1.7, color: 0xffb060, speed: 6.5, ttl: 2.4, gravity: 6, vby: 7 },
       { at: 'self', dz: -8, dy: 0.65, rate: 16, size: 2.0, color: 0xd85020, speed: 4.5, ttl: 3.2, gravity: 3.5, vby: 6 },
@@ -170,12 +170,13 @@ export function createChantSceneFx({ particles, worldPool = null, cast, composer
       : (self ?? (foes[0] ?? null));
     return { self, foes, mid };
   }
+  // 撒布锚解析（主题表 drift[].at）：未知锚名 = 不建该发射器
   const anchorOf = (name, A) =>
     name === 'self' ? A.self : name === 'mid' ? A.mid
       // foeAir = 敌的 x、中场的 z——右半区高空撒布用（敌锚本体 z≈-56 纵深，粒子缩成尘）
       : name === 'foeAir'
         ? (A.foes[0] && A.mid ? { x: A.foes[0].x, y: A.foes[0].y, z: A.mid.z, H: A.foes[0].H } : A.mid)
-        : name === 'enemy0' ? (A.foes[0] ?? A.mid) : (A.foes[1] ?? A.foes[0] ?? A.mid);
+        : null;
 
   // ---- 基值快照（首个槽建立时捕获；还原永远写回最初基值）----
   function captureBase() {

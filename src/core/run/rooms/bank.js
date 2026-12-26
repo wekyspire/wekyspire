@@ -1,5 +1,6 @@
 import { getSkillDefinition, allSkills } from '../../skills/registry.js';
-import { promoteCard } from '../promotion.js';
+import { promoteOrThrow } from '../promotion.js';
+import { gainMaxHp } from '../prep.js';
 import { recordGold } from '../runStats.js';
 
 // 银行机（SLOT_MACHINE.md §银行机）：与老虎机成对出现，关键词是**资源的时间价值**。
@@ -17,9 +18,8 @@ import { recordGold } from '../runStats.js';
 // （battleState.debuffs 标量 + 战斗开始类效果），战后每场 -1、归零移除。
 // 未实装：故事模式的跨轮回剧情（存满 900 金佣金 / 银行机跑路 / 对话）——那属于故事模式大项。
 
-export const BANK = Object.freeze({
-  // 每层利率（连击档 → 每 X 金产出 Y 金）：压复利设计——
-  // 原表 20-25%/层（21 层滚出数十倍，D 组试玩 3713 金死在塔里）压到约 7%/层
+const BANK = Object.freeze({
+  // 每层利率（连击档 → 每 X 金产出 Y 金）：压复利设计——约 7%/层
   //（21 层 ≈ 5 倍：20→100 金，购买力不失控）；连击档结构与存款降连击规则不变。
   rates: [
     { minCombo: 4, per: 12, yield: 1 },  // 4 连击或以上 ≈ 8.3%/层
@@ -36,8 +36,6 @@ export const BANK = Object.freeze({
   depositComboCap: 2, // 存款后连击至多降到这个数
 });
 
-const TIER_ORDER = ['yellow', 'red', 'black'];
-
 // ---- 恶魔词条表（SLOT_MACHINE.md §恶魔roll；24+1 条逐条对应）----
 // 字段：tier / name / desc / immediate(立即) / permanent(永久数值) / battle(跨战斗) / offer(可选操作)
 const loser = (run, pct) => {
@@ -46,24 +44,24 @@ const loser = (run, pct) => {
 };
 const heal = (run, n) => { run.player.hp = Math.min(run.player.maxHp, run.player.hp + n); };
 
-/** 随机焚毁牌库中的卡（S 级豁免）；返回被焚的卡名。 */
-export function burnRandomDeckCards(run, count, { rng = run.rng } = {}) {
+/** 随机焚毁牌库中的卡（S 级豁免）；返回被焚的 [{defId, name}]。 */
+function burnRandomDeckCards(run, count) {
   const burned = [];
   for (let i = 0; i < count; i++) {
-    const pool = run.player.deck.filter(rt => getSkillDefinition(rt.defId)?.tier !== 'S');
+    const pool = run.player.deck.filter(rt => getSkillDefinition(rt.defId).tier !== 'S');
     if (!pool.length) break;
-    const pick = pool[Math.floor(rng.next() * pool.length)];
+    const pick = pool[Math.floor(run.rng.next() * pool.length)];
     const idx = run.player.deck.findIndex(rt => rt.uniqueID === pick.uniqueID);
     if (idx < 0) break;
     run.player.deck.splice(idx, 1);
     // 返回 {defId, name}：壳层拿它播「焚毁」获得演出（artKey = defId 取卡面场景图）
-    burned.push({ defId: pick.defId, name: getSkillDefinition(pick.defId)?.name ?? pick.defId });
+    burned.push({ defId: pick.defId, name: getSkillDefinition(pick.defId).name });
   }
   return burned;
 }
 
 /** 随机降级牌库中的一张卡（按 promotesTo 反查上一阶）；返回 [原名, 降级后名]。 */
-export function downgradeRandomDeckCards(run, count, { rng = run.rng } = {}) {
+function downgradeRandomDeckCards(run, count) {
   const done = [];
   const downgradeTo = (defId) => {
     for (const def of allSkills()) {
@@ -74,12 +72,11 @@ export function downgradeRandomDeckCards(run, count, { rng = run.rng } = {}) {
   for (let i = 0; i < count; i++) {
     const pool = run.player.deck.filter(rt => downgradeTo(rt.defId));
     if (!pool.length) break;
-    const pick = pool[Math.floor(rng.next() * pool.length)];
-    const from = getSkillDefinition(pick.defId)?.name ?? pick.defId;
+    const pick = pool[Math.floor(run.rng.next() * pool.length)];
+    const from = getSkillDefinition(pick.defId).name;
     const prevId = downgradeTo(pick.defId);
-    pick.defId = prevId;
-    pick.uniqueID = pick.uniqueID; // 实例身份不变（只换定义）
-    done.push([from, getSkillDefinition(prevId)?.name ?? prevId]);
+    pick.defId = prevId; // 实例身份不变（只换定义）
+    done.push([from, getSkillDefinition(prevId).name]);
   }
   return done;
 }
@@ -185,13 +182,13 @@ export const DEMON_DEBUFFS = Object.freeze({
   },
 });
 
-export const demonDebuffPool = (tier) =>
+const demonDebuffPool = (tier) =>
   Object.entries(DEMON_DEBUFFS).filter(([, d]) => d.tier === tier).map(([id]) => id);
 
 // ---- 机器状态 ----
 
 /** 银行机状态（跨遇到常驻；首次访问时初始化）。 */
-export function bankState(run) {
+function bankState(run) {
   if (!run.bank) {
     run.bank = {
       deposit: 0,          // 存款本金（含已滚入的利息）
@@ -207,11 +204,11 @@ export function bankState(run) {
 }
 
 /** 当前利率档（按连击数）。 */
-export const rateOf = (combo) =>
+const rateOf = (combo) =>
   BANK.rates.find(r => combo >= r.minCombo) ?? BANK.rates[BANK.rates.length - 1];
 
 /** 本层利息（存款 × 档位）：按「每 per 金产 yield 金」整倍计算。 */
-export function interestOf(deposit, combo) {
+function interestOf(deposit, combo) {
   const rate = rateOf(combo);
   return Math.floor(deposit / rate.per) * rate.yield;
 }
@@ -304,16 +301,12 @@ export function bankOverdraft(run, tierId) {
   if (b.pendingRoll) throw new Error('上一次恶魔 roll 还没选词条');
   if (b.lockout > 0) throw new Error(`银行机暂时不让你超额取款（再过 ${b.lockout} 次见面）`);
   const tier = BANK.tiers.find(t => t.id === tierId);
-  if (!tier) throw new Error(`未知档位：${tierId}（${TIER_ORDER.join('/')}）`);
+  if (!tier) throw new Error(`未知档位：${tierId}（${BANK.tiers.map(t => t.id).join('/')}）`);
   let pool = demonDebuffPool(tierId);
   if (tierId === 'black') pool = pool.filter(id => !b.blackCleared.includes(id));
   if (pool.length < tier.rolls) throw new Error('该档词条已被清空（黑色级全通过），换一档');
   // 三个不同词条（种子化洗牌取前 N）
-  const shuffled = [...pool];
-  for (let i = shuffled.length - 1; i > 0; i--) {
-    const j = Math.floor(run.rng.next() * (i + 1));
-    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-  }
+  const shuffled = run.rng.shuffle([...pool]);
   run.player.money += tier.gold;
   recordGold(run, tier.gold);
   b.pendingRoll = { tier: tierId, gold: tier.gold, options: shuffled.slice(0, tier.rolls) };
@@ -353,11 +346,9 @@ function applyPermanent(run, mods) {
   const p = run.player;
   for (const [k, v] of Object.entries(mods)) {
     if (k === 'maxHp') {
-      p.baseStats.maxHp += v;
-      p.maxHp += v;
-      p.hp = Math.min(p.maxHp, p.hp + v);
+      gainMaxHp(run, v);
     } else if (k === 'maxMana') {
-      p.baseStats.maxMana += v;   // 上限提升不恢复魏启（与植入式魏启罐同口径）
+      p.baseStats.maxMana += v;   // 只抬上限、不恢复魏启（prep.gainMaxMana 会回蓝，不适用）
       p.maxMana += v;
     } else {
       p.baseStats[k] = (p.baseStats[k] ?? 0) + v;
@@ -429,10 +420,7 @@ export function takeBankOffer(run) {
 export function bankUpgrade(run, uniqueID, targetId = null) {
   const b = bankState(run);
   if (!b.offers.includes('upgrade')) throw new Error('当前没有待用的升级');
-  const rt = run.player.deck.find(c => c.uniqueID === uniqueID);
-  if (!rt) throw new Error('牌库里没有这张卡');
-  const result = promoteCard(run, uniqueID, targetId);
-  if (!result) throw new Error('该卡暂无可用晋升目标，无法升级');
+  promoteOrThrow(run, uniqueID, targetId); // 卡不在牌组 / 无可用目标 → 抛错，offer 不消耗
   b.offers.splice(b.offers.indexOf('upgrade'), 1);
   return run;
 }
@@ -444,8 +432,8 @@ export function bankBurn(run, uniqueID) {
   const idx = run.player.deck.findIndex(c => c.uniqueID === uniqueID);
   if (idx < 0) throw new Error('牌库里没有这张卡');
   const def = getSkillDefinition(run.player.deck[idx].defId);
-  if (def?.tier === 'S') throw new Error('S 级卡不会被焚毁');
+  if (def.tier === 'S') throw new Error('S 级卡不会被焚毁');
   run.player.deck.splice(idx, 1);
   b.offers.splice(b.offers.indexOf('burn'), 1);
-  return def?.name ?? uniqueID;
+  return def.name;
 }

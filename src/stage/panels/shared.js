@@ -10,43 +10,21 @@ export const withLabels = (view) => (view
   ? { ...view, keywords: (view.keywords ?? []).map(k => KEYWORD_LABELS[k] ?? k) }
   : view);
 
-// 灵脉维度的表现配置（配色/字槽）：core 只给 id 与等级，画成什么样属表现层。
-// 素材到位后把 glyph 换成美术图即可（与旧面板 .dim-icon「美术到位替换」同一处）。
-// 导出：进阶幕间（runController.playAscensionScene）的对话选项也用这份文案，两处不漂移。
+// 灵脉维度的表现配置（名称/配色）：core 只给 id 与等级，画成什么样属表现层。
+// 导出：进阶幕间的对话选项（runCutsceneFlows）与调试面板也读这份配置，多处不漂移。
 export const DIM_META = {
-  fire: { label: '火灵脉', glyph: '炎', color: '#e85a5a' },
-  body: { label: '体修', glyph: '武', color: '#b8894a' },
+  fire: { label: '火灵脉', color: '#e85a5a' },
+  body: { label: '体修', color: '#b8894a' },
 };
 
 // 房间标题（表现文案；core 只给 currentRoom 这个 id）。
-// 房间里的机器/篝火自己长什么样、能做什么，进场点一次就知道——不再配 hint 说明句。
+// 房间里的机器/篝火自己长什么样、能做什么，进场点一次就知道——不配 hint 说明句。
 export const ROOM_META = {
-  training: { name: '训练场' },
-  camp: { name: '营地' },
   campRest: { name: '篝火营地' },
   campTraining: { name: '营地训练场' },
   gurpas: { name: '古尔帕斯之店' },
-  slot: { name: '老虎机' },
   shop: { name: '商店房' },
   event: { name: '事件房' },
-};
-
-/** 营地动作瓦片（休整/找回瑞米）：占位面板与场景式面板共用（模块作用域）。
- *  D4：营地不再能升级卡（升级全部收进训练房新制）。 */
-export const pushCampGroup = (w, c = { options: [] }) => {
-  const tiles = [];
-  if (c.options.includes('recoverRemi')) {
-    tiles.push({ id: 'recoverRemi', name: '🐾 找回瑞米', desc: '瑞米回到身边', action: { action: 'campChoose', option: 'recoverRemi' } });
-  }
-  if (c.options.includes('rest')) {
-    // ⚠ 瓦片副标题是**单行不换行**（bakeButtonFace 的 sublabel，画在瓦片画布上）：
-    // 超出瓦片宽度会被**画布裁掉**（症状：两头的字没了只剩中间）。故 desc 压到 ~6 个汉字，
-    // 完整口径放到下面的说明行（sub 行会换行/缩放，放得下）
-    tiles.push({ id: 'rest', name: '🔥 休整', desc: '恢复35%生命值', action: { action: 'campChoose', option: 'rest' } });
-  }  if (tiles.length) w.push({ kind: 'tiles', idPrefix: 'camp', tileHeight: 96, gapY: 14, items: tiles });
-  // if (c.options.includes('rest')) {
-  //   w.push({ kind: 'sub', align: 'center', tint: '#77809a', text: '休整 = 回复 35% 最大生命，并把魏启全部回满' });
-  // }
 };
 
 /** 老虎机产出的可读文本（表现层翻译；引擎只给载荷）。 */
@@ -69,9 +47,8 @@ export function slotPrizeText(p) {
   return p.kind ?? '';
 }
 
-export const defName = (id) => getSkillDefinition(id)?.name ?? id;
-export const relicName = (id) => getRelicDefinition(id)?.name ?? id;
-export const getRelicRarity = (id) => getRelicDefinition(id)?.rarity ?? 'C';
+const defName = (id) => getSkillDefinition(id)?.name ?? id;
+const relicName = (id) => getRelicDefinition(id)?.name ?? id;
 
 /**
  * 房间表头：标题 + 售货机入口（售货机与房间并存、不占房间名额，入口是**本地**动作）。
