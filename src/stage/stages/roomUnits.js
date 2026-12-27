@@ -16,11 +16,11 @@
 // 走指令通道。两者不抢：脚本指令一到，游荡挂起，直到显式 wander:{on:true}。
 
 import * as THREE from 'three';
-import { FLOOR_Y } from '../scenes/dungeon3D.js';
+import { FLOOR_Y } from '../scenes/rooms/walls.js';
 import { RoomUnitObject } from '../objects/RoomUnitObject.js';
 
-// 瑞米姿势表：idle/back 用既有立牌，其余等用户手绘图集（qwen 一致性
-// 不达标，用户自绘）。手绘落盘命名 = src/assets/stage/remi_pose_<姿势>.webp（透明底），
+// 瑞米姿势表：idle/back 用既有立牌，其余等用户手绘图集。
+// 手绘落盘命名 = src/assets/stage/remi_pose_<姿势>.webp（透明底），
 // 缺图自动回落 idle——画几张生效几张，不用改代码。
 // facing = 素材固有的成脸朝向（+1 面右 / -1 面左，缺省 +1）：front 面左、back 面右——
 // 标错了移动时就是「屁股朝前走」。
@@ -44,19 +44,18 @@ const KNIGHT_POS = { x: -14, z: 14 };
 const REMI_AREA = { x0: -26, x1: 26, z0: 2, z1: 24 };
 const AVOID_PAD = 7; // 机器避让半径（立牌 + 裕量）
 
-export function createRoomUnits({ scene, unitArt = null, remi = false, rng = Math.random } = {}) {
+export function createRoomUnits({ scene, unitArt = null, remi = false } = {}) {
   const units = new Map();
   let disposed = false;
   // 游荡状态（瑞米专用；未来别的单位要游荡同款接法）
   const wander = new Map(); // unitName -> { on, timer, phase }
-  let moveSeq = 0; // 在途 moveTo 的序号（新指令打断旧等待）
 
   function spawn(name, art, standeeHeight, pos, { wanderOn = false } = {}) {
     const u = new RoomUnitObject({ name, unitArt, art, standeeHeight });
     u.position.set(pos.x, FLOOR_Y, pos.z);
     scene.add(u);
     units.set(name, u);
-    if (wanderOn) wander.set(name, { on: true, timer: 0.6 + rng() * 0.8, phase: 'pause' });
+    if (wanderOn) wander.set(name, { on: true, timer: 0.6 + Math.random() * 0.8, phase: 'pause' });
     return u;
   }
 
@@ -67,8 +66,8 @@ export function createRoomUnits({ scene, unitArt = null, remi = false, rng = Mat
   // 游荡 POI：矩形内随机点，避开机器/别的单位
   function pickPoi(self) {
     for (let i = 0; i < 12; i++) {
-      const x = REMI_AREA.x0 + rng() * (REMI_AREA.x1 - REMI_AREA.x0);
-      const z = REMI_AREA.z0 + rng() * (REMI_AREA.z1 - REMI_AREA.z0);
+      const x = REMI_AREA.x0 + Math.random() * (REMI_AREA.x1 - REMI_AREA.x0);
+      const z = REMI_AREA.z0 + Math.random() * (REMI_AREA.z1 - REMI_AREA.z0);
       let ok = true;
       for (const [n, u] of units) {
         if (n === self) continue;
@@ -90,15 +89,15 @@ export function createRoomUnits({ scene, unitArt = null, remi = false, rng = Mat
       const poi = pickPoi(name);
       if (poi) {
         w.phase = 'stroll';
-        u.setPose(REMI_WANDER_POSES[(rng() * REMI_WANDER_POSES.length) | 0]);
+        u.setPose(REMI_WANDER_POSES[(Math.random() * REMI_WANDER_POSES.length) | 0]);
         u.moveTo(poi.x, poi.z).then(() => {
           if (disposed || !wander.get(name)) return;
           wander.get(name).phase = 'pause';
-          wander.get(name).timer = 1.6 + rng() * 3.4;   // 到点驻足：这看看那看看
-          u.setPose(REMI_WANDER_POSES[(rng() * REMI_WANDER_POSES.length) | 0]);
+          wander.get(name).timer = 1.6 + Math.random() * 3.4;   // 到点驻足：这看看那看看
+          u.setPose(REMI_WANDER_POSES[(Math.random() * REMI_WANDER_POSES.length) | 0]);
         });
       } else {
-        w.timer = 1.2 + rng();
+        w.timer = 1.2 + Math.random();
       }
     }
   }
@@ -112,7 +111,6 @@ export function createRoomUnits({ scene, unitArt = null, remi = false, rng = Mat
     if ((isMove || op === 'pose' || op === 'face') && w) w.on = false; // 脚本接管：游荡挂起
     switch (op) {
       case 'moveTo': {
-        moveSeq += 1;
         return u.moveTo(args.x ?? u.position.x, args.z ?? u.position.z, args)
           .then(() => isMove && args.pose ? u.setPose(args.pose) : null);
       }
@@ -134,7 +132,6 @@ export function createRoomUnits({ scene, unitArt = null, remi = false, rng = Mat
   }
 
   return {
-    units,
     command,
     get busy() { // 有单位在脚本移动中（cutscene 可据此等待）
       for (const u of units.values()) if (u.moving) return true;

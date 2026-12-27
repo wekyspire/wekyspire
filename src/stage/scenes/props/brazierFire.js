@@ -1,8 +1,8 @@
 // 火盆（CATALOG #40）：「三足立式火盆，炭堆余焰」——prop 类（metal+stone 炭+unlit 焰 三族）。
 // 原点=底面中心（y=0 落地）；三足外撇托举炭盆，全高约 4（M 档）。
-// 布光职责：tags 声明 lightSource/fire 即"这里有火"——不私设 PointLight（CATALOG §6）；
+// 布光职责：tags 声明 lightSource/fire 即"这里有火"——不私设 PointLight；
 // 余焰用 unlit 族冷白压暗锥 + P.ember 炭星（同 wallTorch/candleStand 语言）。
-// 变体走 build(opts)：炭块数/火苗数/燃灭。
+// 第一章用余烬变体 banked，冷白只留在火芯。
 
 import * as THREE from 'three';
 import { P, K, shade, B } from '../kit/index.js';
@@ -22,7 +22,7 @@ export default {
   // （radius 取模板默认 95 = 房间尺度全覆盖，幅度按距离衰减——近处猛晃、远处涟漪）。
   // 注意：behaviors 只在 guaranteed 定点摆放时生效（composeRoom 不合批才登记 notifiables）。
   behaviors: [B.flutterOnImpact({ tilt: 0.06 })],
-  build({ coals = 5, flames = 2, lit = true, rng } = {}) {
+  build({ coals = 5, flames = 2, lit = true, banked = false, rng } = {}) {
     const g = new THREE.Group();
     const r = rng ?? K.createRng('brazierFire');
     // 三足：120° 环布，自盆底外撇斜插落地（足端粗、根端细）
@@ -53,6 +53,20 @@ export default {
     for (let i = 0; i < 3; i++) {
       const aa = r() * Math.PI * 2, rad = 0.25 + r() * 0.6;
       g.add(K.put(K.sphereLo({ color: P.ember, r: 0.16 + r() * 0.1, seg: 0, jitter: 0.3, rng: r, family: 'unlit' }), Math.cos(aa) * rad, 3.0 + r() * 0.18, Math.sin(aa) * rad));
+    }
+    if (banked) {
+      // 炉灰下尚有暗金火星。把低矮火舌向一侧拨开，避免远看像两枚白色箭头。
+      if (lit) for (let i = 0; i < flames; i++) {
+        const h = i === 0 ? 0.93 : 0.57;
+        const x = i === 0 ? 0.4 : -0.48, z = i === 0 ? -0.28 : 0.32;
+        const flame = K.cone({ color: P.straw, r: 0.39, h, seg: 5, family: 'unlit' });
+        K.gradeY(flame, P.straw, shade(P.gold, 0.23));
+        g.add(K.put(K.tilt(flame, 0, 0, -0.35), x + 0.14, 2.97 + h * 0.5, z));
+        const core = K.sphereLo({ color: P.ember, r: 0.3, seg: 0, jitter: 0.27, rng: r, family: 'unlit' });
+        g.add(K.put(K.scaleXYZ(core, 1.4, 0.74, 1.1), x, 3.02, z + 0.23));
+      }
+      // 受击只摇整盆。按材质合成三个网格，保留独立根节点和原来的转轴。
+      return K.mergeStatic(g);
     }
     // 余焰：两簇高低火苗（外锥压暗 + 内芯，unlit 冷白防过曝）
     if (lit) for (let i = 0; i < flames; i++) {

@@ -9,7 +9,7 @@
 //     数量级低于主体（光珠承担主体读感）。
 // 非卡来源的消耗（维持费等）纯爆散（burst 不带目的锚）。
 //
-// 手感旋钮：ORBS（光珠流数/时长/弧高）+ 类型表 spawn/destination/render 参数；
+// 手感旋钮：ORB（光珠流数/时长/弧高）+ 类型表 spawn/destination/render 参数；
 // 每点费用碎星数 = PARTICLES_PER_POINT。预热 = warmDrainOrbs（常色两变体）。
 import * as THREE from 'three';
 import { uniform, uv } from 'three/tsl';
@@ -56,12 +56,12 @@ export function warmDrainOrbs() {
 const _tmpV = new THREE.Vector3();
 
 /**
- * @param pool  UI 空间粒子池（createParticlePool space:'ui'；null 时碎星静默跳过）
+ * @param pool  UI 空间粒子池（createParticlePool space:'ui'）
  * @param getters { manaPos: () => THREE.Vector3-like, apPos: () => ... } 资源图标位
  * @param host { uiScene, runScript } 光珠宿主（uiScene 挂面片；runScript = 舞台寿命
  *   剧本口（BattleStage._fxRunScript）——光珠随舞台 dispose 结构化回收）
  */
-export function createResourceDrainFx(pool, getters, host = null) {
+export function createResourceDrainFx(pool, getters, host) {
 
   const count = (amount) => Math.min(MAX_BURST, Math.max(6, Math.round(amount * PARTICLES_PER_POINT)));
 
@@ -141,21 +141,15 @@ export function createResourceDrainFx(pool, getters, host = null) {
 
   /**
    * 卡费消耗：光珠（节拍权威）+ 碎星爆散汇聚（garnish）。
-   * @returns {{ done: Promise } | null} done = 最后一珠落地；宿主缺席（无 uiScene/
-   *   runScript，如 headless null presenter 路径）返回 null——调用方退回固定延迟。
+   * @returns {{ done: Promise } | null} done = 最后一珠落地；无卡视图或费用为 0 返回 null
    */
   function playCardCost({ mana = 0, ap = 0, cardView }) {
     if (!cardView || (mana <= 0 && ap <= 0)) return null;
     const badges = costBadgeUvs({ mana, actionPoint: ap });
-    let done = null;
-    if (host?.uiScene && host?.runScript) {
-      const dones = [];
-      if (mana > 0) dones.push(flyOrbs('mana', mana, cardView, badges));
-      if (ap > 0) dones.push(flyOrbs('ap', ap, cardView, badges));
-      done = Promise.all(dones).then(() => {});
-    }
+    const dones = [];
+    if (mana > 0) dones.push(flyOrbs('mana', mana, cardView, badges));
+    if (ap > 0) dones.push(flyOrbs('ap', ap, cardView, badges));
     const spawnDust = (kind, amount) => {
-      if (!pool) return;
       const p = kind === 'mana' ? getters.manaPos() : getters.apPos();
       const T = kind === 'mana' ? T_MANA : T_AP;
       const f = { anchor: -1, cardView, badges, kind, t: 0 };
@@ -166,12 +160,12 @@ export function createResourceDrainFx(pool, getters, host = null) {
     };
     if (mana > 0) spawnDust('mana', mana);
     if (ap > 0) spawnDust('ap', ap);
-    return done ? { done } : null;
+    return { done: Promise.all(dones).then(() => {}) };
   }
 
   /** 非卡来源消耗：纯爆散（目的地关 = burst 传 to:-1）。 */
   function playDrain({ kind, amount }) {
-    if (amount <= 0 || !pool) return;
+    if (amount <= 0) return;
     const p = kind === 'mana' ? getters.manaPos() : getters.apPos();
     pool.burst(kind === 'mana' ? T_MANA : T_AP, count(amount),
       { at: [p.x, p.y, p.z], to: -1 });

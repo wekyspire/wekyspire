@@ -18,25 +18,21 @@ import { replayWireInstruction } from './wire.js';
 
 /**
  * @param url SSE 地址（如 http://127.0.0.1:5199/live?session=xxx）
- * @param onRecord (rec) => void 页面级记录回调（battle/run/act/hello/error/reset/…）
- * @param onStatus (status, detail) => void 连接状态（connecting/open/error/closed）
- * 回调也可在挂载后再装（setRecordHandler/setStatusHandler）——Vue 子组件挂载早于父组件
- * onMounted，宿主页需要「先建 bridge 再挂组件」，故两项都支持。
+ * 记录回调与连接状态回调经 setRecordHandler / setStatusHandler 装配：Vue 子组件挂载早于
+ * 父组件 onMounted。先建 bridge 供子组件订阅，宿主准备好收取首拍后再 connect。
  */
-export function createRemoteBridge({
-  url, onRecord = null, onStatus = null, EventSourceImpl = globalThis.EventSource,
-}) {
+export function createRemoteBridge({ url }) {
   const frontendBus = mitt();
   const backendBus = mitt();
   const sequencer = new AnimationSequencer({
     bus: frontendBus, finishedEvent: EventNames.ANIMATION_INSTRUCTION_FINISHED,
   });
 
-  let recordHandler = onRecord;
-  let statusHandler = onStatus;
+  let recordHandler = null;
+  let statusHandler = null;
   let snapshot = null;
   let closed = false;
-  const source = new EventSourceImpl(url);
+  let source = null;
 
   const apply = (rec) => {
     switch (rec.t) {
@@ -58,13 +54,19 @@ export function createRemoteBridge({
     }
   };
 
-  source.onopen = () => statusHandler?.('open');
-  source.onerror = () => { if (!closed) statusHandler?.('error'); };
-  source.onmessage = (ev) => {
-    let rec;
-    try { rec = JSON.parse(ev.data); } catch { return; }
-    apply(rec);
-  };
+  // 中继一连接就发开战记录与指令。若在 WebGPU 初始化时提前接入，开战记录没有接收者。
+  function connect() {
+    if (source || closed) return;
+    source = new EventSource(url);
+    source.onopen = () => { if (!closed) statusHandler?.('open'); };
+    source.onerror = () => { if (!closed) statusHandler?.('error'); };
+    source.onmessage = (ev) => {
+      if (closed) return;
+      let rec;
+      try { rec = JSON.parse(ev.data); } catch { return; }
+      apply(rec);
+    };
+  }
 
   const cardUsable = (id) => !!snapshot?.hand?.find(c => c.uniqueID === id)?.usable;
 
@@ -74,20 +76,14 @@ export function createRemoteBridge({
     sequencer,
     intents: {
       canPlayCard: cardUsable,
-      canDump: () => !!snapshot?.waitingPlayerInput && !snapshot?.pendingInput
-        && (snapshot?.hand?.length ?? 0) > 0
-        && snapshot.player.actionPoints >= snapshot.swapCost,
       // 观战端不出招：这些是给 Stage 的守卫用的桩
       playCard: () => false,
       endTurn: () => false,
       dumpCards: () => false,
-      respondInput: () => false,
     },
     interaction: {
       respond: () => false,
-      handleRequest: () => {},
       get activeRequest() { return snapshot?.pendingInput?.request ?? null; },
-      sync: () => {},
     },
     getProjection: () => snapshot,
     start: () => {},
@@ -95,9 +91,8 @@ export function createRemoteBridge({
   };
 
   return {
-    bridge,
-    close() { closed = true; source.close?.(); },
-    get connected() { return !closed; },
+    bridge, connect,
+    close() { closed = true; source?.close(); },
     setRecordHandler(fn) { recordHandler = fn; },
     setStatusHandler(fn) { statusHandler = fn; },
   };

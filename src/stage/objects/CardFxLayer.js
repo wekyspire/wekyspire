@@ -25,6 +25,7 @@ import {
   sin, dot, length, exp, step, smoothstep, oneMinus,
 } from 'three/tsl';
 import { MeshBasicNodeMaterial } from 'three/webgpu'; // veil/edgeGlow 的 colorNode 必须挂 Node 材质
+import { disposeObject3DResources, GpuResourceScope } from '../gpuResources.js';
 import { UI_FONT } from '../richtext/uiFont.js';
 
 const VEIL_LERP = 7;       // 覆盖高度收敛速率（/s——拍数推进时前沿平滑爬行的动画）
@@ -52,7 +53,7 @@ const EDGE_FADE_IN = 3.5;
 
 // ---- veil / edgeGlow 的 TSL 着色范式（与 fx/unitBodyFx.js 同源）----
 // uniform = TSL uniform() 节点（`{ uX: { value } }` 推值
-// 口径不变，update 推流点零改动）；着色链 = TSL Fn 组合；材质改 MeshBasicNodeMaterial，
+// 口径）；着色链 = TSL Fn 组合；材质是 MeshBasicNodeMaterial，
 // colorNode 全量接管输出（vec4 的 a 通道即片元透明度——veil 写 alpha、edgeGlow 恒 1）。
 // 纪律：If/Discard/Loop 必须待在 Fn 栈内；WGSL smoothstep 反向边一律改正向 + oneMinus。
 
@@ -135,7 +136,7 @@ const edgeShade = Fn(([vUv, uTime, uFade, uCard, uPlane, uColor, uComets]) => {
   const energy = rim.mul(breath.mul(0.38).add(0.16))
     .add(trail.mul(rimProx).mul(0.85).mul(uComets))
     .add(head.mul(1.9).mul(uComets));
-  // 面片边缘衰减窗（断层修复）：rim 的 exp 外溢渐熄但永不严格到 0，
+  // 面片边缘衰减窗：rim 的 exp 外溢渐熄但永不严格到 0，
   // 面片边界处残余 ~0.01 能量被硬截断 → 淡淡色彩断层。在外扩带的外半段把能量
   // 平滑压到恰 0（margin = 牌面到面片边的外扩距离；d 在边中点恰 = margin，角部更大，
   // 面片边界处窗恒为 0）。光点头在卡边（d≈0）不受窗影响。
@@ -144,7 +145,7 @@ const edgeShade = Fn(([vUv, uTime, uFade, uCard, uPlane, uColor, uComets]) => {
   return vec4(uColor.mul(energy).mul(uFade).mul(edgeFade), 1.0);
 });
 
-// 冷却薄纱（「别弄纯色块覆盖」）：
+// 冷却薄纱：
 // 覆盖区 = 顶部 uFrac 高。
 //   冷却中（uMode 0）：霜冻膜——霜蓝斑驳 + 竖向冷凝垂纹 + 霜晶闪点（缓闪）+ 冰蓝前沿线；
 //   衰败过（uMode 1，冷却被反向推深）：腐蚀膜——暗红血管纹理搏动 + 犬牙侵蚀前沿 + 余烬闪点（急闪）。
@@ -165,7 +166,7 @@ const vFbm = Fn(([p]) =>
     .add(vNoise(p.mul(4.31).add(vec2(9.4, 2.6))).mul(0.17)));
 
 const veilShade = Fn(([vUv, uTime, uFrac, uMode, uCard]) => {
-  // 圆角裁剪（与牌面轮廓一致——薄纱不再顶出方形角）
+  // 圆角裁剪（与牌面轮廓一致）
   const p = vUv.sub(0.5).mul(uCard);
   const corner = oneMinus(smoothstep(-0.25, 0.0, sdRoundBox(p, uCard.mul(0.5), 1.5)));
 
@@ -299,7 +300,7 @@ const lockBrandShade = Fn(([vUv, uTime, uBorn, uCard]) => {
 
 // 锁定卡缘焦蚀（C1 法线混合写 alpha）：卡缘向内约 10% 卡高的焦褐压暗（深度随噪声起伏，
 // 峰 α≈0.21；卡中心区归零——正文/卡图保持可读，锁定卡还能打）+ 沿边余烬点
-// （周长 cell hash 慢闪，与烙印呼吸同周期错相 2.2rad；4.5v 复核两帧报 subtle 后提档）。
+// （周长 cell hash 慢闪，与烙印呼吸同周期错相 2.2rad）。
 // 不整卡压暗。
 const lockEdgeShade = Fn(([vUv, uTime, uCard]) => {
   const p = vUv.sub(0.5).mul(uCard);
@@ -333,7 +334,7 @@ const lockEdgeShade = Fn(([vUv, uTime, uCard]) => {
 //     中心注能闪、边框共振（环越过牌边时逐片元「充电」，与环位天然相位锁定）、环带闪点；
 //   mode 1 汇聚：能量向卡心内坍——环自牌缘加速收缩 + 末段中心迸发（负向/压制语义：衰败/挤压）；
 //   mode 2 流扫：对角丝质流光带（≈42°）easeInOut 扫全程 + 尾随淡回波 + 随行闪点（镀金/晋升语义）。
-// 包络/环程全由 uProg（0→1）在 shader 内驱动，JS 只推进度；旧 scale 参数折算环程系数 uReach。
+// 包络/环程全由 uProg（0→1）在 shader 内驱动，JS 只推进度；scale 参数折算环程系数 uReach。
 // HDR 纪律：环锋/闪点/迸发峰可乘算过 1.45 bloom 阈（uIntensity 推），填充能量压阈下（亮面卡不洗白）。
 // 沿带闪点：cell 内随机抖动破格点阵；prox = 片元到带的标量距离（高斯窗内才亮）
 const sparkleAlong = Fn(([p, prox, uProg, uSeed]) => {
@@ -409,6 +410,7 @@ export class CardFxLayer extends THREE.Group {
   constructor({ width = 20, height = 27, faceMaterial = null } = {}) {
     super();
     this.name = 'fx';
+    this._gpu = new GpuResourceScope('cardFx');
     this._w = width;
     this._h = height;
     // C0：牌面本体补丁记录（faceMaterial 由 CardObject 传入；幂等 attach，无材质=占位场景）
@@ -473,6 +475,7 @@ export class CardFxLayer extends THREE.Group {
         uv(), this._pulseUniforms.uVecA, this._pulseUniforms.uColor, this._pulseUniforms.uVecB);
       this._pulse = new THREE.Mesh(
         new THREE.PlaneGeometry(this._w + PULSE_MARGIN * 2, this._h + PULSE_MARGIN * 2), mat);
+      this._gpu.adopt(this._pulse, 'pulse');
       this._pulse.position.z = 0.45;
       this._pulse.visible = false;
       this.add(this._pulse);
@@ -484,9 +487,6 @@ export class CardFxLayer extends THREE.Group {
     this._pulseTl = { elapsed: 0, duration: Math.max(0.001, durationMs / 1000) };
     this._pulse.visible = true;
   }
-
-  get pulseColor() { return this._pulseUniforms?.uColor.value.getHex() ?? null; }
-  get pulseVisible() { return !!this._pulse?.visible; }
 
   /**
    * C0 牌面状态档：normal | disabled（去饱和压暗）| highlighted（提暖呼吸）。
@@ -513,7 +513,7 @@ export class CardFxLayer extends THREE.Group {
       return;
     }
     if (!this._veil) {
-      // TSL uniform() 节点——对外仍是 `{ uX: { value } }` 推值口径（update 推流点零改动）
+      // TSL uniform() 节点，推值口径是 `{ uX: { value } }`
       this._veilUniforms = {
         uTime: uniform(0),
         uFrac: uniform(0),
@@ -523,12 +523,13 @@ export class CardFxLayer extends THREE.Group {
       const mat = new MeshBasicNodeMaterial({
         transparent: true, blending: THREE.NormalBlending, depthWrite: false,
       });
-      // colorNode 全量接管输出：vec4 的 a 通道即片元透明度（原 shader 写 alpha 的语义
-      // 由 colorNode.a 表达）；If/Discard 已在 veilShade Fn 栈内
+      // colorNode 全量接管输出：vec4 的 a 通道即片元透明度；
+      // If/Discard 已在 veilShade Fn 栈内
       mat.colorNode = veilShade(
         uv(), this._veilUniforms.uTime, this._veilUniforms.uFrac,
         this._veilUniforms.uMode, this._veilUniforms.uCard);
       this._veil = new THREE.Mesh(new THREE.PlaneGeometry(this._w, this._h), mat);
+      this._gpu.adopt(this._veil, 'veil');
       this._veil.position.z = 0.35;
       this._veilFrac = 0; // 从 0 长出来 = 入冷时霜膜自牌顶罩下的动画
       this.add(this._veil);
@@ -554,17 +555,14 @@ export class CardFxLayer extends THREE.Group {
       });
       this._chip = new THREE.Mesh(
         new THREE.PlaneGeometry(CHIP_LAYOUT.w, CHIP_LAYOUT.h), mat);
+      this._gpu.adopt(this._chip, 'chip');
       this._chip.position.set(0, CHIP_LAYOUT.y, CHIP_LAYOUT.z);
       this.add(this._chip);
     }
-    const old = this._chip.material.map;
-    this._chip.material.map = bakeChipTexture(n);
+    this._gpu.replace(this._chip.material, 'map', bakeChipTexture(n), 'chipMap');
     this._chip.material.needsUpdate = true;
-    old?.dispose?.();
     this._chip.visible = true;
   }
-
-  get coolingMode() { return this._veilMode; }
 
   /** 咏唱激活边缘流光开关（幂等）：呼吸 rimlight + 绕行脉动光点，单面片自定义
    *  shader（HDR 输出喂 bloom）。点亮有短淡入；时间推进在 update(dt)。
@@ -598,7 +596,7 @@ export class CardFxLayer extends THREE.Group {
   // 边缘光面片工厂（咏唱流光/条件金光共用）：comets = 绕行光点权重
   _makeEdgeMesh(color, comets) {
     const pw = this._w + EDGE_MARGIN * 2, ph = this._h + EDGE_MARGIN * 2;
-    // TSL uniform() 节点——update 推流点（uTime/uFade `.value`）零改动
+    // TSL uniform() 节点：update 推 uTime/uFade 的 `.value`
     const u = {
       uTime: uniform(this._t),
       uFade: uniform(0),
@@ -614,6 +612,7 @@ export class CardFxLayer extends THREE.Group {
     // colorNode 全量接管输出：rgb 直接 HDR（过 bloom 阈刻意保留），alpha 恒 1
     mat.colorNode = edgeShade(uv(), u.uTime, u.uFade, u.uCard, u.uPlane, u.uColor, u.uComets);
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(pw, ph), mat);
+    this._gpu.adopt(mesh, 'edge');
     // z=0.4：低于手牌扇相邻卡间隔（静息 z=10+n·0.5）——透明队列按中心深度排序，
     // 若高过邻牌间隔，光环会画在右侧邻牌之上、永远挡住邻牌。
     // 0.4 < 0.5 → 邻牌盖住本卡时连同光环外溢一起盖住。同时高于牌面
@@ -626,8 +625,8 @@ export class CardFxLayer extends THREE.Group {
   _disposeEdgeMesh() {
     if (!this._edgeGlow) return;
     this.remove(this._edgeGlow);
-    this._edgeGlow.geometry.dispose();
-    this._edgeGlow.material.dispose();
+    this._gpu.release(this._edgeGlow.geometry);
+    this._gpu.release(this._edgeGlow.material);
     this._edgeGlow = null;
     this._edgeUniforms = null;
   }
@@ -640,22 +639,25 @@ export class CardFxLayer extends THREE.Group {
     } else {
       if (this._condGlow) {
         this.remove(this._condGlow);
-        this._condGlow.geometry.dispose();
-        this._condGlow.material.dispose();
+        this._gpu.release(this._condGlow.geometry);
+        this._gpu.release(this._condGlow.material);
       }
       this._condGlow = null;
       this._condUniforms = null;
     }
   }
 
-  /** 「将弃」标记（P9 尾弃预告 + 弃牌选择未确认预告）：红色呼吸描边框 + 暗化盖纱。
+  /** 「将弃」标记（超载尾弃预告 + 弃牌选择未确认预告）：红色呼吸描边框 + 暗化盖纱。
    *  两张 TSL 面片（盖纱法线混合压暗 / 描框加色发光），呼吸全在 shader 内由 uTime
    *  驱动（update 只推统一时钟）。幂等。 */
   setDoomed(on) {
     if (on === !!this._doom) return;
     if (!on) {
       this.remove(this._doom);
-      this._doom.traverse(o => { o.geometry?.dispose?.(); o.material?.dispose?.(); });
+      this._doom.traverse(o => {
+        this._gpu.release(o.geometry);
+        this._gpu.release(o.material);
+      });
       this._doom = null;
       this._doomUniforms = null;
       return;
@@ -683,6 +685,7 @@ export class CardFxLayer extends THREE.Group {
       new THREE.PlaneGeometry(this._w + DOOM_MARGIN * 2, this._h + DOOM_MARGIN * 2), frameMat);
     frame.position.z = 0.5;
     g.add(frame);
+    this._gpu.adopt(g, 'doom');
     this._doom = g;
     this.add(g);
   }
@@ -696,7 +699,10 @@ export class CardFxLayer extends THREE.Group {
     if (on === !!this._lock) return;
     if (!on) {
       this.remove(this._lock);
-      this._lock.traverse(o => { o.geometry?.dispose?.(); o.material?.dispose?.(); });
+      this._lock.traverse(o => {
+        this._gpu.release(o.geometry);
+        this._gpu.release(o.material);
+      });
       this._lock = null;
       this._lockUniforms = null;
       this._lockBrand = null;
@@ -729,6 +735,7 @@ export class CardFxLayer extends THREE.Group {
     brand.position.set(0, -this._h * LOCK_BRAND_DY, LOCK_BRAND_Z);
     brand.scale.setScalar(1.06); // enter 从 1.06 咬进 1.00（uBorn 推进）
     g.add(brand);
+    this._gpu.adopt(g, 'lock');
     this._lock = g;
     this._lockBrand = brand;
     this._lockBorn = 0;
@@ -832,37 +839,18 @@ export class CardFxLayer extends THREE.Group {
       this.body.uReact.value = 0;
       this.body.uReactKind.value = 0;
     }
-    if (this._pulse) {
-      this.remove(this._pulse);
-      this._pulse.geometry.dispose();
-      this._pulse.material.dispose();
-      this._pulse = null;
-      this._pulseUniforms = null;
-    }
-    if (this._veil) {
-      this.remove(this._veil);
-      this._veil.geometry.dispose();
-      this._veil.material.dispose();
-      this._veil = null;
-    }
-    if (this._chip) {
-      this.remove(this._chip);
-      this._chip.geometry.dispose();
-      this._chip.material.map?.dispose?.();
-      this._chip.material.dispose();
-      this._chip = null;
-    }
+    // 叠加件全部由 scope 持有；子树清扫作为未来新增件的兜底（已入队资源幂等跳过）
+    this._gpu.dispose();
+    disposeObject3DResources(this, { detach: false, label: 'cardFxFallback' });
+    this._pulse = null;
+    this._pulseUniforms = null;
+    this._veil = null;
+    this._chip = null;
   }
 }
 
-// 拍数水印烘焙：平面白字（透明度由材质统一压到 CHIP_LAYOUT.opacity），不描边不发光；
-// node 无 document 走占位
+// 拍数水印烘焙：平面白字（透明度由材质统一压到 CHIP_LAYOUT.opacity），不描边不发光。
 function bakeChipTexture(n) {
-  if (typeof document === 'undefined') {
-    const texture = new THREE.Texture();
-    texture.needsUpdate = true;
-    return texture;
-  }
   const size = 144; // 正方形画布，数字居中
   const canvas = document.createElement('canvas');
   canvas.width = size; canvas.height = size;

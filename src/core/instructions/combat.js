@@ -1,6 +1,7 @@
 import BattleInstruction from '../kernel/BattleInstruction.js';
 import { getEnemyDefinition, hasEnemy } from '../enemies/registry.js';
 import { AddEffectInstruction } from './effects.js';
+import { recordGuardLoss } from '../state/guard.js';
 
 // ==== 伤害两原语（结算原语 DealDamage / 应用原语 ApplyDamage）====
 //
@@ -32,9 +33,46 @@ import { AddEffectInstruction } from './effects.js';
 // fixed（固定伤害，battle.md F2）：跳过修正步与防御步，仅护盾仍可吸收——payload 白名单
 // 为空（伤害不可被 PRE 改写），但结算仍可被 veto（防火"跳过结算"）。中毒等环境伤害用。
 // minHp 地板：经 getStat('minHp') 读轨（不灭等效果的 statModifiers 提供），默认 0。
+
+// 结算公式的纯计算（防御减免 → 护盾吸收 → 单段上限 → 生命地板）：
+// dealt = 实际生命损失（防住即免燃、忍耐 dealt>0 等口径都读它）。
+// ApplyDamageInstruction.execute 与 wouldBeLethal 同源——致命拦截不会在临界值判错。
+function calcDamage(raw, pierce, fixed, target, type) {
+  const guard = target.guard;
+  // 守势仅削减普通攻击。灵体已将伤害压到 1，再减会导致不掉血、灵体永不消耗。
+  const reduction = guard && type === 'major' && !target.getEffectStacks('phantom') ? guard.reduction : 0;
+  const defense = (pierce || fixed || guard?.broken) ? 0 : target.getStat('defense') + reduction;
+  let dealt = Math.max(raw - defense, 0);
+  const defenseBlocked = raw - dealt;
+  let shieldAbsorbed = 0;
+  if (!pierce && !guard?.broken && target.shield > 0) {
+    shieldAbsorbed = Math.min(target.shield, dealt);
+    dealt -= shieldAbsorbed;
+  }
+  // 生命损失上限在护盾之后生效，固定/穿透同样不能跨过阶段地板。
+  const limit = target.getStat('damageLimit');
+  if (limit > 0) dealt = Math.min(dealt, limit);
+  const floor = target.getStat('minHp');
+  if (floor > 0) dealt = Math.min(dealt, Math.max(0, target.hp - floor));
+  return { defenseBlocked, shieldAbsorbed, dealt };
+}
+
+// 伤害拍载荷的公共字段（全标量，wire 描述符可序列化）：来源/目标/归属卡/演出语义透传。
+// skillDefId 覆写优先：斩链打出拍「先变身后结算」，self.defId 已是下一阶名；
+// 无覆写读造成伤害的卡（爆裂咏唱终止类伤害不带名字时，读日志会误归因给上一张直伤卡）。
+function damageBase(instr, target) {
+  return {
+    source: instr.source, target,
+    skillDefId: instr.skillDefId ?? instr.skill?.defId ?? null,
+    // 附级伤害（燃烧/中毒/荆棘 tick）靠 type='minor' 在舞台侧降规格（小数字、无击退、
+    // 无震荡）；tags 供配方表配色
+    type: instr.type, tags: [...instr.tags], fixed: instr.fixed,
+  };
+}
+
 export class DealDamageInstruction extends BattleInstruction {
-  constructor({ source = null, target, amount, pierce = false, fixed = false, tags = [], skill = null, type = 'major', skillDefId = null }, opts = {}) {
-    super(opts);
+  constructor({ source = null, target, amount, pierce = false, fixed = false, tags = [], skill = null, type = 'major', skillDefId = null }) {
+    super();
     this.source = source;       // Unit | null（环境伤害等无来源）
     this.target = target;       // Unit
     this.amount = amount;       // 基础伤害（不含攻击面板；攻击面板由调用方算入或经 PRE）
@@ -93,11 +131,11 @@ export class DealDamageInstruction extends BattleInstruction {
     // dealt=0 的 dodged 伤害拍——受击侧无数字无击退，突进与命中特效照常走节拍。
     if (!this._apply.result && this._apply.cancelReason === 'dodge') {
       ctx.presenter?.damage?.({
-        source: this.source, target, dealt: 0,
+        ...damageBase(this, target),
+        dealt: 0,
         gross: this.fixed ? this.amount : this.payload.damage,
         defenseBlocked: 0, shieldAbsorbed: 0, pierce: false,
-        skillDefId: this.skillDefId ?? this.skill?.defId ?? null,
-        type: this.type, tags: [...this.tags], fixed: this.fixed, killed: false, heavy: false,
+        killed: false, heavy: false,
         dodged: true,
       });
     }
@@ -108,8 +146,8 @@ export class DealDamageInstruction extends BattleInstruction {
 // 应用原语（受击侧）：固定结算公式 + 受击响应位。公式只此一处（防住即免燃、
 // 忍耐 dealt>0 等口径都读 result.dealt = 实际生命损失）。
 export class ApplyDamageInstruction extends BattleInstruction {
-  constructor({ source = null, target, amount, pierce = false, fixed = false, tags = [], skill = null, type = 'major', skillDefId = null }, opts = {}) {
-    super(opts);
+  constructor({ source = null, target, amount, pierce = false, fixed = false, tags = [], skill = null, type = 'major', skillDefId = null }) {
+    super();
     this.source = source;
     this.target = target;
     this.amount = amount;       // 结算原语的最终数字（已过发动侧修饰）
@@ -129,58 +167,37 @@ export class ApplyDamageInstruction extends BattleInstruction {
   }
 
   execute(ctx) {
+    // 目标存活由结算原语保证（stage 0 已查过期目标；本原语作为其子节点立即执行）
     const target = this.target;
-    // 双保险守卫（结算原语已查过；应用原语也可能被直接构造）
-    if (!target || target.isDead()) {
-      this.result = { damage: 0, defenseBlocked: 0, shieldAbsorbed: 0, dealt: 0, targetDead: true, skipped: true };
-      return true;
-    }
     const raw = this.fixed ? this.amount : this.payload.damage;
     const pierce = this.fixed ? false : this.basePierce;
-    const defense = (pierce || this.fixed) ? 0 : target.getStat('defense');
-    let dmg = Math.max(raw - defense, 0);
-    const defenseBlocked = raw - dmg;
-
-    let shieldAbsorbed = 0;
-    if (!pierce && target.shield > 0) {
-      shieldAbsorbed = Math.min(target.shield, dmg);
-      target.shield -= shieldAbsorbed;
-      dmg -= shieldAbsorbed;
+    const { defenseBlocked, shieldAbsorbed, dealt: dmg } = calcDamage(raw, pierce, this.fixed, target, this.type);
+    const before = target.hp;
+    target.shield -= shieldAbsorbed;
+    target.hp = Math.max(0, target.hp - dmg);
+    const guardBreak = recordGuardLoss(ctx.battleState.turn, target, this.source, before - target.hp);
+    if (guardBreak) {
+      // 穿透也能击碎残盾。先在本次受击内生效，再经既有晕眩订阅跳过一次行动。
+      target.shield = 0;
+      ctx.kernel.submitInstruction(new AddEffectInstruction({ target, effectId: 'stun', source: 'guardBreak' }), this);
     }
-
-    target.hp = Math.max(target.hp - dmg, target.getStat('minHp'));
 
     this.result = {
       damage: raw,
+      guardBreak,
       defenseBlocked,
       shieldAbsorbed,
       dealt: dmg,
       targetDead: target.isDead(),
     };
 
-    // history（以我方阵营视角统计：瑞米等我方单位的输出/承伤都算在内）
-    if (this.source?.side === 'player') {
-      ctx.battleState.history.turn.damageDealt += dmg;
-      ctx.battleState.history.battle.damageDealt += dmg;
-    }
-    if (target.side === 'player') {
-      ctx.battleState.history.turn.damageTaken += dmg;
-      ctx.battleState.history.battle.damageTaken += dmg;
-    }
-
     ctx.presenter?.damage?.({
-      source: this.source, target, dealt: dmg,
+      ...damageBase(this, target),
+      dealt: dmg,
       // gross = 发动侧修饰后、PRE 管线前的总额（甲壳/伤残/虚弱的净减伤归因基线；
       // payload.damage 已被 PRE 改写，不能用）
-      gross: this.amount, defenseBlocked, shieldAbsorbed, pierce,
-      // 伤害出处卡（标量 id，可序列化）：日志/观战按它归属「哪张牌打的」——
-      // 爆裂咏唱终止类伤害不带名字时，读日志会误归因给上一张直伤卡。
-      // skillDefId 覆写优先：斩链打出拍「先变身后结算」，self.defId 已是下一阶名
-      skillDefId: this.skillDefId ?? this.skill?.defId ?? null,
-      // 演出语义透传：附级伤害（燃烧/中毒/荆棘 tick）
-      // 靠 type='minor' 在舞台侧降规格（小数字、无击退、无震荡）；tags 供配方表配色；
-      // killed 供致命击加重。全是标量，wire 描述符可序列化，观战端同源一致。
-      type: this.type, tags: [...this.tags], fixed: this.fixed, killed: target.isDead(),
+      gross: this.amount, defenseBlocked, shieldAbsorbed, pierce, guardBreak,
+      killed: target.isDead(),
       // 重击标记（标量）：舞台后仰/撑不住演出分流，与死亡节拍同源
       heavy: isHeavyDamage(dmg, target),
     });
@@ -192,7 +209,7 @@ export class ApplyDamageInstruction extends BattleInstruction {
       // ——不额外占节拍、不改回合序，也不需要新增一种「死亡指令」。
       if (target.defId && hasEnemy(target.defId)) {
         const def = getEnemyDefinition(target.defId);
-        def?.onDeath?.({ ...ctx, unit: target, def });
+        def.onDeath?.({ ...ctx, unit: target, def });
       }
       // 假死净化：亡语后仍挂复活倒计时的单位（reviveKit 类假死）
       // 效果全清——复苏不带旧状态归来。走 AddEffectInstruction 负层：订阅注销与
@@ -209,16 +226,12 @@ export class ApplyDamageInstruction extends BattleInstruction {
 }
 
 // 致命预判（只读）：该**应用原语**按当前 payload 结算后目标是否会死。
-// 公式与 ApplyDamageInstruction.execute 同源（防御 → 护盾 → minHp 地板），供应用原语的
-// PRE 订阅做「致命拦截」用（无人战体死亡协议、塞西莉亚之恩赐）；两者必须一起改，
-// 否则拦截会在临界值上判错。
+// 公式与 ApplyDamageInstruction.execute 同源（calcDamage），供应用原语的
+// PRE 订阅做「致命拦截」用（无人战体死亡协议、塞西莉亚之恩赐）。
 export function wouldBeLethal(instr, target) {
   const raw = instr.fixed ? instr.amount : instr.payload.damage;
   const pierce = instr.fixed ? false : instr.basePierce;
-  const defense = (pierce || instr.fixed) ? 0 : target.getStat('defense');
-  let dmg = Math.max(raw - defense, 0);
-  if (!pierce) dmg -= Math.min(target.shield, dmg);
-  return target.hp - dmg <= target.getStat('minHp');
+  return target.hp - calcDamage(raw, pierce, instr.fixed, target, instr.type).dealt <= target.getStat('minHp');
 }
 
 /** 重击判定（演出语义）：单发生命值伤害 ≥ max(12, 目标最大生命 25%)
@@ -231,8 +244,8 @@ export function isHeavyDamage(dealt, target) {
 // 燃烧等「固定伤害」按 EFFECTS.md 可被护盾吸收，若先清盾再结算，护盾那一步永远读到 0，
 // 燃烧就会事实上变成穿透（顺序敏感，勿调换）。
 export class ClearShieldInstruction extends BattleInstruction {
-  constructor({ target }, opts = {}) {
-    super(opts);
+  constructor({ target }) {
+    super();
     this.target = target; // Unit
   }
 
@@ -244,8 +257,8 @@ export class ClearShieldInstruction extends BattleInstruction {
 
 // 治疗：白名单 ['amount']，不超过 maxHp。
 export class ApplyHealInstruction extends BattleInstruction {
-  constructor({ target, amount }, opts = {}) {
-    super(opts);
+  constructor({ target, amount }) {
+    super();
     this.target = target;
     this.amount = amount;
   }
@@ -263,10 +276,6 @@ export class ApplyHealInstruction extends BattleInstruction {
     const healed = target.hp - before;
     this.result = { healed };
 
-    if (target.side === 'player') {
-      ctx.battleState.history.turn.healing += healed;
-      ctx.battleState.history.battle.healing += healed;
-    }
     ctx.presenter?.heal?.({ target, healed });
     return true;
   }
@@ -274,8 +283,8 @@ export class ApplyHealInstruction extends BattleInstruction {
 
 // 获得护盾：白名单 ['amount']。
 export class GainShieldInstruction extends BattleInstruction {
-  constructor({ target, amount }, opts = {}) {
-    super(opts);
+  constructor({ target, amount }) {
+    super();
     this.target = target;
     this.amount = amount;
   }
@@ -287,9 +296,10 @@ export class GainShieldInstruction extends BattleInstruction {
   }
 
   execute(ctx) {
-    this.target.shield += this.payload.amount;
-    this.result = { gained: this.payload.amount };
-    ctx.presenter?.shield?.({ target: this.target, gained: this.payload.amount });
+    const gained = this.target.guard?.broken ? 0 : this.payload.amount;
+    this.target.shield += gained;
+    this.result = { gained };
+    if (gained) ctx.presenter?.shield?.({ target: this.target, gained });
     return true;
   }
 }
@@ -297,8 +307,8 @@ export class GainShieldInstruction extends BattleInstruction {
 // 伤害预估（卡面"应用后"描述用）：走真实 PRE 管线的干跑探针——**两段**（两原语同构）：
 // 先干跑结算原语（发动侧修饰：斩灭翻倍、姿态加成……），再用其最终数字干跑应用原语
 // （受击侧修正：格挡免伤、闪避 veto……）。少一段预览就会丢那一侧的修正。
-// 返回 { dodged, damage }——damage 为两侧修正后的伤害，不含防御/护盾吸收（那是结算期
-// 对 HP 的影响，非伤害本身）。只在等待玩家输入（泵静止）时调用；探针的子反应被丢弃，
+// 返回 { dodged, damage }，按当前一段的防御和守势结算，护盾池由多段共享，不在此扣除。
+// 只在等待玩家输入（泵静止）时调用；探针的子反应被丢弃，
 // 真实状态不变（契约见 BattleKernel.preview）。
 export function previewDamage(ctx, { source, target, amount, pierce = false, tags = [] }) {
   const settle = ctx.kernel.preview(
@@ -311,5 +321,8 @@ export function previewDamage(ctx, { source, target, amount, pierce = false, tag
       tags,
     }), ctx);
   // 与 execute 的减防御地板同口径：预览不露出负值（虚弱压负面板时显示 -N 会误导）
-  return { dodged: settle.cancelled || apply.cancelled, damage: Math.max(0, apply.payload.damage) };
+  const dodged = settle.cancelled || apply.cancelled;
+  const raw = Math.max(0, apply.payload.damage);
+  const { dealt, shieldAbsorbed } = calcDamage(raw, settle.payload.pierce ?? pierce, false, target, 'major');
+  return { dodged, damage: dodged ? 0 : dealt + shieldAbsorbed };
 }

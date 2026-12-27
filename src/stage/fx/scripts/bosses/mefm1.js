@@ -1,6 +1,6 @@
 // Boss 剧本：MEFM-1（mefm1，11 层 Boss 池三之一）。一只 Boss 的全部自定义演出聚合在
-// 本文件（内容归属原则，同 pyro.js）。触发点见 core enemies.js mefm1 act 的转段拍
-//（血量跌至 80 → 铁壳剥落、故障空转一拍，本剧本占住那一拍）。
+// 本文件（内容归属原则，同 pyro.js）。触发点见 core/content/enemies/bosses.js mefm1 act 的转段拍
+//（血量跌至 170 → 铁壳剥落、故障空转一拍，本剧本占住那一拍）。
 //
 // 主题（lore：警戒的无人战体）＝「故障 · 断电 · 打火 · 点火」，读法：
 //   故障（1.5s）：机体抽搐（阶梯式 scale/姿态抖动，不做平滑补间——机器的抖是离散的）+
@@ -14,11 +14,12 @@
 //   + 过压喘气（大片蒸汽从机体后方腾起）+ 场景抬亮（结构光微抬 + 火光乘子反抬）。
 // 与另外两位的差异：pyro 烧房间、kardas 烧自己，mefm1 是**机器过热**——光和焰以机体
 // 为圆心向半场铺开，P2 整体比 P1 更亮更热（真实点光 + mood，无加色假面片）。
-// 美术口径：mefm1 暂无立绘（占位色块），全部效果按立牌体量派生、不依赖贴图内容。
+// 尺度口径：效果按立牌体量派生；膛口锚点、抛壳口按立绘与机炮素材定位。
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
+import { pinGpuResource, releaseGpuResource } from '../../../gpuResources.js';
 import {
-  Fn, uniform, uv as uvOf, vec2, vec3, vec4, float,
+  Fn, uniform, uv as uvOf, vec3, vec4, float,
   exp, abs, smoothstep, oneMinus, fract, normalView,
 } from 'three/tsl';
 import { duelPose } from '../../camera.js';
@@ -54,6 +55,7 @@ function sparkTexture() {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   _sparkTex = tex;
+  pinGpuResource(tex, 'boss:mefm1:spark');
   return tex;
 }
 
@@ -74,6 +76,7 @@ function ringTexture() {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   _ringTex = tex;
+  pinGpuResource(tex, 'boss:mefm1:ring');
   return tex;
 }
 
@@ -112,6 +115,7 @@ function muzzleTexture() {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   _muzzleTex = tex;
+  pinGpuResource(tex, 'boss:mefm1:muzzle');
   return tex;
 }
 
@@ -146,6 +150,7 @@ function muzzleConeTexture() {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   _coneTex = tex;
+  pinGpuResource(tex, 'boss:mefm1:cone');
   return tex;
 }
 
@@ -165,6 +170,7 @@ function glowTexture() {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   _glowTex = tex;
+  pinGpuResource(tex, 'boss:mefm1:glow');
   return tex;
 }
 
@@ -190,6 +196,7 @@ function steamTexture() {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   _steamTex = tex;
+  pinGpuResource(tex, 'boss:mefm1:steam');
   return tex;
 }
 
@@ -216,7 +223,7 @@ function boreAnchor(unit) {
 // 深钢本体 + 视向边缘光；P1 工业琥珀（灰甲上醒目）、P2 炽橙并放大。
 const HOOK_X = new THREE.Vector3(1, 0, 0);
 // 机械件共用材质（钩爪/炮管）：深钢本体 + 视向边缘光（法线掠射面发亮）——
-// 暗场里读「金属轮廓」而不是一整根发光棒。相位色两套烘常量（钢蓝/炽橙），
+// 暗场里读「金属轮廓」而不是一整根发光棒。相位色两套烘常量（工业琥珀/炽橙），
 // 同相位内多件共用，跨相位换材质不重编译。
 let _metalA = null;
 function metalAssets(p2) {
@@ -382,9 +389,9 @@ async function fireHook(ctx, deps, { from, to, p2, flightMs = 240, arcH = 2.3 })
     if (done) return;
     done = true;
     scene.remove(glow.sprite);
-    glow.mat.dispose();
+    releaseGpuResource(glow.mat);
     scene.remove(bite.sprite);
-    bite.mat.dispose();
+    releaseGpuResource(bite.mat);
     scene.remove(claw.root);
     cable.release();
   };
@@ -533,7 +540,7 @@ function groundPuff(particles, x, y, z) {
   particles.spawn(x, y + 0.4, { count: 5, color: 0xffc35a, speed: 11, size: 0.7, ttl: 0.3, gravity: -8, z });
 }
 
-async function mefm1P2({ ctx, args, cast, particles, shake, vignette, camera, onStageDispose, runScript, unitById }) {
+async function mefm1P2({ ctx, args, notify, cast, particles, shake, vignette, camera, onStageDispose, runScript, unitById }) {
   const unit = unitById(args.unit);
   if (!unit) return; // 快照缺失兜底：静默收拍
   const id = unit.uniqueID;
@@ -561,10 +568,10 @@ async function mefm1P2({ ctx, args, cast, particles, shake, vignette, camera, on
     onStageDispose?.(() => { alarm.intensity = 0; unit.remove(alarm); });
   }
   // 瞬态灯击（fx1）：短促打火/点火闪，不碰常驻熔炉灯
-  const pulse = (at, peak, decayMs = 220) => lampPulse(ctx, { cast }, {
+  const pulse = (at, peak, decayMs = 220) => ctx.spawn(c => lampPulse(c, { cast }, {
     name: 'light:fx1', at: { x: at.x, y: at.y, z: (at.z ?? uz) + 1.5 },
     color: [1, 0.55, 0.22], peak, attackMs: 24, decayMs,
-  });
+  }));
   // 被拆台/换舞台：姿态归零（姿态是每帧合成的，晾着会让后续行动一直歪着）
   ctx.onKill(() => unit.resetPose?.());
 
@@ -698,6 +705,7 @@ async function mefm1P2({ ctx, args, cast, particles, shake, vignette, camera, on
   // —— ④ 点燃 1.25s：白热一闪 → 三口逆序喷火 → 冲击环 + 尘 + 机体回胀 + 熔炉光 ——
   unit.resetPose?.();
   unit.flash?.(0xfff1d6);
+  notify?.('phaseChange', { id: unit._defId });
   shake.impulse(6.2);
   vignette.pulse(2.6);
   pulse({ x: ux, y: uy + H * 0.52, z: uz + 1.2 }, 2600, 520);
@@ -849,7 +857,7 @@ async function mefm1P2({ ctx, args, cast, particles, shake, vignette, camera, on
     }
   });
 
-  // 演出机位退场：先补间飞回基准（flyHome 连 fov），再弹栈——瞬时硬切是病灶
+  // 演出机位退场：先补间飞回基准（flyHome 连 fov），再弹栈（直接弹栈是瞬时硬切）
   await camera?.flyHome?.({ durationMs: 720, ease: 'power2.inOut' }) ?? null;
   camera?.popOverride?.('mefm1P2');
   unit.restoreColor?.();
@@ -939,7 +947,7 @@ async function mefm1Act({ ctx, deps, unit, player, kinds, args, releaseBeat }) {
     }
     ctx.onKill(() => {
       deps.scene?.remove(charge.sprite);
-      charge.mat.dispose();
+      releaseGpuResource(charge.mat);
       if (lamp) lamp.intensity = 0;
       if (tracerLamp) tracerLamp.intensity = 0;
     });
@@ -1014,7 +1022,7 @@ async function mefm1Act({ ctx, deps, unit, player, kinds, args, releaseBeat }) {
     const shotTimes = Array.from({ length: total }, (_, i) => i * gap);
     const jobs = [];
     // 后端提前放行：第一发抵达玩家时告诉 sequencer「起手演出已结束」——命中拍
-    // 立刻入队，与剩余扫射并行（子弹/枪口焰继续自己播，不再等整梭打完）
+    // 立刻入队，与剩余扫射并行（子弹/枪口焰继续自己播，命中拍不必等整梭打完）
     let beatReleased = false;
     const releaseOnce = () => {
       if (beatReleased) return;
@@ -1338,7 +1346,7 @@ async function mefm1Act({ ctx, deps, unit, player, kinds, args, releaseBeat }) {
       lamp.intensity = 0;
     }
     ctx.onKill(() => {
-      for (const g of charge) { deps.scene?.remove(g.sprite); g.mat.dispose(); }
+      for (const g of charge) { deps.scene?.remove(g.sprite); releaseGpuResource(g.mat); }
       if (lamp) lamp.intensity = 0;
     });
     // ① 蓄压 460ms

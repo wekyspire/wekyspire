@@ -1,26 +1,20 @@
 // StagePickerKit：三个舞台（MapStage / RoomStage / BattleStage）共用的
 // **全屏选卡 / 选遗物界面 + 获得物特写**套件。
 //
-// 背景（本文件要根除的病灶）：这三件套原先在三个舞台里各抄了一份 ~200 行，且已经开始分叉——
-//   · 同一句提示在塔楼层与房间层写法不同（`滚轮翻页` vs `滚轮翻页（只列出当前可升级的卡）`）；
-//   · 删卡的文案有「删除」与「移除」两套说法（玩家可见的不一致）；
-//   · BattleStage 那份构造 CardScrollPickerObject 时**漏传 bakeFace/bakeText**
-//     （症状 = 候选卡面/标题文字缺失），且只有它的「返回」不接 onCancel；
-//   · 三处 `_ensureCardPicker/_pickerBakeText/_ensureRelicPicker` 同名不同实现。
-// 抽 kit 后：界面骨架归 objects/（已有），**来源表/意图表/文案归这里**，舞台只保留
-// 「薄转发 + 各自舞台特定的指针尾部逻辑」。
+// 职责分工：界面骨架归 objects/，**来源表/意图表/文案归这里**，舞台只保留
+// 「薄转发 + 各自舞台特定的指针尾部逻辑」（三舞台共用一套实现，文案不分叉）。
 //
-// 数据边界不变（handoffs/THREE_UI_MIGRATION 铁律）：kit 不读 run 状态——候选一律来自宿主给的快照段
+// 数据边界：kit 不读 run 状态——候选一律来自宿主给的快照段
 // （`openUpgradePicker(source, snap)`），确认只上行一个意图（`onIntent`），
 // 开关界面本身是舞台本地交互态。
 //
-// 依赖注入（deps）：
+// 依赖注入（deps，七项由宿主舞台全量传入）：
 //   · uiScene     THREE.Scene（UI pass；惰性创建的界面挂这里）
-//   · getPicker   () => Picker|null（拾取器在 attachInput 里才注入，故每次要用时现取）
+//   · getPicker   () => Picker|null（宿主可在套件建好之后才注入或更换拾取器，故每次要用时现取）
 //   · bakeFace    卡面烘焙（与战场同源；**函数值**，原样透传，别当 getter 调）
-//   · bus         事件总线（tooltip 出口）。可以是总线本身，也可以是 `() => bus`
-//                 ——MapStage/RoomStage 的总线在 attachInput 里才拿到，必须传后者，
-//                 否则惰性创建的界面永远收不到 tooltip。
+//   · bus         () => mitt 总线（tooltip 出口）。**必须是 getter**：宿主的总线可能在套件
+//                 建好之后才注入（MapStage 的输入通道由 App.vue 后置 attachInput），而界面
+//                 是惰性创建的——传快照值会让惰性创建的界面永远收不到 tooltip。
 //   · onIntent    (action) => void：确认/放弃时的上行出口（宿主自己转发给 runController）
 //   · getSequencer () => AnimationSequencer|null（「择卡得卡」演出的指令化挂点，见
 //                 cardGrantFlight.js；惰性取——dedicatedSequencer 由宿主后置注入）
@@ -46,7 +40,7 @@ import { withLabels, slotPrizeText } from './panels/shared.js';
 
 // ---- 「升级 / 焚毁 / 删除」类选卡入口的统一来源表 ----
 // 每项 = 从快照取候选段 + 确认后上行的意图 + 三行文案（标题/提示/确认键）。
-// 本次合并取**并集**（塔楼层多出 gurpasRemove/bossRemove，房间层多出 slot），
+// 来源是三舞台入口的并集；
 // 文案漂移一律以玩家可见的一致性为准（删卡统一用「删除」，不用「移除」）。
 const UPGRADE_SOURCES = {
   // upgrade: true = 晋升类入口：确认时先播「卡牌升级」变身演出（原卡金闪变新卡后飞入
@@ -55,7 +49,7 @@ const UPGRADE_SOURCES = {
   training: {
     upgrade: true,
     cards: (s) => s?.training?.upgradeCards,
-    // 尾款新制多选：twoC 模式一次选 2 张（恰好 N = picks；张数来自快照
+    // 尾款多选：twoC 模式一次选 2 张（恰好 N = picks；张数来自快照
     // upgradeRemaining——模式已由壳层 trainUpgradeStart 落定，候选已按等阶过滤）
     picks: (s) => Math.max(1, s?.training?.upgradeRemaining ?? 1),
     intent: (uniqueID, targetId = null) => ({ action: 'trainingUpgrade', uniqueID, targetId }),
@@ -107,8 +101,7 @@ const toCardEntry = (c) => ({
 });
 
 export function createStagePickerKit({
-  uiScene = null, getPicker = null, bakeFace = null, bus = null, onIntent = null,
-  getSequencer = null, getAnchor = null,
+  uiScene, getPicker, bakeFace, bus, onIntent, getSequencer, getAnchor,
 } = {}) {
   // ---- 惰性实例 ----
   let cardPicker = null;   // 全屏选卡（升级/删除/焚毁/粉碎/卡包三选一共用）
@@ -118,7 +111,7 @@ export function createStagePickerKit({
   let promoteViewer = null; // 卡组画廊的升级方向子层（点卡弹「升上去是什么」；叠在画廊上）
   let deckPromotes = new Map(); // 画廊条目拾取 id → promotes 段（点卡弹子层的数据源）
   let pickerRef = null;    // 最近一次 attachPicker 注入的拾取器（惰性创建时优先用它）
-  let bakeCache;           // 本地文本烘焙缓存（undefined = 还没算过；null = node 无 document）
+  let bakeCache;           // 本地文本烘焙缓存（首次取用时建，闭包共用同一份烘焙器）
   // 当前界面的「确认 / 取消」出口（按入口切换：同一份界面服务多个入口）
   let confirmFn = null;
   let cancelFn = null;
@@ -130,28 +123,22 @@ export function createStagePickerKit({
   // 「卡牌焚毁」演出进行中（银行自选焚毁确认 / 恶魔词条随机焚毁拍）：同上吞指针
   let burnBusy = false;
 
-  const pickerNow = () => pickerRef ?? (typeof getPicker === 'function' ? getPicker() : null);
-  const busNow = () => {
-    const b = typeof bus === 'function' ? bus() : bus;   // bus 是对象，函数形式的只可能是 getter
-    return b ?? null;
-  };
+  const pickerNow = () => pickerRef ?? getPicker();
+  const busNow = () => bus() ?? null;   // 宿主的总线可能尚未注入（MapStage 后置 attachInput）→ null
   const scene = () => uiScene;
 
   /**
    * 选择界面（选卡/选遗物）用的文本烘焙：**honors fontPx / tint / maxWidth**。
-   * ⚠ 不能拿舞台状态栏那套 `_bakeLabel`：那是牌桌时代给塔楼常驻控件用的壳，把 style/maxWidth
+   * ⚠ 不能拿舞台状态栏那套 `_bakeLabel`：那是给塔楼常驻控件用的烘焙，把 style/maxWidth
    * 写死，传进去的字号与颜色会被丢掉——症状是提示被按错宽度折成三行、稀有度色不生效。
-   * node（无 document）退化为 null（TextBlockObject 自带占位烘焙）。
    */
   function bakeText() {
     if (bakeCache !== undefined) return bakeCache;
-    bakeCache = (typeof document === 'undefined')
-      ? null
-      : (text, { fontPx = 16, tint = '#c2c2c2', maxWidth } = {}) => renderRichTextBlock(text, {
-        maxWidth: maxWidth ?? 4000,
-        scale: 3,
-        style: { fontSize: fontPx, lineHeight: Math.round(fontPx * 1.3), color: tint },
-      });
+    bakeCache = (text, { fontPx = 16, tint = '#c2c2c2', maxWidth } = {}) => renderRichTextBlock(text, {
+      maxWidth: maxWidth ?? 4000,
+      scale: 3,
+      style: { fontSize: fontPx, lineHeight: Math.round(fontPx * 1.3), color: tint },
+    });
     return bakeCache;
   }
 
@@ -165,7 +152,7 @@ export function createStagePickerKit({
       onCancel: () => { cancelFn?.(); },
       onConfirm: (ids) => { confirmFn?.(ids); },
     });
-    scene()?.add(cardPicker);
+    scene().add(cardPicker);
     cardPicker.attachPicker(pickerNow());
     return cardPicker;
   }
@@ -179,7 +166,7 @@ export function createStagePickerKit({
       onCancel: () => { cancelFn?.(); },
       onConfirm: (ids) => { confirmFn?.(ids); },
     });
-    scene()?.add(relicPicker);
+    scene().add(relicPicker);
     relicPicker.attachPicker(pickerNow());
     return relicPicker;
   }
@@ -198,7 +185,7 @@ export function createStagePickerKit({
       picker: pickerNow(),
       idPrefix: 'deckview:', bgZ: DECK_VIEW_Z.GALLERY_BG,
     });
-    scene()?.add(deckViewer);
+    scene().add(deckViewer);
     return deckViewer;
   }
 
@@ -220,7 +207,7 @@ export function createStagePickerKit({
       picker: pickerNow(),
       idPrefix: 'deckpromote:', bgZ: DECK_VIEW_Z.GALLERY_BG + 5,
     });
-    scene()?.add(promoteViewer);
+    scene().add(promoteViewer);
     return promoteViewer;
   }
 
@@ -261,7 +248,7 @@ export function createStagePickerKit({
     };
     if (!obj) {
       const fromData = fromView ?? viewOfDef(fromDefId) ?? fromDefId;
-      if (!bakeFace || !fromData) { onDone?.(); return false; }
+      if (!fromData) { onDone?.(); return false; }
       obj = new CardObject({
         uniqueID: 'upgrade:flight',   // 演出卡不进拾取，id 只为日志区分
         cardWidth: CARD_WIDTH, cardHeight: CARD_HEIGHT, bakeFace,
@@ -271,15 +258,15 @@ export function createStagePickerKit({
         obj.position.set((at?.x ?? 0) + sp.dx, (at?.y ?? 0) + sp.dy, at?.z ?? 0); }
       obj.scale.set(0.95, 0.95, 1);   // 亮相缩放（已在亮相位，gather 拍自动跳过）
     }
-    scene()?.add(obj);   // takeEntry 摘出的卡已不在场景；新建的同样要挂
+    scene().add(obj);   // takeEntry 摘出的卡已不在场景；新建的同样要挂
     const toCard = toView ?? viewOfDef(toDefId) ?? toDefId;
     upgradeBusy = true;
     return playCardUpgradeFlight({
       card: obj,
       toCard,
-      target: typeof getAnchor === 'function' ? getAnchor() : null,
+      target: getAnchor(),
       center: at ?? null,
-      sequencer: typeof getSequencer === 'function' ? getSequencer() : null,
+      sequencer: getSequencer(),
       onDone: () => { upgradeBusy = false; onDone?.(); },
     });
   }
@@ -301,7 +288,7 @@ export function createStagePickerKit({
         } catch { return null; }
       };
       const data = view ?? viewOfDef(defId) ?? defId;
-      if (!bakeFace || !data) { onDone?.(); return false; }
+      if (!data) { onDone?.(); return false; }
       obj = new CardObject({
         uniqueID: 'burn:flight',
         cardWidth: CARD_WIDTH, cardHeight: CARD_HEIGHT, bakeFace,
@@ -311,12 +298,12 @@ export function createStagePickerKit({
         obj.position.set((at?.x ?? 0) + sp.dx, (at?.y ?? 0) + sp.dy, at?.z ?? 0); }
       obj.scale.set(0.95, 0.95, 1);
     }
-    scene()?.add(obj);
+    scene().add(obj);
     burnBusy = true;
     return playCardBurnFlight({
       card: obj,
       center: at ?? null,
-      sequencer: typeof getSequencer === 'function' ? getSequencer() : null,
+      sequencer: getSequencer(),
       onDone: () => { burnBusy = false; onDone?.(); },
     });
   }
@@ -366,10 +353,7 @@ export function createStagePickerKit({
       const picker = ensureCardPicker();
       // 多选（训练尾款 twoC）：来源声明 picks——确认键恰好 picks 张点亮（多选进度见骨架）
       const picks = Math.max(1, typeof def.picks === 'function' ? def.picks(snap) : (def.picks ?? 1));
-      const fire = (uniqueID, targetId = null) => {
-        const intent = def.intent(uniqueID, targetId);
-        if (intent) onIntent?.(intent);
-      };
+      const fire = (uniqueID, targetId = null) => onIntent?.(def.intent(uniqueID, targetId));
       // 晋升类入口的确认钩子：**先播「变身收编」演出再上行**（状态变更发生在演出之后，
       // 同 openShopPackPicker 的节拍哲学）。⚠ 必须设在 picker.open() 之后——open 会
       // 重置 confirmHook（设反了钩子被清，演出静默失效）。
@@ -394,7 +378,7 @@ export function createStagePickerKit({
           };
           return;
         }
-        if (!def.upgrade) { picker.confirmHook = null; return; }
+        // 焚毁源之外的来源都是晋升类
         picker.confirmHook = (keys) => {
           // 多选链（训练尾款 twoC）：摘下全部选中卡 → 逐张「（有分叉先开
           // 晋升方向子面板）→ 变身演出 → 上行意图」。子面板「返回」= 中止余下（已晋升的
@@ -481,19 +465,15 @@ export function createStagePickerKit({
           })),
           confirmLabel: '确认晋升',
         });
-        if (def.upgrade) {
-          // 分叉确认时面板上摆的是目标卡面而非原卡——演出卡按原卡面在屏幕中央新建
-          picker.confirmHook = (keys) => {
-            picker.close();
-            playCardUpgrade({
-              fromDefId: c.defId, fromView: c.view,
-              toDefId: keys[0], toView: targetViewOf(c, keys[0]),
-              onDone: () => fire(c.uniqueID, keys[0]),
-            });
-          };
-        } else {
-          picker.confirmHook = null;
-        }
+        // 分叉确认时面板上摆的是目标卡面而非原卡——演出卡按原卡面在屏幕中央新建
+        picker.confirmHook = (keys) => {
+          picker.close();
+          playCardUpgrade({
+            fromDefId: c.defId, fromView: c.view,
+            toDefId: keys[0], toView: targetViewOf(c, keys[0]),
+            onDone: () => fire(c.uniqueID, keys[0]),
+          });
+        };
       };
       picker.attachPicker(pickerNow());
       openMain();
@@ -501,9 +481,9 @@ export function createStagePickerKit({
     },
 
     /**
-     * 训练抓牌四选一（交互迁移：面板内嵌卡阵 → 全屏 overlay，与卡包同节拍）。
+     * 训练抓牌四选一（全屏 overlay，与卡包同节拍）。
      * 确认 = 选中的卡入组——先播「择卡得卡」演出，落袋后上行 `trainingDraw(defId)`；
-     * 「返回」= 放弃整段可选（`trainingDraw(null)`，与旧面板「这些都不合适」同语义）。
+     * 「返回」= 放弃整段可选（`trainingDraw(null)`）。
      * @returns 是否真的打开了（无候选 → false）
      */
     openTrainingDrawPicker(snap = null) {
@@ -525,9 +505,9 @@ export function createStagePickerKit({
         const entry = picker.takeEntry(keys[0]);
         picker.close();
         grantCardFlight({
-          entry, add: (c) => scene()?.add(c),
-          target: typeof getAnchor === 'function' ? getAnchor() : null,
-          sequencer: typeof getSequencer === 'function' ? getSequencer() : null,
+          entry, add: (c) => scene().add(c),
+          target: getAnchor(),
+          sequencer: getSequencer(),
           onBusy: (b) => { grantBusy = b; },
           onDone: () => confirmFn?.(keys),
         });
@@ -555,15 +535,15 @@ export function createStagePickerKit({
         confirmLabel: '加入牌组',
       });
       // 得卡演出钩子：接管确认后的关闭与上行时机（ScrollPickerObject 的 CONFIRM 分支）。
-      // ⚠ 必须在 open() **之后**设——open 会重置 confirmHook（此前设在 open 前，钩子被
-      // 清、演出静默失效：卡包确认后直接跳过飞行，是本批接入升级演出时发现的存量 bug）。
+      // ⚠ 必须在 open() **之后**设——open 会重置 confirmHook（设在 open 前钩子会被
+      // 清、演出静默失效：卡包确认后直接跳过飞行）。
       picker.confirmHook = (keys) => {
         const entry = picker.takeEntry(keys[0]);   // 摘下被选中的那张（不随 close 释放）
         picker.close();
         grantCardFlight({
-          entry, add: (c) => scene()?.add(c),   // picker 组在原点：局部坐标即世界坐标
-          target: typeof getAnchor === 'function' ? getAnchor() : null,
-          sequencer: typeof getSequencer === 'function' ? getSequencer() : null,
+          entry, add: (c) => scene().add(c),   // picker 组在原点：局部坐标即世界坐标
+          target: getAnchor(),
+          sequencer: getSequencer(),
           onBusy: (b) => { grantBusy = b; },
           onDone: () => confirmFn?.(keys),
         });
@@ -667,9 +647,9 @@ export function createStagePickerKit({
           const entry = picker.takeEntry(keys[0]);
           picker.close();
           grantCardFlight({
-            entry, add: (c) => scene()?.add(c),
-            target: typeof getAnchor === 'function' ? getAnchor() : null,
-            sequencer: typeof getSequencer === 'function' ? getSequencer() : null,
+            entry, add: (c) => scene().add(c),
+            target: getAnchor(),
+            sequencer: getSequencer(),
             onBusy: (b) => { grantBusy = b; },
             onDone: () => confirmFn?.(keys),
           });
@@ -684,7 +664,7 @@ export function createStagePickerKit({
      * 候选数据由编排器给（kit 不读 run）：cards 走与升级入口同一份卡面烘焙，
      * relics 走程序化藏品卡（`objects/RelicScrollPickerObject.js`）。
      * 卡面投影在 kit 内兜底（编排器只给 {uniqueID, defId} 也能烘出真卡面——
-     * 修复「粉碎选卡全是白卡」：bakeFace 拿不到 view 就无米下锅）；删卡类入口不弹卡牌
+     * bakeFace 拿不到 view 会烘成白卡）；删卡类入口不弹卡牌
      * tooltip（tips:false，与 bossRemove/gurpasRemove 同口径——浏览的是自己的牌组）。
      * @returns 是否真的打开了（无候选时 false，编排器据此跳过）
      */
@@ -775,7 +755,7 @@ export function createStagePickerKit({
       if (!item) return false;
       if (!showcase) {
         showcase = new ItemShowcaseObject();
-        scene()?.add(showcase);
+        scene().add(showcase);
         showcase.attachPicker(pickerNow());
       }
       return showcase.show(item);
@@ -784,7 +764,7 @@ export function createStagePickerKit({
     /**
      * 逐帧驱动获得物特写（自带 in/hold/out 时序；未创建/空闲时无事发生）。
      * 选卡/选遗物界面的候选件也要逐帧 fx——选中高亮是 C0 shader 档，
-     * 目标值收敛在 update 里，没人 tick 就永远停在 0（「选中了没高亮」的病根）。
+     * 目标值收敛在 update 里，没人 tick 就永远停在 0（症状是「选中了没高亮」）。
      */
     update(dt) {
       showcase?.update(dt);
@@ -865,20 +845,13 @@ export function createStagePickerKit({
 
     /**
      * 拾取器注入/重连：向**已创建**的惰性实例转播（未创建的等创建时自取）。
-     * 传 null 表示摘除（detachInput）。panel 与机器拾取物不归 kit（各舞台自己管）。
+     * 传 null 表示摘除（MapStage.detachInput）。panel 与机器拾取物不归 kit（各舞台自己管）。
      */
     attachPicker(picker = null) {
       pickerRef = picker ?? null;
       for (const inst of [cardPicker, relicPicker, showcase]) inst?.attachPicker?.(picker ?? null);
       deckViewer?.attachPicker(picker ?? null);
       promoteViewer?.attachPicker(picker ?? null);
-    },
-
-    /** 两个选卡/选遗物界面的按钮动作合并查询（契约测试用；都没有则 null）。 */
-    buttonActionsOf(pickId) {
-      return cardPicker?._buttonActions?.get(pickId)
-        ?? relicPicker?._buttonActions?.get(pickId)
-        ?? null;
     },
 
     /**
@@ -900,12 +873,12 @@ export function createStagePickerKit({
     dispose() {
       for (const inst of [cardPicker, relicPicker, showcase]) {
         if (!inst) continue;
-        scene()?.remove(inst);
+        scene().remove(inst);
         inst.dispose();
       }
       // CardGalleryObject 的整清口是 close()（幂等：背板/条目/文本/pickable 全收），无 dispose
-      if (deckViewer) { scene()?.remove(deckViewer); deckViewer.close(); deckViewer = null; }
-      if (promoteViewer) { scene()?.remove(promoteViewer); promoteViewer.close(); promoteViewer = null; }
+      if (deckViewer) { scene().remove(deckViewer); deckViewer.close(); deckViewer = null; }
+      if (promoteViewer) { scene().remove(promoteViewer); promoteViewer.close(); promoteViewer = null; }
       deckPromotes = new Map();
       cardPicker = null;
       relicPicker = null;

@@ -20,7 +20,7 @@ import { BurnCardInstruction, TransformCardInstruction } from '../instructions/c
 import { GainManaInstruction } from '../instructions/resources.js';
 import { applyBattleModifier } from '../run/prep.js';
 import { getEffectDefinition } from '../effects/registry.js';
-import { enemyTarget, dealDamage, attackDamage, addEffect, gainShield, addCard, drawCards, aoeAttack, resolvedDamageText, requestPoolSelection, selected } from './cardKit.js';
+import { enemyTarget, dealDamage, attackDamage, addEffect, gainShield, addCard, drawCards, aoeAttack, resolvedDamageText, previewBurnStacks, requestPoolSelection, selected } from './cardKit.js';
 
 // ==== 点火系列（基石：点火 C/B/A）=============================================
 // 点火 C 已在 skills.js 定义；此处补 B/A 两阶。
@@ -69,9 +69,9 @@ function totalEnemyBurn(sctx) {
     (n, e) => n + e.getEffectStacks('burn'), 0);
 }
 
-// 燃元 B/A：1AP（A 级不再消耗 AP），消耗。每有 4 层（敌方）燃烧，魏启上限 +1。
+// 燃元 B/A：B 1AP / A 0AP，消耗。每有 4 层（敌方）燃烧，魏启上限 +1。
 // 口径：上限抬升「战斗内永久」——写进 battleState.modifiers（本场修正），
-// 随战斗对象一起消失，故**不需要战后回滚**，也不再往 skillRuntime 上挂记账字段。
+// 随战斗对象一起消失，故**不需要战后回滚**，也不往 skillRuntime 上挂记账字段。
 function emberOriginCard({ id, tier, ap, promotesTo }) {
   registerSkill({
     id, name: '燃元', type: 'fire', tier, series: 'ember', subsystem: 'blaze',
@@ -141,7 +141,7 @@ function heatSurgeCard({ id, tier, ap, exhaust, promotesTo }) {
     },
     describe: () => '触发一次目标/effect{燃烧}结算',
     battleDescribe: (sctx) => {
-      const stacks = enemyTarget(sctx)?.getEffectStacks('burn') ?? 0;
+      const stacks = previewBurnStacks(sctx);
       return `触发一次/effect{燃烧}结算（当前${stacks}层）`;
     },
   });
@@ -220,10 +220,10 @@ registerFireControlPair('fireControlBurnC', '控火术：燃', 'C', 2, 'enemy', 
     return true;
   },
   describe: () => '12伤害；目标每层/effect{燃烧}，+1',
-  battleDescribe: (sctx) => {
-    const bonus = enemyTarget(sctx)?.getEffectStacks('burn') ?? 0;
-    return `${resolvedDamageText(sctx, 12 + bonus)}；目标每层/effect{燃烧}，+1（当前${bonus}层）`;
-  },
+    battleDescribe: (sctx) => {
+      const bonus = previewBurnStacks(sctx);
+      return `${resolvedDamageText(sctx, 12 + bonus)}；目标每层/effect{燃烧}，+1（当前${bonus}层）`;
+    },
 });
 
 // 控火术：灼 B —— 下次你发动的攻击：每造成 2 伤害，赋予目标燃烧 1。
@@ -289,10 +289,10 @@ registerFireControlPair('fireControlHarvestB', '控火术：收', 'B', 2, 'enemy
     return true;
   },
   describe: () => '消耗目标全部/effect{燃烧}，每3层获得1魏启',
-  battleDescribe: (sctx) => {
-    const stacks = enemyTarget(sctx)?.getEffectStacks('burn') ?? 0;
-    return `消耗目标全部/effect{燃烧}（当前${stacks}层），获得${Math.floor(stacks / 3)}魏启`;
-  },
+    battleDescribe: (sctx) => {
+      const stacks = previewBurnStacks(sctx);
+      return `消耗目标全部/effect{燃烧}（当前${stacks}层），获得${Math.floor(stacks / 3)}魏启`;
+    },
 });
 
 // 控火术：扰 C —— 消耗自身所有燃烧，每层获得 3 护盾。
@@ -512,7 +512,7 @@ function burnOffCard({ id, tier, draw, promotesTo = null }) {
     promotesTo,
     use(sctx) {
       const targets = sctx.battleState.zones.hand.filter(c =>
-        c.uniqueID !== sctx.self.uniqueID && getSkillDefinition(c.defId)?.type !== 'fire');
+        c.uniqueID !== sctx.self.uniqueID && getSkillDefinition(c.defId).type !== 'fire');
       for (const c of targets) {
         sctx.kernel.submitInstruction(new TransformCardInstruction({
           uniqueID: c.uniqueID, toDefId: 'emberMoteC',
@@ -524,7 +524,7 @@ function burnOffCard({ id, tier, draw, promotesTo = null }) {
     describe: () => '手中非火系牌转化为/card{emberMoteC}，抽' + draw,
     battleDescribe: (sctx) => {
       const n = sctx.battleState.zones.hand.filter(c =>
-        c.uniqueID !== sctx.self.uniqueID && getSkillDefinition(c.defId)?.type !== 'fire').length;
+        c.uniqueID !== sctx.self.uniqueID && getSkillDefinition(c.defId).type !== 'fire').length;
       return `手中非火系牌转化为/card{emberMoteC}，抽${draw}（可转化${n}张）`;
     },
   });

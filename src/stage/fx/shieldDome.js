@@ -10,7 +10,7 @@
 //   · 被攻击（盾未破）→ hit(fromRight)：罩缘着弹点闪光 + 涟漪自护盾边界向罩内扩散 +
 //     罩缘整体一震亮；
 //   · 自然消失（回合开始清零）→ vanish()：蒸发线自地升起、罩向上消散（慢、柔）；
-//   · 被打破（吸收归 0）→ shatter(fromRight)：全罩白热爆闪 + 裂纹自罩缘着弹点炸开 +
+//   · 被打破（吸收归 0）→ shatter(fromRight)：来袭侧短闪 + 裂纹自罩缘着弹点向内扩散 +
 //     冲击波环 + **碎成扇区错峰剥落**（碎片沿椭圆径向外抛下坠，位移在 positionNode）——
 //     与自然消失的「蒸发上升」拉开读法（3D 碎粒另由 _shieldBreakFx 粒子承担）。
 //     演完自清槽位（onGone）。
@@ -18,7 +18,7 @@
 // 穿帮）；地环挂 _rig（假透视水平椭圆必须随 yaw 对准相机——长轴与立牌底边
 // 平行才读「一圈环坐地上」，固定世界朝向会歪斜；rig 只 yaw 不 pitch 故仍贴地；
 // 不挂 _standee 是不吃姿态通道——squash/lean 会把贴地环掀离地面）。
-// TSL 纪律照 shaders.js 头注 + tsl-fn-pitfalls：颜色烘常量 vec3、smoothstep 正向、
+// TSL 纪律照 spells/shaders.js 头注：颜色烘常量 vec3、smoothstep 正向、
 // 多次引用的中间量一律 .toVar()（stasisShell 验证过的安全写法）、无控制流。
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
@@ -27,6 +27,7 @@ import {
   float, clamp, exp, sin, fract, smoothstep, oneMinus, atan, floor, abs, positionLocal,
 } from 'three/tsl';
 import { gsap } from 'gsap';
+import { releaseGpuResource, replaceGpuResource } from '../gpuResources.js';
 
 // ---- 可调参（视觉/手感数值的用户旋钮都在这段）----
 const DOME_W_FACTOR = 1.32;   // 罩宽 = 本体牌宽 × 此系数
@@ -141,12 +142,17 @@ function buildDomeColorNode(u, tint, hot, mid) {
     const shFlash = smoothstep(0.0, 0.06, u.uShatter)
       .mul(oneMinus(smoothstep(0.08, 0.30, u.uShatter))).toVar();
     const shFade = oneMinus(smoothstep(0.18, 0.90, u.uShatter)).toVar();
-    // 裂纹：扇区边界放射线 + d≈0.55 同心裂环（玻璃炸裂读法；crackEnv 夹峰包络）
+    // 冲量从受击侧沿罩面传开。只让接触点和碎片边沿过亮，中央留出受力姿态。
+    const strike = exp(rhit.mul(rhit).mul(-43)).mul(shFlash).mul(flashMask).toVar();
+    const front = u.uShatter.mul(2.65).add(0.06).toVar();
+    const fracture = oneMinus(smoothstep(front, front.add(0.15), rhit)).mul(inside).toVar();
     const crackEnv = smoothstep(0.0, 0.10, u.uShatter)
       .mul(oneMinus(smoothstep(0.30, 0.60, u.uShatter))).toVar();
     const bd = abs(fract(sec.sectorF).sub(0.5)).toVar();   // 0=扇区中心 0.5=边界
-    const crackLine = exp(bd.sub(0.5).mul(bd.sub(0.5)).mul(-1200.0)).mul(inside).toVar();
-    const crackRing = exp(d.sub(0.55).mul(d.sub(0.55)).mul(-300.0)).mul(inside).toVar();
+    const crackLine = exp(bd.sub(0.5).mul(bd.sub(0.5)).mul(-1740.0)).mul(fracture).toVar();
+    // 分片的横裂纹各自拐折，让冲击侧先出现一小段，避免完整白圈横切胸甲。
+    const split = d.sub(bd.mul(0.19).add(0.55)).toVar();
+    const crackRing = exp(split.mul(split).mul(-1450)).mul(fracture).mul(arcMask).toVar();
     // 冲击波环：自着弹点快速外扩（比受击涟漪更大更亮）
     const shockEnv = smoothstep(0.0, 0.02, u.uShatter)
       .mul(oneMinus(smoothstep(0.22, 0.42, u.uShatter))).toVar();
@@ -177,9 +183,9 @@ function buildDomeColorNode(u, tint, hot, mid) {
       .add(hot.mul(bandP.mul(arcMask).mul(u.uLevel.mul(0.8).add(0.8))))
       .add(hot.mul(ring.mul(1.7)).add(hot.mul(flashP.mul(2.4))))           // 受击涟漪 + 着弹闪
       .add(hot.mul(evap.mul(1.5)))                                          // 蒸发亮线
-      .add(hot.mul(shock.mul(2.0)))                                         // 破碎冲击波
-      .add(white.mul(crackLine.add(crackRing)).mul(crackEnv).mul(1.8))      // 玻璃裂纹（白热）
-      .add(white.mul(shFlash).mul(inside).mul(0.6))                         // 爆白白纱
+      .add(hot.mul(shock.mul(1.45)))                                        // 破碎冲击波
+      .add(white.mul(crackLine.add(crackRing)).mul(crackEnv).mul(1.55))
+      .add(hot.mul(strike.mul(2.2)))                                         // 受击点爆开
       .toVar();
     const alpha = clamp(
       rimA.mul(0.9).add(fillA).add(glowA.mul(0.5))
@@ -192,8 +198,8 @@ function buildDomeColorNode(u, tint, hot, mid) {
     // 全局生死系数：爆闪增亮 → 溃散/蒸发压没
     const live = fadeGrad.mul(fadeAll).mul(shFade).toVar();
     return vec4(
-      rgb.mul(shFlash.mul(3.2).add(1.0)).mul(live),
-      clamp(alpha.mul(live).add(shFlash.mul(inside).mul(0.55)), 0.0, 1.0),
+      rgb.mul(shFlash.mul(0.55).add(1.0)).mul(live),
+      clamp(alpha.mul(live).add(strike.mul(0.68)), 0.0, 1.0),
     );
   })();
 }
@@ -245,7 +251,6 @@ function buildGroundColorNode(u, tint, hot) {
 export function makeShieldDome(layer, {
   tint = [0.45, 0.68, 1.05], hot = [0.85, 1.05, 1.45], onGone = null,
 } = {}) {
-  if (typeof document === 'undefined') return null;
   const unit = layer.unit;
   const bodyMesh = unit._body;
   const mid = tint.map((c, i) => c * 0.5 + hot[i] * 0.5); // 内晕色 = 主色热色对半
@@ -315,11 +320,10 @@ export function makeShieldDome(layer, {
     const { w, h } = domeSize();
     const gp = mesh.geometry.parameters;
     if (Math.abs(gp.width - w) > 0.01 || Math.abs(gp.height - h) > 0.01) {
-      mesh.geometry.dispose();
-      mesh.geometry = new THREE.PlaneGeometry(w, h, 24, 24);
+      // 换几何：旧件已脱离渲染路径 → 立即释放（延迟销毁会撞上新几何的管线）
+      replaceGpuResource(mesh, 'geometry', new THREE.PlaneGeometry(w, h, 24, 24));
       mesh.position.y = h / 2;
-      gMesh.geometry.dispose();
-      gMesh.geometry = new THREE.PlaneGeometry(w * RX * 2.3, w * RX * 2.3 * 0.42);
+      replaceGpuResource(gMesh, 'geometry', new THREE.PlaneGeometry(w * RX * 2.3, w * RX * 2.3 * 0.42));
     }
     u.uLevel.value = level;
     u.uQuadW.value = w;
@@ -346,7 +350,8 @@ export function makeShieldDome(layer, {
     dying = true; killTween();
     const st = { v: 0 };
     tween = gsap.to(st, {
-      v: 1, duration: ms / 1000, ease: 'power1.in', overwrite: 'auto',
+      // 破盾的第一道亮边和手臂抵住的一拍同步。自然消散仍先慢后快。
+      v: 1, duration: ms / 1000, ease: uniformNode === u.uShatter ? 'none' : 'power1.in', overwrite: 'auto',
       onUpdate: () => { uniformNode.value = st.v; },
       onComplete: () => { onGone?.(); },
     });
@@ -356,8 +361,8 @@ export function makeShieldDome(layer, {
     untick();
     group.parent?.remove(group);
     gMesh.parent?.remove(gMesh);
-    mesh.geometry.dispose(); gMesh.geometry.dispose();
-    mat.dispose(); gMat.dispose();
+    releaseGpuResource(mesh.geometry); releaseGpuResource(gMesh.geometry);
+    releaseGpuResource(mat); releaseGpuResource(gMat);
   };
   return {
     group,

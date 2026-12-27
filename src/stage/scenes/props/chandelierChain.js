@@ -1,6 +1,6 @@
 // 吊灯（CATALOG #39）：「链挂多枝环烛台，微斜」——纯 ceiling 顶挂件（metal+stone 蜡+unlit 焰 三族）。
 // 原点=天花板锚点：锚座顶面即 y=0，链与灯体自锚点垂挂向下（bbox.max.y≈0、身体在负 y）。
-// 布光职责：tags 声明 lightSource/fire 即"这里有火"——不私设 PointLight（CATALOG §6），
+// 布光职责：tags 声明 lightSource/fire 即"这里有火"——不私设 PointLight，
 // 火苗用 unlit 族冷白幽火（同 candleStand/wallTorch 语言）。变体走 build(opts)：链长/枝数/环径/歪斜。
 
 import * as THREE from 'three';

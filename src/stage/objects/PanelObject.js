@@ -4,12 +4,12 @@
 //   · dock     —— **底部停靠**：只给内容一块半透明底（无全屏背板），整组贴屏幕下沿居中——
 //                 场景式休息房（3D 房间 + 机器）用**它**：房间要一直看得见，面板只是操作条。
 //
-// 职责边界（handoffs/THREE_UI_MIGRATION.md §4.2-2）：只做「把一组 widget 画出来 +
+// 职责边界（handoffs/THREE_UI_MIGRATION.md）：只做「把一组 widget 画出来 +
 // 把点击路由成 action」，**不判断能不能点**（enabled 由快照下发），也不认识任何 run 状态。
 // widget.action 原样交给宿主注入的 onIntent。
 //
-// 行流布局用**固定行高**而非测量烘焙结果：headless 下烘焙退化为占位尺寸，测量法会让布局
-// 依赖 document 是否存在（契约测试就写不了）；固定行高确定、可断言。内容超出各自行框时
+// 行流布局用**固定行高**而非测量烘焙结果（布局不依赖文本烘焙尺寸，行高确定、可断言）。
+// 内容超出各自行框时
 // **等比收敛**（文本/卡面），因此"行不重叠"是构造性保证。
 
 import * as THREE from 'three';
@@ -19,6 +19,7 @@ import { CardObject } from './CardObject.js';
 import { CheckBadgeObject } from './CheckBadgeObject.js';
 import { CARD_WIDTH, CARD_HEIGHT } from './cardMetrics.js';
 import { WORLD_HEIGHT, UI_CAMERA_LOOK_AT_Y } from '../StageManager.js';
+import { releaseGpuResource } from '../gpuResources.js';
 
 const PX_PER_WU = 10;
 const HALF_UI_W = ((WORLD_HEIGHT * 16) / 9) / 2;
@@ -30,7 +31,7 @@ const Z = { PANEL: 60, BACKDROP: 80, CONTENT: 81 };
  * 面板**内容之上**的 z（世界坐标）。
  * 面板组本身在 z=PANEL，背板/内容都是组内偏移，故它们在世界的实际 z 是 PANEL+BACKDROP /
  * PANEL+CONTENT。任何直接挂到 uiScene 的覆盖物（全屏选卡界面、老虎机转轮…）都必须高于
- * 这个值，否则会被面板背板挡住——这是踩过两次的坑，故显式导出而不是各写各的魔数。
+ * 这个值，否则会被面板背板挡住，故显式导出而不是各写各的魔数。
  */
 export const PANEL_ABOVE_Z = Z.PANEL + Z.CONTENT + 10;
 
@@ -43,7 +44,7 @@ export const PANEL_ABOVE_Z = Z.PANEL + Z.CONTENT + 10;
  */
 export const OVERLAY_Z = PANEL_ABOVE_Z + 8;
 
-// 两种形态的几何（逻辑像素；沿用原 Vue 面板的观感尺寸）
+// 两种形态的几何（逻辑像素）
 const FORMS = {
   anchored: {
     width: 250, marginX: 12, marginY: 12, padX: 12, padY: 10,
@@ -53,12 +54,12 @@ const FORMS = {
     width: 760, padX: 24, padY: 20,
     rowH: { title: 36, text: 22, sub: 20, button: 34, main: 44, gap: 12, tiles: 104, cards: 300 },
   },
-  // 下沿停靠（场景式休息房的机器操纵条，用户 **贴到接近屏幕下边沿** +
-  // 字号整体调大一档 + 文字统一白字黑边）。`font` = 各行烘焙字号（逻辑像素，10px/wu）。
+  // 下沿停靠（场景式休息房的机器操纵条：整组贴到接近屏幕下边沿，
+  // 字号大一档，文字统一白字黑边）。`font` = 各行烘焙字号（逻辑像素，10px/wu）。
   dock: {
     width: 580, padX: 24, padY: 14,
     rowH: { title: 34, text: 24, sub: 21, button: 36, main: 44, gap: 11, tiles: 96, cards: 260 },
-    font: { title: 24, sub: 16, text: 18, button: 17 },
+    font: { title: 24, sub: 16, text: 18 },
   },
 };
 // dock 形态：整组内容底边贴这条 y（UI 取景带下沿在 look_at_y - 50，故 -44 = 距下边沿 6）
@@ -71,19 +72,17 @@ const TILE = { width: 170, gap: 12 };
 export class PanelObject extends THREE.Group {
   /**
    * @param {object} options
-   *   form: 'anchored' | 'modal'
+   *   form: 'anchored' | 'modal' | 'dock'
    *   onIntent: (action) => void  点击路由出口（宿主接 runController）
-   *   bakeText / bakeButton / bakeFace: 注入烘焙（缺省浏览器实现，node 退化占位）
+   *   bakeText / bakeFace: 注入烘焙（缺省各 widget 自带实现）
    */
-  constructor({ form = 'anchored', onIntent = null, bakeText = null, bakeButton = null, bakeFace = null, bakeBadge = null, overrideOpacity = null} = {}) {
+  constructor({ form = 'anchored', onIntent = null, bakeText = null, bakeFace = null, overrideOpacity = null } = {}) {
     super();
     this.form = form;
     this._g = FORMS[form] ?? FORMS.anchored;
     this._onIntent = onIntent;
     this._bakeText = bakeText;
-    this._bakeButton = bakeButton;
     this._bakeFace = bakeFace;
-    this._bakeBadge = bakeBadge; // 打勾徽标烘焙（注入：单测用假实现）
     this._picker = null;
     this._rows = [];          // { widget, object, top, h, contentH }
     this._buttons = new Map(); // pickId -> ButtonObject（含横向组瓦片）
@@ -95,7 +94,7 @@ export class PanelObject extends THREE.Group {
     this._rowPickIds = new Set(); // 可 hover 文本行的 pickable id（attachPicker/清理都要摘）
     this._rowSeq = 0;   // 可 hover 文本行的 pickable id 序号
     this.kind = null;
-    this._overrideOpacity = overrideOpacity; // 注入背板透明度（单测用假值）
+    this._overrideOpacity = overrideOpacity; // 注入背板透明度
     if (form === 'modal') this.position.set(0, UI_CAMERA_LOOK_AT_Y, Z.PANEL);
     else if (form === 'dock') this.position.set(0, DOCK_BOTTOM, Z.PANEL); // 实际 y 在 setWidgets 里按内容高回推
     else this.position.set(-HALF_UI_W + this._g.marginX / PX_PER_WU,
@@ -135,11 +134,8 @@ export class PanelObject extends THREE.Group {
     for (const w of widgets) {
       if (w.kind === 'gap') { y -= this._g.rowH.gap / PX_PER_WU; continue; }
       // ⚠ size 的语义按 kind 分流：**按钮**的 'sub'/'main' 是"小按钮/主按钮"，
-      // 而 rowH 里同名的 'sub'/'main' 是**文本行高**——曾因此把按钮压成 21px 高，
-      // 标签字号 = 0.4×高 → 只有 8px，糊成一团（报"字体太小看不清"）。dock 已修；
-      // 非 dock（modal/anchored）同款中招：prep 删卡按钮被压成 ~10px 无字细带
-      // ——按钮行高判定不按 form，一律按 kind。
-      const isDock = this.form === 'dock';
+      // 而 rowH 里同名的 'sub'/'main' 是**文本行高**——按钮若按文本行高取，会被压成 21px 高，
+      // 标签字号 = 0.4×高 → 只有 8px，糊成一团。按钮行高判定不按 form，一律按 kind。
       const h = (w.kind === 'button')
         ? this._g.rowH[w.size === 'main' ? 'main' : 'button']
         : (this._g.rowH[w.size] ?? this._g.rowH[w.kind] ?? this._g.rowH.text);
@@ -147,9 +143,6 @@ export class PanelObject extends THREE.Group {
       if (w.kind === 'button') {
         const btn = new ButtonObject({
           id: w.id, width: w.width ?? (g.width - g.padX * 2), height: h,
-          bakeButton: this._bakeButton, fontPx: w.fontPx ?? (g.font?.button ?? 15),
-          // dock（休息房操纵条）：按钮文字与面板正文同口径——白字 + 黑描边
-          labelStyle: isDock ? { color: '#ffffff', stroke: 'rgba(0,0,0,0.9)' } : null,
         });
         btn.setData({ label: w.label, sublabel: w.sublabel, enabled: w.enabled !== false, active: !!w.active });
         btn.placeCenter(centerX, y - hWu / 2);
@@ -191,8 +184,8 @@ export class PanelObject extends THREE.Group {
       } else {
         // dock（场景式操纵条）：文字**统一白色**（读在 3D 场景上，彩色/灰字对比不够）；
         // 黑边由注入的烘焙（bakeBoldText 的 stroke）负责——见 RoomStage 的 dockBakeText。
-        // 非 dock：标题白字、正文淡蓝灰（的扁平风格——金色只留给金额等
-        // 金钱相关内容，由各面板显式给 tint 覆盖）。
+        // 非 dock：标题白字、正文淡蓝灰的扁平风格——金色只留给金额等
+        // 金钱相关内容，由各面板显式给 tint 覆盖。
         const dock = this.form === 'dock';
         const f = g.font ?? { title: 20, sub: 13, text: 15 };
         const text = new TextBlockObject({
@@ -264,8 +257,8 @@ export class PanelObject extends THREE.Group {
     if (id === this._hoveredId) return;
     this._hoveredId = id;
     for (const [bid, btn] of this._buttons) btn.setHovered(bid === id);
-    // 高亮 = hover **或** 已勾选：早先这里把非 hover 的卡一律设回 normal，
-    // 于是指针一移开，勾选高亮就被抹掉（勾选状态还在、视觉提示没了）。
+    // 高亮 = hover **或** 已勾选：非 hover 的卡若一律设回 normal，
+    // 指针一移开，勾选高亮就被抹掉（勾选状态还在、视觉提示没了）。
     for (const entry of this._cards) {
       entry.object.setVisualState(entry.id === id || entry.selected ? 'highlighted' : 'normal');
     }
@@ -328,8 +321,8 @@ export class PanelObject extends THREE.Group {
     this._clearRows();
     if (this._backdrop) {
       this.remove(this._backdrop);
-      this._backdrop.geometry.dispose();
-      this._backdrop.material.dispose();
+      releaseGpuResource(this._backdrop.geometry);
+      releaseGpuResource(this._backdrop.material);
       this._backdrop = null;
     }
   }
@@ -348,7 +341,6 @@ export class PanelObject extends THREE.Group {
     this._backdrop = bg;
   }
 
-  /** 横向组的单项高度（wu）：卡面按缩放，瓦片按给定高。 */
   /** 网格单项高度（wu）。dock 的卡阵另收一档：操纵条只占屏幕下沿，卡面不能撑半屏。 */
   _itemHeightWu(w) {
     return w.kind === 'cards'
@@ -392,7 +384,7 @@ export class PanelObject extends THREE.Group {
           obj.setVisualState('highlighted');
           // 「已选取」打勾徽标：挂成卡面子对象（自动继承位置/缩放）。
           // 只靠材质变亮不够——hover 也是变亮，语义会被抢走；勾选需要独立记号。
-          const badge = new CheckBadgeObject({ size: BADGE_PX, bake: this._bakeBadge });
+          const badge = new CheckBadgeObject({ size: BADGE_PX });
           const m = BADGE_MARGIN / PX_PER_WU;
           badge.position.set(CARD_WIDTH / 2 - m, -CARD_HEIGHT / 2 + m, 0.01); // 卡牌局部：右下角外沿向内
           obj.add(badge);
@@ -405,7 +397,6 @@ export class PanelObject extends THREE.Group {
         const pickId = `${w.idPrefix}:${item.id}`;
         const btn = new ButtonObject({
           id: pickId, width: TILE.width, height: w.tileHeight ?? 96,
-          bakeButton: this._bakeButton, fontPx: 15,
         });
         btn.setData({
           label: item.name, sublabel: item.desc,
@@ -424,7 +415,7 @@ export class PanelObject extends THREE.Group {
 
   /**
    * 逐帧驱动卡阵的卡面 fx（hover/勾选高亮是 C0 shader 档，目标值收敛在 update 里——
-   * 没人 tick 就永远停在 0，「面板卡阵 hover 不亮」的病根）。宿主舞台在
+   * 没人 tick 就永远停在 0，hover 不亮）。宿主舞台在
    * 自己的帧驱动里调（与 stagePickerKit.update 同一节拍）。
    */
   update(dt) {

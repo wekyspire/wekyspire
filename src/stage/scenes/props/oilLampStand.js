@@ -1,7 +1,7 @@
 // 油灯立架（CATALOG2 编号 38）：「细杆悬油碗+芯焰」——prop/floor（metal+unlit 双族）。
 // 原点=底面中心（y=0 落地）；双盘配重座+收分细杆+斜出吊臂+两环悬链吊油碗，全高约 6（S 档）。
 // 油碗=lathe 束腰浅碗，碗面暗油盘（unlit P.night）+ 芯焰（unlit 冷白小锥）。
-// 布光职责：tags 声明 lightSource/fire 即「这里有火」——不私设 PointLight（CATALOG §6）。
+// 布光职责：tags 声明 lightSource/fire 即「这里有火」——不私设 PointLight。
 // 变体走 build(opts)：杆高/芯数/燃灭。
 
 import * as THREE from 'three';

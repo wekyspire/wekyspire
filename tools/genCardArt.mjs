@@ -2,12 +2,12 @@
 // 用法：node tools/genCardArt.mjs [--dry] [--only id1,id2] [--out 目录] [--force]
 // 产物：<out>/<series>.png（白底 PNG；抠图垫透明走 tools/cutCardArt.py → assets/cards/）
 //
-// 卡面图纪律（用户 2026-09-24 定）：
+// 卡面图纪律：
 //   ① 传达/符号性优先，美观其次——一张卡图就是一个「纹章」，不是一个场景；
 //   ② 每大系固定主题色（火=红橙黄白黑；体修=岩灰白黑赭；木=深浅绿黄白；风=青蓝白），
 //      其它颜色只许点缀；
 //   ③ 绝对绝对不要扣细节——一块大形状 + 最多一个点缀笔画。
-//   ④ 项目内残存卡面图不可参考（风格锚点仍是 art_src/角色/ 的手绘族）。
+//   ④ 项目内残存卡面图不可参考（风格锚点仍是 art_src/原画角色概念/ 的手绘族）。
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -77,7 +77,7 @@ const SERIES = [
   { id: 'looseLeaf', palette: 'body', prompt: 'a loose paper sheet blowing emblem' },
   { id: 'sidestep', palette: 'body', prompt: 'a quick sidestep footwork with motion lines emblem' },
 
-  // —— 补簇（2026-09-22 覆盖率审计追加：火 19 / 木 2 / 风 2 / 特殊 2） ——
+  // —— 补簇（火 19 / 特殊 2） ——
   { id: 'melt', palette: 'fire', prompt: 'a blob of molten metal dripping down emblem' },
   { id: 'explosiveArt', palette: 'fire', prompt: 'a festive fireworks burst in the sky emblem' },
   { id: 'fireWhirl', palette: 'fire', prompt: 'a swirling fire tornado emblem' },

@@ -1,5 +1,5 @@
 // ApCoinObject：行动点金币徽章（概念图语言：金色粗边圆徽 + 居中 current/max 白字）。
-// 取代骑士面板的 AP 圆点排：逐点消耗语义由数字变化表达。
+// 逐点消耗语义由数字变化表达。
 //
 // 悬浮交互态（setHoverCost 驱动，BattleStage 按悬浮卡 AP 开销调用）：
 //   highlight    消耗可负担 → 币面/数字亮「黄白」呼吸 glow + 金白双色升腾粒子；
@@ -8,17 +8,16 @@
 // 状态切换经 HighlightFX 包络与颜色 lerp 天然淡入淡出。
 //
 // 结构：Group
-//   ├─ fx:   高亮特效（呼吸 glow + 升腾粒子，见 highlightFX.js；node 下为空组）
-//   ├─ coin: 金币面 plane（浏览器程序化烘焙：不规则毛边金饼 + 内暗环 + 高光弧；
-//   │        美术图到位后换贴图即可。node 单测退化为纯金币色圆）
+//   ├─ fx:   高亮特效（呼吸 glow + 升腾粒子，见 highlightFX.js）
+//   ├─ coin: 金币面 plane（程序化烘焙：不规则毛边金饼 + 内暗环 + 高光弧；
+//   │        美术图到位后换贴图即可）
 //   └─ num:  数字 plane（bakeFraction 白字烘焙 + tint，签名不变不重烘）
 
 import * as THREE from 'three';
 import { HighlightFX, ScalePop } from './highlightFX.js';
 import { bakeFraction } from './ManaCrystalObject.js';
-import { deferDisposeTexture } from '../deferredDispose.js';
+import { releaseGpuResource, replaceGpuResource } from '../gpuResources.js';
 
-const GOLD = 0xf0c040;
 const INSUFFICIENT_TINT = '#b8383f'; // 不足态暗红（覆盖高亮）
 // AP 高亮配色（概念图行动能量）：glow 金白，粒子金/白双色交替升腾
 const FX_GLOW = 0xffe9a8;
@@ -27,13 +26,11 @@ const FX_PARTICLES = ['#ffd75e', '#fff6d8'];
 export class ApCoinObject extends THREE.Group {
   /**
    * @param {object} options
-   *   bakeLabel: (text) => { texture, width, height }   数字烘焙（缺省 1x1 占位）
    *   radius:    金币半径（世界单位）
    *   faceImage: 币面美术图（HTMLImageElement，缺省程序化烘焙金饼；晚到可 setFace 补挂）
    */
-  constructor({ bakeLabel = null, radius = 2.3, faceImage = null, numHeight = null } = {}) {
+  constructor({ radius = 2.3, faceImage = null, numHeight = null } = {}) {
     super();
-    this._bakeLabel = bakeLabel || defaultBake;
     this._radius = radius;
     this._numHeight = numHeight;
 
@@ -46,19 +43,13 @@ export class ApCoinObject extends THREE.Group {
     this._fx.group.position.set(0, 0, 0.5);
     this.add(this._fx.group);
 
-    const baked = faceImage || (typeof document !== 'undefined' ? bakeCoinFace(radius * 10) : null);
     this._coinMaterial = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false });
     // 方面片贴图：美术毛边透明alphas保留（CircleGeometry 会硬裁掉笔刷边缘）
+    this._coinMaterial.map = asTexture(faceImage || bakeCoinFace(radius * 10));
+    this._coinMaterial.color.set(0xffffff); // map 模式下 color 只作 tint（脉动增亮）
+    this._coinMaterial.needsUpdate = true;
     this._coin = new THREE.Mesh(new THREE.PlaneGeometry(radius * 2, radius * 2), this._coinMaterial);
     this._coin.name = 'coin';
-    if (baked) {
-      this._coinMaterial.map = asTexture(baked);
-      this._coinMaterial.color.set(0xffffff); // map 模式下 color 只作 tint（脉动增亮）
-    } else {
-      this._coinMaterial.color.set(GOLD); // node 退化：纯金币色圆
-      this._coinMaterial.opacity = 0.95;
-    }
-    this._coinMaterial.needsUpdate = true;
     this.add(this._coin);
 
     this._numMaterial = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false });
@@ -86,21 +77,16 @@ export class ApCoinObject extends THREE.Group {
     const sig = `${current}/${max}`;
     if (sig === this._sig) return false;
     this._sig = sig;
-    // 概念图对角分式（白字烘焙 + tint）；node 走注入 baker 兜底
-    const baked = typeof document !== 'undefined'
-      ? bakeFraction(String(current), String(max), { color: '#ffffff' })
-      : this._bakeLabel(sig);
-    const old = this._numMaterial.map;
-    this._numMaterial.map = baked.texture;
+    // 概念图对角分式（白字烘焙 + tint）
+    const baked = bakeFraction(String(current), String(max), { color: '#ffffff' });
+    replaceGpuResource(this._numMaterial, 'map', baked.texture);
     this._numMaterial.needsUpdate = true;
-    deferDisposeTexture(old);
-    this._num.geometry.dispose();
     if (this._numHeight != null) {
       // 按数字面片高度等比定宽（概念图：分式贯穿大半枚币面）
       const nw = this._numHeight * (baked.width / baked.height);
-      this._num.geometry = new THREE.PlaneGeometry(nw, this._numHeight);
+      replaceGpuResource(this._num, 'geometry', new THREE.PlaneGeometry(nw, this._numHeight));
     } else {
-      this._num.geometry = new THREE.PlaneGeometry(baked.width / 10, baked.height / 10);
+      replaceGpuResource(this._num, 'geometry', new THREE.PlaneGeometry(baked.width / 10, baked.height / 10));
     }
     this._pop.trigger(); // 数值变动（含最大值变更）→ 弹跳脉冲起跳
     return true;
@@ -109,11 +95,9 @@ export class ApCoinObject extends THREE.Group {
   /** 晚到的币面美术图补挂（缓存 onLoad 回调路径）。 */
   setFace(image) {
     if (!image?.width) return;
-    const old = this._coinMaterial.map;
-    this._coinMaterial.map = asTexture(image);
+    replaceGpuResource(this._coinMaterial, 'map', asTexture(image));
     this._coinMaterial.opacity = 1;
     this._coinMaterial.needsUpdate = true;
-    deferDisposeTexture(old);
   }
 
   /**
@@ -145,12 +129,12 @@ export class ApCoinObject extends THREE.Group {
 
   dispose() {
     this._fx.dispose();
-    this._coin.geometry.dispose();
-    this._coinMaterial.map?.dispose?.();
-    this._coinMaterial.dispose();
-    this._num.geometry.dispose();
-    this._numMaterial.map?.dispose?.();
-    this._numMaterial.dispose();
+    releaseGpuResource(this._coin.geometry);
+    releaseGpuResource(this._coinMaterial.map);
+    releaseGpuResource(this._coinMaterial);
+    releaseGpuResource(this._num.geometry);
+    releaseGpuResource(this._numMaterial.map);
+    releaseGpuResource(this._numMaterial);
   }
 }
 
@@ -215,10 +199,4 @@ function bakeCoinFace(radiusPx) {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
   return texture;
-}
-
-function defaultBake() {
-  const texture = new THREE.Texture({ width: 1, height: 1 });
-  texture.needsUpdate = true;
-  return { texture, width: 1, height: 1 };
 }

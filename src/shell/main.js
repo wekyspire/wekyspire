@@ -1,4 +1,4 @@
-// Shell 入口：Vue 薄壳接管整局流程（替代 debug 页作为主入口）。
+// Shell 入口：Vue 薄壳接管整局流程。
 import { createApp } from 'vue';
 import App from './App.vue';
 

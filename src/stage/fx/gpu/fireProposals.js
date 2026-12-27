@@ -1,10 +1,13 @@
 // 场景火焰发射提案（燃烧系统的 GPU↔GPU 零 CPU 通路）：
-// 写端 = 燃烧部件材质的 fragment shader（combustion.js 挂的 modifier 尾部）——
-// 按火势逐像素概率抢槽，把世界坐标 + 强度写进提案表；读端 = sceneFire 粒子类型
-// 的 spawn 段（custom dispatch）。清零 = 池 update 序列尾一条 1-invocation compute
-// （时序：本帧 spawn 读 → 尾清 → 渲染期物体写新提案 → 下帧 spawn 读，序内无竞态）。
-// 与 burnEmission（单位燃烧）的区别：那边是 compute 压缩条目，这边按需求**在物体
-// fragment 上算生成位置**——表面积自动加权（大件火多、远件像素少粒子少，天然 LOD）。
+// 写端 = 燃烧部件 proposer 的 compute（createFireProposer，combustion.ignitePart 逐部件
+// 注册）：对部件几何做面积加权表面采样，过门 invocation 经 fireEmitAssign atomicAdd
+// 抢槽，把 [世界坐标, 强度] 写进提案表；读端 = sceneFire/sceneEmber 粒子类型的 spawn 段
+// （custom dispatch）。清零 = 池 update 序列尾一条 1-invocation compute。
+// 时序（池单次 compute 提交内保序）：proposer dispatch（customTick 前置节点）→ uber
+// update → custom dispatch（spawn 读提案）→ present → 尾清零，序内无竞态。
+// 与 burnEmission（单位燃烧）的区别：那边逐单位采样立绘平面、把热纹素压成条目表；
+// 这边每个燃烧部件每帧 256 个 invocation 按三角形面积加权在几何表面取点
+// （同一部件内大三角形采中多）。
 import * as THREE from 'three';
 import { StorageBufferAttribute } from 'three/webgpu';
 import {
@@ -13,6 +16,7 @@ import {
 } from 'three/tsl';
 import { windField } from './wind.js';
 import { defineParticleType } from './particleTypes.js';
+import { GpuResourceScope, pinGpuResource } from '../../gpuResources.js';
 
 export const MAX_FIRE_PROPOSALS = 1536;   // 每帧提案容量（多物同烧溢出静默丢）
 
@@ -28,6 +32,7 @@ export function fireProposals() {
   const clearNode = Fn(() => {
     atomicStore(counterS.element(uint(0)), uint(0));
   })().compute(1);
+  for (const res of [attr, countAttr, clearNode]) pinGpuResource(res, 'fireProposals');
   _P = { attr, countAttr, slotsS, counterS, counterRO, clearNode };
   return _P;
 }
@@ -39,10 +44,10 @@ export function fireProposalClearNode() { return fireProposals().clearNode; }
  * 写端语句（须在 compute Fn 栈内）：过门 invocation atomicAdd 抢槽，写
  * [posWorld, intensity]。⚠ 写端必须走 compute——Three 的 WGSL 构建器对非
  * compute 阶段的 storage 一律降 read-only（getNodeAccess 硬编码），材质
- * fragment 直写提案在实现层被封死；位置计算改由 proposer（部件几何表面
- * 采样 compute）承担，语义等价：零 CPU 读回、一次提交。
+ * fragment 直写提案在实现层被封死；位置计算由 proposer（部件几何表面
+ * 采样 compute）承担：零 CPU 读回、一次提交。
  */
-export function fireEmitAssign(posWorld, intensity) {
+function fireEmitAssign(posWorld, intensity) {
   const slot = atomicAdd(fireProposals().counterS.element(uint(0)), uint(1)).toVar();
   If(slot.lessThan(uint(MAX_FIRE_PROPOSALS)), () => {
     fireProposals().slotsS.element(slot).assign(vec4(posWorld, intensity));
@@ -74,7 +79,7 @@ const phash = Fn(([n]) => fract(sin(n).mul(43758.5453123)));
  * 抢槽写提案。世界矩阵由 CPU 侧每帧拷进 uniform（单向推值，非读回——部件
  * 会被物理撞飞，矩阵必须逐帧新鲜）。
  */
-export function createFireProposer(mesh, uFire, uTime) {
+export function createFireProposer(mesh, uFire) {
   const geo = mesh.geometry;
   const pos = geo?.attributes?.position;
   if (!pos) return null;
@@ -108,8 +113,9 @@ export function createFireProposer(mesh, uFire, uTime) {
     cdfArr[t] = acc;
   }
   const totalArea = acc;
-  const triAttr = new StorageBufferAttribute(triArr, 3);
-  const cdfAttr = new StorageBufferAttribute(cdfArr, 1);
+  const gpu = new GpuResourceScope('fireProposer');
+  const triAttr = gpu.own(new StorageBufferAttribute(triArr, 3));
+  const cdfAttr = gpu.own(new StorageBufferAttribute(cdfArr, 1));
   const triS = storage(triAttr, 'vec3', nTri * 3);
   const cdfS = storage(cdfAttr, 'float', nTri);
   const uModel = uniform(new THREE.Matrix4());
@@ -152,13 +158,13 @@ export function createFireProposer(mesh, uFire, uTime) {
     });
   });
   const proposer = {
-    node: fn().compute(256, [64]),
+    node: gpu.own(fn().compute(256, [64])),
     tick(frame) {
       uFrame.value = frame;
       mesh.updateWorldMatrix(true, false);
       uModel.value.copy(mesh.matrixWorld);
     },
-    dispose() { proposerSet.delete(proposer); },
+    dispose() { proposerSet.delete(proposer); gpu.dispose(); },
   };
   proposerSet.add(proposer);
   return proposer;
@@ -199,8 +205,8 @@ function sceneFireCustomBuild(ctx, driveProposers = true) {
         const ttlA = max(r1.w.mul(float(1.0).add(h6.sub(0.5).mul(2.0).mul(r7.y))), 0.05);
         A.assign(vec4(e.xyz.add(vec3(h2, h3, h4).sub(0.5).mul(1.1)), 0.001));
         B.assign(vec4(v0, h1));
-        // payload.w 携带提案强度（旺火偏白——present 色温调制预留）
-        P1.assign(vec4(0.0, 0.0, ttlA, e.w));
+        // P1.z = 实际寿命（积分段读）；P1.x = progress（present 读，积分段按年龄回写）
+        P1.assign(vec4(0.0, 0.0, ttlA, 0.0));
       });
     }).Else(() => {
       // —— 积分（风/浮力/阻尼；与 burnSparks 同式）——
@@ -219,7 +225,7 @@ function sceneFireCustomBuild(ctx, driveProposers = true) {
         }).Else(() => {
           A.assign(vec4(posNew, ageNew));
           B.assign(vec4(vel, B.w));
-          P1.assign(vec4(clamp(ageNew, 0.0, 1.0), 0.0, ttlA, P1.w));
+          P1.assign(vec4(clamp(ageNew, 0.0, 1.0), 0.0, ttlA, 0.0));
         });
       });
     });
@@ -232,7 +238,7 @@ function sceneFireCustomBuild(ctx, driveProposers = true) {
 }
 
 // 火舌（大）：贴物体表面的焰体——阴燃时稀疏（rateScale 随 fireSum），不大不小
-// 不糊脸（旧 1.7/0.9 的「整件发光」病根）
+// 不糊脸（1.7/0.9 时整件发光）
 export const SCENE_FIRE = defineParticleType({
   name: 'sceneFire', space: 'world', cap: 2048, kind: 'custom',
   // rate 是 spawn 窗口推进率（真实出生还须提案表非空）；rateScale 由 combustion

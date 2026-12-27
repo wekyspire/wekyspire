@@ -11,7 +11,7 @@ import { playEdgeSurge } from './enemies/fxPieces.js';
 // 逐敌专属起手（Boss 主题化）：defId → async ({ctx, deps, args, unit, player, kinds})。
 // 返回 'generic' = 落回通配模板，其余（含 undefined）= 已消费（攻击拍静默、或
 // 该拍已有别的演出语言——转段剧本/命中 beat）。注册口给 fx/scripts/bosses/
-// 一文件一 Boss（内容归属原则），替代旧的 SKIP_ACT_FX 整体跳过名单。
+// 一文件一 Boss（内容归属原则）。
 const ENEMY_ACT_BEATS = new Map();
 export function registerEnemyAct(defId, fn) { ENEMY_ACT_BEATS.set(defId, fn); }
 
@@ -32,16 +32,20 @@ async function empowerCast(ctx, deps, { unit, light = false, heal = false }) {
 }
 
 export function registerEnemyActScript(registerScript) {
-  registerScript('enemyAct', async ({ ctx, args, cast, particles, shake, camera, renderCamera, unitById, scene, uiScene, releaseBeat }) => {
+  registerScript('enemyAct', async ({ ctx, args, cast, particles, shake, camera, renderCamera, unitById, scene, uiScene, releaseBeat, notify, say }) => {
     const unit = unitById(args?.unit);
     if (!unit || unit._dead) return;
+    // 旧动作在收势时才登记复位。提前跳过蓄力也要交还姿态，不能把半蹲留给下一拍。
+    // 正常完成或提前释放节拍时由各剧本保留自己的收势。
+    ctx.onKill(() => { if (ctx.killed) unit.resetPose?.(); });
     const kinds = args?.kinds ?? [];
-    const deps = { scene, uiScene, particles, cast, shake, camera, renderCamera };
+    const deps = { scene, uiScene, particles, cast, shake, camera, renderCamera, notify, say };
     // Boss 专属起手优先（内容归属：fx/scripts/bosses/ 注册）——attack 拍通常也由
     // Boss beat 自己静默吞掉（起手 = 突进 + 命中主题 beat）
     const custom = ENEMY_ACT_BEATS.get(unit._defId);
     if (custom && await custom({
       ctx, deps, args, unit, player: cast.get('role:player') ?? null, kinds, releaseBeat,
+      targets: (args.targets ?? []).map(id => unitById(id)).filter(u => u && !u._dead),
     }) !== 'generic') return;
     // 攻击族（attack/heavy/execute/fixedAttack，含攻击+buff/debuff 混合拍）：
     // 起手 = 突进，不叠加施法演出

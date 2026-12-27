@@ -1,4 +1,4 @@
-// LayoutEngine：牌桌布局计算（§4.4）。
+// LayoutEngine：牌桌布局计算。
 // 手牌 = 扇形排布：卡沿圆弧做弧长参数化摆放（圆心在手牌下方、切线朝向），
 // 允许相互重叠、下缘允许越出屏幕底线（uiCamera 视野 y ∈ [-65, 35]），
 // 悬浮/瞄准牌提拉出完整牌面并向两侧三环挤开邻牌。
@@ -7,10 +7,8 @@
 //
 // 坐标系（StageManager 约定）：z=0 平面屏幕高 ≈ 100 世界单位，y 向上。
 //
-// 寻址契约不变：对外仍是 updateAnchors(containerKey, Map<uniqueID,{x,y,scale,rotation,z}>)；
-// StageAnimator 通过 getAnchor(uniqueID) 查询静息锚点，不关心锚点由谁算出。
-
-const DEFAULT_GAP = 1.5; // 纵列布局（咏唱槽等）默认间隙
+// 寻址契约：对外是 updateAnchors(containerKey, Map<uniqueID,{x,y,scale,rotation,z}>)；
+// 静息锚点经 getAnchor(uniqueID) 查询，查询方不关心锚点由谁算出。
 
 function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
 
@@ -25,12 +23,11 @@ export const HAND_FAN_MECHANICS = Object.freeze({
 
 export class LayoutEngine {
   constructor() {
-    // containerKey -> 配置（layoutHand 用 minX/maxX/baseY/minStep/maxStep/radius/liftY；
-    // layoutColumn 用 centerX/topY/cardHeight/gap/zBase）
+    // containerKey -> 配置（layoutHand 用 minX/maxX/baseY/minStep/maxStep/radius/liftY）
     this._containers = new Map();
     // uniqueID -> { x, y, scale, rotation, z, containerKey }
     this._anchors = new Map();
-    // 场景级命名锚点（center / deck / restDeck ...）
+    // 场景级命名锚点（deck）
     this._namedAnchors = new Map();
   }
 
@@ -50,7 +47,7 @@ export class LayoutEngine {
 
   getAnchor(uniqueID) { return this._anchors.get(uniqueID) || null; }
 
-  /** 契约接口：外部直接给锚点表（§4.4 签名保留）。 */
+  /** 契约接口：外部直接给锚点表。 */
   updateAnchors(containerKey, anchorsMap) {
     for (const [id, a] of this._anchors) {
       if (a.containerKey === containerKey) this._anchors.delete(id);
@@ -144,27 +141,4 @@ export class LayoutEngine {
     return result;
   }
 
-  /**
-   * 纵列布局：从 topY 向下等距排（咏唱槽等固定侧栏）。
-   * z 用独立低区间（zBase，默认 4 + i*0.5 < 手牌 10+），不与手牌争层级。
-   * 容器配置：{ centerX, topY, cardHeight, gap?, zBase? }
-   */
-  layoutColumn(containerKey, ids) {
-    const c = this._containers.get(containerKey);
-    if (!c) throw new Error(`LayoutEngine: container '${containerKey}' not registered`);
-    const gap = c.gap ?? DEFAULT_GAP;
-    const zBase = c.zBase ?? 4;
-    const result = new Map();
-    ids.forEach((id, i) => {
-      result.set(id, {
-        x: c.centerX,
-        y: c.topY - i * (c.cardHeight + gap),
-        scale: 1,
-        rotation: 0,
-        z: zBase + i * 0.5,
-      });
-    });
-    this.updateAnchors(containerKey, result);
-    return result;
-  }
 }

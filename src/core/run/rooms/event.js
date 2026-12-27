@@ -17,9 +17,13 @@
 // 占位说明：事件美术只是"取图用的 key"，真素材丢 `src/assets/images/events/<key>.webp` 自动顶替。
 import { allEvents, hasEvent, getEventDefinition } from '../../events/registry.js';
 import { createRunContext } from '../runContext.js';
+import { fixedEventOfKind } from '../towerLayout.js';
+import { roomOf } from '../runFlow.js';
+import { weightedPick } from '../../state/rng.js';
 
-/** 该事件是否允许在当前 run 出现（模式门禁 + 内容自定义前提）。 */
-export function eventEligible(run, def) {
+/** 该事件是否允许在当前 run 出现（模式门禁 + 内容自定义前提；固定事件不进池）。 */
+function eventEligible(run, def) {
+  if (def.fixed) return false;
   const mode = def.mode ?? 'both';
   if (mode === 'story' && !run.storyMode) return false;
   if (mode === 'endless' && run.storyMode) return false;
@@ -27,28 +31,31 @@ export function eventEligible(run, def) {
 }
 
 /** 当前可用事件池（按注册序；权重在抽取时用）。 */
-export const eventPool = (run) => allEvents().filter(def => eventEligible(run, def));
+const eventPool = (run) => allEvents().filter(def => eventEligible(run, def));
 
 // 缓存命中才复用；内容被删/改名（本地开发）时退回重抽，不让旧 id 把房间打死
 const findScript = (id) => (id && hasEvent(id) ? getEventDefinition(id) : null);
 
 /**
- * 抽到的事件（确定性 + 缓存）：首次取时在可用池里按 weight 抽一个并存进 `run.roomData.eventId`，
+ * 抽到的事件（确定性 + 缓存）：固定事件层（challenge/market/myth）按 kind 表直取；
+ * 普通 event 层首次取时在可用池里按 weight 抽一个并存进 `run.roomData.eventId`，
  * 同一次遇到再取永远同一件（重绘/重进房不重抽、不再消耗 rng）。
  */
 export function eventScriptOf(run) {
   if (run.currentRoom !== 'event') throw new Error('当前不在事件房');
   const cached = findScript(run.roomData?.eventId);
   if (cached) return cached;
+  const kind = roomOf(run, run.floor);
+  const fixed = fixedEventOfKind(kind, run);
+  if (fixed) {
+    if (!hasEvent(fixed)) throw new Error(`固定事件未注册：${fixed}（kind=${kind}）`);
+    run.roomData = { ...(run.roomData ?? {}), eventId: fixed };
+    return getEventDefinition(fixed);
+  }
   const pool = eventPool(run);
   if (!pool.length) throw new Error('没有可用的事件（事件池为空或全被 requires/模式挡掉）');
-  const total = pool.reduce((s, d) => s + Math.max(0, d.weight ?? 1), 0);
-  let roll = run.rng.next() * total;
-  let script = pool[pool.length - 1];
-  for (const d of pool) {
-    roll -= Math.max(0, d.weight ?? 1);
-    if (roll < 0) { script = d; break; }
-  }
+  const picked = weightedPick(pool.map(d => [d, Math.max(0, d.weight ?? 1)]), run.rng);
+  const script = picked ? picked[0] : pool[pool.length - 1];
   run.roomData = { ...(run.roomData ?? {}), eventId: script.id };
   return script;
 }
@@ -63,33 +70,45 @@ export function eventView(run, ctx = null) {
   const s = eventScriptOf(run);
   const c = ctx ?? createRunContext(run);
   return {
-    id: s.id, name: s.name, art: s.art,
+    id: s.id, name: s.name, art: s.art, prompt: s.prompt,
     pages: pagesOf(s, run, c),
     choices: (s.choices?.(run, c) ?? []).map(ch => ({ ...ch })),
   };
 }
 
 /**
- * 落实玩家的选择（**只允许一次**）：施加效果（内容自己做，写进 `ctx`）+ 返回结果页与效果流水。
- * 逻辑全在 core，Shell 只负责把选项摆出来、把人选的那个交回来、把结果页播出去。
+ * 落实玩家的选择（**只允许一次**）：施加效果（内容自己做，写进 `ctx`）+ 返回结果页、
+ * 效果流水与结局出口。逻辑全在 core，Shell 只负责把选项摆出来、把人选的那个交回来、
+ * 把结果页播出去。
+ * outcome（挑战开战/购物换房）只**挂起**进 `run.roomData.pendingOutcome`——事件过场
+ * 播完（Shell 调 completeRoom）才由阶段机执行，保证结果页先播、战斗/商店后接。
  */
 export function resolveEvent(run, choiceId, ctx = null) {
   const s = eventScriptOf(run);
   if (run.roomData?.eventResolved) throw new Error('这一房的事件已经结算过了');
   const c = ctx ?? createRunContext(run);
+  // 调试、直播和无头入口都要遵守按钮禁用条件。检验先于落账。
+  const pick = s.choices(run, c).find(ch => ch.id === choiceId);
+  if (!pick || pick.disabled) throw new Error(`事件「${s.name}」当前不能选「${choiceId}」`);
   const mark = c.log.length;                       // 只回收**本次**施加的效果
   const out = s.resolve?.(run, choiceId, c) ?? {};
-  run.roomData = { ...(run.roomData ?? {}), eventResolved: choiceId };
+  run.roomData = {
+    ...(run.roomData ?? {}),
+    eventResolved: choiceId,
+    ...(out.outcome ? { pendingOutcome: out.outcome } : {}),
+  };
   return {
     eventId: s.id,
     name: s.name,
     pages: (out.pages ?? []).map(p => ({ ...p })),
     effects: c.log.slice(mark),
+    outcome: out.outcome ?? null,   // 结局出口（切战斗/换房）：headless 回执用，Shell 由 pendingOutcome 消费
   };
 }
 
-/** 该事件的默认选项（无头驱动/兜底用：不选就是第一个）。 */
-export const defaultEventChoice = (run) => eventView(run).choices[0]?.id ?? null;
+/** 无头默认与演出兜底只走可用选项，不替玩家结算旅程。 */
+export const defaultEventChoice = run =>
+  eventView(run).choices.find(ch => !ch.disabled && !ch.endsRun)?.id ?? null;
 
 /**
  * 无头入口（RunDriver / 试玩引擎 / 测试）：抽事件 + 用默认选项结算。

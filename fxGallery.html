@@ -54,6 +54,13 @@
       #fx-side .row { margin: 3px 0; }
       #fx-side .hint { color: #78879c; font-size: 11px; margin: 2px 0 6px; }
       #fx-side .enemy-picks input { max-width: 40px; }
+      #fx-motion { margin: 8px 0; padding: 7px; border: 1px solid #394657; background: #0f1824; }
+      #fx-motion summary { color: #badcfb; cursor: pointer; }
+      #fx-side #motion-clip, #fx-side #motion-head { width: 100%; max-width: none; box-sizing: border-box; margin: 6px 0 0; }
+      #motion-head { accent-color: #e2b679; }
+      #fx-motion .btnrow { display: flex; align-items: center; flex-wrap: wrap; margin-top: 3px; }
+      #fx-motion #motion-time { margin-left: auto; color: #e2b679; font-size: 11px; }
+      #fx-side #motion-marks button { color: #9ac6eb; font-size: 11px; }
       #fx-status {
         position: fixed; top: 8px; right: 12px; font: 12px/1.6 monospace; color: #9ab5cc;
         text-shadow: 0 1px 3px rgba(0,0,0,0.9); pointer-events: none; text-align: right;
@@ -73,6 +80,23 @@
         <select id="fx-enemy"></select>
         <button id="fx-reset" style="display:inline-block;width:auto">重置单位</button>
       </div>
+      <details id="fx-motion" open>
+        <summary>第一章 · 逐帧查看动作</summary>
+        <select id="motion-clip" aria-label="动作"></select>
+        <div class="btnrow">
+          <button id="motion-play">播放</button><button id="motion-stop">复位</button>
+          <select id="motion-speed" aria-label="动作速度">
+            <option value="0.25">¼ 速</option><option value="0.5" selected>½ 速</option><option value="1">原速</option>
+          </select>
+          <output id="motion-time" for="motion-head"></output>
+        </div>
+        <input id="motion-head" type="range" aria-label="动作时间（毫秒）" min="0" max="1" step="1" value="0">
+        <div class="btnrow">
+          <button id="motion-prev" title="后退 1/60 秒">上一帧</button><button id="motion-next" title="前进 1/60 秒">下一帧</button>
+          <button id="motion-copy">复制此帧链接</button>
+        </div>
+        <div class="btnrow" id="motion-marks"></div>
+      </details>
       <div class="row"><span id="fx-vstats"></span>
         <label style="margin-left:8px"><input type="checkbox" id="fx-only-fail">只看不通过</label>
       </div>
@@ -89,7 +113,7 @@
       <h2>主题战生成器</h2>
       <div class="hint">多选编成 → 生成调试存档 → 跳真实战斗（saveForge 链路）</div>
       <div id="fx-forge-picks" class="enemy-picks"></div>
-      <div class="row">层数 <input id="fx-forge-floor" type="number" value="3" min="1" max="43" style="width:48px">
+      <div class="row">层数 <input id="fx-forge-floor" type="number" value="3" min="1" max="65" style="width:48px">
         HP <input id="fx-forge-hp" type="number" value="65" min="1" style="width:52px"></div>
       <button id="fx-forge-go">生成并开战</button>
     </div>

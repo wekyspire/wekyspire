@@ -1,4 +1,4 @@
-// 进阶事件面板（模态）：四维度突破 + 跳过（种子包删除后只剩这一条路径）。
+// 进阶事件面板（模态）：灵脉维度突破 + 跳过。
 
 import { DIM_META } from './shared.js';
 
@@ -12,9 +12,9 @@ export function buildAscensionPanel(snap) {
   w.push({
     kind: 'tiles', idPrefix: 'dim', tileHeight: 104, gapY: 14,
     items: (snap.dims ?? []).map((d) => {
-      const meta = DIM_META[d.id] ?? { label: d.id, glyph: '?', color: '#8a93b2' };
+      const meta = DIM_META[d.id] ?? { label: d.id, color: '#8a93b2' };
       return {
-        id: d.id, name: meta.label, desc: `等级 ${d.level}`, // 不拼 glyph（与 label 首字同形，见 runCutsceneFlows 同步修）
+        id: d.id, name: meta.label, desc: `等级 ${d.level}`,
         action: { action: 'chooseAscensionDimension', dimension: d.id },
       };
     }),

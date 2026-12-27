@@ -2,7 +2,7 @@
 // 原点=墙面挂点（z=0 贴墙，+z 朝室内，同 wallTorch 约定）；band=mid；全高约 4。
 // 结构=壁座板 + 三角托臂 + 交替链环 + 四棱锥顶铁笼（四角柱/上下框/笼底板）。
 // 罩内暖光=unlit 暖白薄片两片十字交叉（任何角度可读）；笼内立烛 + 小焰（火之实证）。
-// 布光职责：tags 声明 lightSource/fire——不私设 PointLight（CATALOG §6）。
+// 布光职责：tags 声明 lightSource/fire——不私设 PointLight。
 // 变体走 build(opts)：吊链长/燃灭。
 
 import * as THREE from 'three';

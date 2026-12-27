@@ -1,12 +1,11 @@
-// 第一章 Boss 两段 BGM 状态机（2026-10-13）：单条素材按段落边界运行期切片 +
+// 第一章 Boss 两段 BGM 状态机：单条素材按段落边界运行期切片 +
 // 循环段「等功率接缝」烘焙（尾头交叠——in-out 混响式衔接，不硬切）。
 //   入场(0→introEnd) → 一阶段循环(introEnd→p1End) →[进二阶段]→ 桥段(p1End→bridgeEnd)
 //   → 二阶段循环(bridgeEnd→p2LoopEnd)
 // 桥段以鼓点起拍：进二阶段 = 当前循环快淡出 + 桥段即刻满音量进（鼓点压场）；
 // 桥段→二阶段为预排无缝续接（同入场→一阶段）。
-// 边界是实测默认值（RMS/瞬态分析），bossMusic.html 试听可调后回填这里。
-// 测试页：bossMusic.html（dev only）；游戏接线待试听验收后另做
-// （战斗起播 / bosses/*P2 剧本 toPhase2 / 终局收束）。
+// 边界是实测默认值（RMS/瞬态分析），试听手调后回填这里。
+// 游戏接线待试听验收后另做（战斗起播 / bosses/*P2 剧本 toPhase2 / 终局收束）。
 import bossUrl from '../assets/sounds/boss-ch1.mp3';
 
 /** 段落边界（秒）——手调后回填。口径：切点放在事件**前面**的安静/稀疏区，让鼓点完整落在下一段。 */
@@ -89,7 +88,7 @@ function playBuffer(g, buffer, { when = 0, loop = false, gain = 1 } = {}) {
   return { src, gain: g2, startAt };
 }
 
-/** 加载/重建（幂等）。dest = 目标节点（测试页 destination，游戏接线给音乐总线）。 */
+/** 加载/重建（幂等）。dest = 目标节点（游戏接线给音乐总线）。 */
 export async function loadBossMusic(audioCtx, dest, { segments = null, url = bossUrl } = {}) {
   ctx = audioCtx;
   if (segments) seg = { ...seg, ...segments };
@@ -161,7 +160,7 @@ export function bossMusicStop({ fadeOut = 1.5 } = {}) {
   st = { segment: 'stopping', startedAt: now, loops: 0 };
 }
 
-/** 音量（测试页滑条/游戏总线口径）。 */
+/** 音量（游戏总线口径）。 */
 export function bossMusicSetVolume(v, ramp = 0.1) {
   if (!master || !ctx) return;
   master.gain.setTargetAtTime(v, ctx.currentTime, ramp);
@@ -181,8 +180,8 @@ export function bossMusicState() {
   return { segment: key, pos: elapsed % buf.duration, loops: Math.floor(elapsed / buf.duration), segDur: buf.duration };
 }
 
-/** 当前边界表（页面读显/回填核对）。 */
+/** 当前边界表（回填核对用）。 */
 export function bossMusicSegments() { return { ...seg }; }
 
-/** 原始解码 buffer（页面画波形用）。 */
+/** 原始解码 buffer（画波形用）。 */
 export function bossMusicSourceBuffer() { return decoded; }

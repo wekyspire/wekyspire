@@ -1,6 +1,6 @@
 // 章2 小怪演出内容注册（南孚宫，ENEMY_FX.md 章2 总表——一次一个动作）：
 // 逐敌登记 act 起手拍（enemyAct）；命中主题/死亡覆写随所属敌人的迭代一并做。
-// 已落：妖蝶振翅鳞粉（洗虚无拍）。bigSlime 沿用章1 史莱姆族语言（在
+// 现有：妖蝶振翅鳞粉（洗虚无拍）。bigSlime 沿用章1 史莱姆族语言（在
 // chapter1.js 的族循环里接线，同一物种同一语言）。
 import { registerEnemyAct } from '../enemyAct.js';
 import { scaleDust, arriveDust, unitH } from './fxPieces.js';
@@ -14,7 +14,7 @@ const NYMPH_DUST = {
   mother: { color: [0.38, 0.30, 0.58], hot: [0.863, 0.776, 1.0], sizeK: 1.4, ms: 760 },
 };
 
-// 妖蝶·振翅鳞粉（nymph 系洗虚无拍，章2 迭代#1）：悬停扑翼加速 → 双翅合拍
+// 妖蝶·振翅鳞粉（nymph 系洗虚无拍）：悬停扑翼加速 → 双翅合拍
 // （急收-弹开；粉在对拍气流里离体——粗鳞是翅缘甩脱的实物）→ 鳞粉锋飘向玩家
 // （scaleDust：瓣团前缘 + 斑驳粉体 + 鳞闪）→ 抵达拍粉晕一蓬闪灭（虚无上身）。
 function scaleDustPuff(pal) {

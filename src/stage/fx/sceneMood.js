@@ -63,7 +63,7 @@ function _recompute(now) {
  *   （「先闪后暖」这类两段式用） }
  */
 export function push(id, values = {}, opts = {}) {
-  const now = (typeof performance !== 'undefined') ? performance.now() : 0;
+  const now = performance.now();
   const prev = _mods.get(id);
   _mods.set(id, {
     values: { ...values },
@@ -73,26 +73,14 @@ export function push(id, values = {}, opts = {}) {
   });
 }
 
-/** pop 一路 modifier（target 即刻回退，画面按当前速率缓回）。 */
-export function pop(id) { return _mods.delete(id); }
-
-/** 基线（房间/舞台档位）：战斗进出场换基调用。 */
-export function setBase(partial) { Object.assign(_base, partial); }
-
-/** 全清（舞台 dispose——modifier 不许漏给下一舞台）。 */
-export function resetMood() { _mods.clear(); Object.assign(_base, { warmth: 0, dim: 0, exposure: 1, camX: 0, camY: 0, camZ: 0, fovAdd: 0 }); }
-
-/** 当前值只读快照（调试/断言用）。 */
-export function currentMood() { return { ..._cur }; }
-
 /**
  * 每帧推进（StageManager tick 在 cameraDirector.commit 之前调）：向 target 指数
  * 趋近 + 把结果写到 grade uniform 与相机偏移通道。
  * @param {number} dt 秒
- * @param {object} director 相机导演（可缺——node 侧/无舞台时只推 grade）
+ * @param {object} director 相机导演（offset/FOV 偏移通道的写入方）
  */
-export function tickSceneMood(dt, director = null) {
-  const now = (typeof performance !== 'undefined') ? performance.now() : 0;
+export function tickSceneMood(dt, director) {
+  const now = performance.now();
   const speed = _recompute(now);
   const k = 1 - Math.exp(-(speed || 4.2) * Math.max(dt, 0));
   for (const key of Object.keys(_cur)) _cur[key] += (_tgt[key] - _cur[key]) * k;
@@ -100,8 +88,6 @@ export function tickSceneMood(dt, director = null) {
   const gain = Math.max(0, _cur.exposure) * (1 - _cur.dim);
   const w = _cur.warmth;
   uSceneGrade.value.set(gain * (1 + w * 0.16), gain * (1 + Math.abs(w) * 0.015), gain * (1 - w * 0.16));
-  if (director) {
-    director.setOffset('sceneMood', _cur.camX, _cur.camY, _cur.camZ);
-    director.setFovOffset?.('sceneMood', _cur.fovAdd);
-  }
+  director.setOffset('sceneMood', _cur.camX, _cur.camY, _cur.camZ);
+  director.setFovOffset('sceneMood', _cur.fovAdd);
 }

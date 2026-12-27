@@ -1,6 +1,6 @@
 // 图源缓存核心：URL → HTMLImageElement 的「未命中即异步加载、先返 null」语义，
 // 与「订阅加载完成 addOnLoad / 全部在途落定 whenIdle」的舞台补挂协议。
-// UnitArtCache 与 CardArtCache 原为逐行重合的双份实现，抽取为公共基类；
+// UnitArtCache 与 CardArtCache 共用这个基类；
 // warm() 供全量预载（assetManifest）把「已解码完成的图」直接注入缓存——
 // 舞台首拍 get() 同步命中，无占位色块→补挂的闪变。
 
@@ -76,12 +76,6 @@ export class ArtImageCache {
   }
 
   _load(url) {
-    // 无 Image 全局（node / headless 冒烟）：标失败即止，不抛——调用方按"未就绪"处理
-    // （原来直接 new Image() 会在无浏览器环境抛 ReferenceError，把整个舞台带崩）
-    if (typeof Image === 'undefined') {
-      this._cache.set(url, 'error');
-      return;
-    }
     this._cache.set(url, 'loading');
     this._pending.add(url);
     const img = new Image();

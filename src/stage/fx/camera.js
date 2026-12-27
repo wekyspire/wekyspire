@@ -1,7 +1,8 @@
-// 相机导演（fx 架构脊柱之三）：
+// 相机导演（fx 架构核心件之三）：
 // 四件事——命名机位库、flyTo 运镜、override 栈、**叠加偏移通道**。
 //   pose 库：registerPose('bossIntro', { position, lookAt })，内容一律住 fx/scripts/
-//   （Boss 专属机位跟 Boss 剧本同文件；通用机位住 scripts/cameras/）——本类只持栈与原语。
+//   （Boss 专属机位跟 Boss 剧本同文件，随 pushOverride 的 controller.poses 登记）——
+//   本类只持栈与原语。
 //   flyTo：补间**权威取景**（_pose.position / _lookAt / fov），不直接写相机。
 //   override 栈：常规战斗逻辑栈底，Boss 战 push 自己的控制器，cutscene push 全手动，
 //   pop 即还原——嵌套覆写（cutscene 打断 Boss 演出）自动正确。控制器 =
@@ -320,5 +321,3 @@ export function viewHeightOf(pose) {
     pose.position.z - pose.lookAt.z);
   return 2 * Math.tan(THREE.MathUtils.degToRad((pose.fov ?? 24) / 2)) * d;
 }
-
-export function createCameraDirector(stageManager) { return new CameraDirector(stageManager); }

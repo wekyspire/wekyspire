@@ -3,7 +3,7 @@
 // 与经典 AnimationSequencer（core/anim/sequencer.js）的分工：
 //   · **经典 sequencer = 后端单向数据流**：bridge 把战斗指令（wire 描述符）排进它、
 //     舞台演出完在总线上回执。它保持最小形态（tags/waitTags/durationMs/start/meta/wire），
-//     不加任何前端词汇——那个形态在无数卡牌动画改进与效果修正中被验证，不许污染。
+//     不加任何前端词汇，不许污染。
 //   · **本类 = 前端微演出编排**：由前端逻辑 enqueueInstruction（房间/幕间/塔楼/问句呈现/
 //     流程指令壳），词汇面向前端舒适：onEnd（apply-point 'end' 完成钩子）、owner +
 //     cancelByOwner（切幕强杀/属主清理）、tagAll:false（退出 'all'——流程指令内部还要
@@ -89,7 +89,7 @@ export class DedicatedSequencer {
     }
     this._instructions = this._instructions.filter(i => i.status !== 'finished');
     // apply-point 'end' 载荷落地：不区分完成原因（回执/保险丝/manual）——保险丝强杀时
-    // 载荷照样应用，正是它取代「杀指令不清状态」型兜底保险丝的理由
+    // 载荷照样应用
     if (typeof instr.onEnd === 'function') {
       try {
         instr.onEnd({ reason, result, meta: instr.meta });
@@ -135,7 +135,7 @@ export class DedicatedSequencer {
   }
 
   /**
-   * 空闲沿订阅（P4a notify 门控的时钟）：忙→空的每一次翻沿触发一次回调。
+   * 空闲沿订阅（notify 门控的时钟）：忙→空的每一次翻沿触发一次回调。
    * **稳定空闲语义**：翻沿后延迟一个微任务再触发、触发前重查非空即自灭——
    * `finish → 同步接续入队`的接力窗口（如吞噬金币 holdBeat 收尾 → flight 入队，
    * 两条语句间队列瞬时真空）不当场误判为空闲。cancelAll（换台瞬落）同样翻沿。

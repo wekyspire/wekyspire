@@ -6,7 +6,7 @@
 // 候选件形态（**无底板**——立绘 + 名字 + 描述直接摆在背板上，
 // 点击盒是隐形面）：上半是 `assets/relics/<遗物名>` 的立绘，下方依次是稀有度徽标、
 // 稀有度色的名字与灰字描述（三者统一**左对齐**）。素材未落盘的遗物自动退化为纯文字卡。
-// hover/选中的反馈 = 整件轻微放大 + 立绘提亮（不再画 rect 背景）。
+// hover/选中的反馈 = 整件轻微放大 + 立绘提亮。
 //
 // hover 出遗物 tooltip（`{ type:'relic' }`，与面板里的遗物条目同一套浮层）。
 
@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { TextBlockObject } from './TextBlockObject.js';
 import { ScrollPickerObject } from './ScrollPickerObject.js';
 import { sharedRelicArtCache } from '../art/relicArt.js';
+import { releaseGpuResource } from '../gpuResources.js';
 
 /** 稀有度色（遗物 UI 的唯一来源）：C 灰蓝 / B 青 / A 紫 / S 金。 */
 export const RARITY_COLORS = Object.freeze({
@@ -49,7 +50,7 @@ class RelicTile extends THREE.Group {
     this._art.position.set(0, artY, 0.04);
     this._art.visible = false;
     this.add(this._art);
-    // 左上角稀有度徽标 + 名字 + 描述：三者同一左缘（对齐修正）
+    // 左上角稀有度徽标 + 名字 + 描述：三者同一左缘
     const badge = new TextBlockObject({ bakeText, fontPx: 22, tint: col });
     badge.setText(`[${relic.rarity ?? 'C'}]`);
     badge.placeLeftTop(TEXT_X, TILE.h / 2 - 1.0);
@@ -96,10 +97,10 @@ class RelicTile extends THREE.Group {
     this._unsub = null;
     this.traverse((o) => {
       if (!o.isMesh) return;
-      o.geometry?.dispose?.();
+      releaseGpuResource(o.geometry);
       // ⚠ 不 dispose material.map：立绘图取自 sharedRelicArtCache（进程级共享纹理，
       // 关掉一次界面就释放会把别的舞台/下次打开全打成黑块）。
-      o.material?.dispose?.();
+      releaseGpuResource(o.material);
     });
   }
 }
@@ -107,7 +108,6 @@ class RelicTile extends THREE.Group {
 export class RelicScrollPickerObject extends ScrollPickerObject {
   /**
    * @param {object} options
-   *   bakeText / bakeButton: 文本与按钮烘焙
    *   bus: 事件总线（遗物 tooltip 出口）
    *   onConfirm(selectedRelicIds) / onCancel(): 宿主回调
    */

@@ -15,19 +15,14 @@ import { getEffectDefinition } from '../effects/registry.js';
 import { getRelicDefinition } from '../relics/registry.js';
 import { draftRelic } from '../relics/draft.js';
 import { BODY_STARTER_DECK } from '../content/bodySkills.js';
-import { refreshRunModifiers, grantRelic, equipRelic, unequipRelic } from '../run/prep.js';
-import { promoteCard, gatedPromotionTargets } from '../run/promotion.js';
+import { refreshRunModifiers, grantRelic, removeRelic, equipRelic, unequipRelic } from '../run/prep.js';
+import { promoteOrThrow, gatedPromotionTargets } from '../run/promotion.js';
 import { LEINO_DIMENSIONS } from '../run/ascension.js';
-import { generateEncounter } from '../run/runFlow.js';
+import { ensureEncounter, enterRoomEffects } from '../run/runFlow.js';
 import { spawnRewards, chooseRewardPack, availablePacks } from '../run/rewards.js';
-import { ensureShopStock } from '../run/rooms/shop.js';
-import { ensureGurpasStock } from '../run/rooms/gurpas.js';
-import { enterSlotRoom } from '../run/rooms/slotMachine.js';
-import { bankOnVisit } from '../run/rooms/bank.js';
 
-// 走 baseStats + 重算的「上限类」字段 → 该字段在 baseStats 里的键名
+// 走 baseStats + 重算的「上限类」字段 → 该字段在 baseStats 里的键名（maxHp 走上方特例）
 const BASE_STAT_FIELDS = Object.freeze({
-  maxHp: 'maxHp',
   maxMana: 'maxMana',
   maxActionPoints: 'maxActionPoints',
   maxHandSize: 'maxHandSize',
@@ -91,18 +86,18 @@ export function removeCard(run, uniqueID) {
   const i = deck.findIndex(rt => rt.uniqueID === uniqueID);
   if (i < 0) throw new Error(`调试：牌组中没有这张卡（${uniqueID}）`);
   const [rt] = deck.splice(i, 1);
-  return `移除卡牌「${getSkillDefinition(rt.defId)?.name ?? rt.defId}」`;
+  return `移除卡牌「${getSkillDefinition(rt.defId).name}」`;
 }
 
-/** 升级一张卡（走正式晋升：等阶门禁 + 分叉目标，与营地/训练同一函数）。 */
+/** 升级一张卡（走正式晋升：等阶门禁 + 分叉目标，与营地/训练同一函数）。
+ * 未指定分叉目标时取第一个可用目标（不消耗 run.rng，调试操作保持确定）。 */
 export function promoteCardAt(run, uniqueID, targetId = null) {
   const before = run.player.deck.find(rt => rt.uniqueID === uniqueID);
   if (!before) throw new Error(`调试：牌组中没有这张卡（${uniqueID}）`);
-  const fromName = getSkillDefinition(before.defId)?.name ?? before.defId;
+  const fromName = getSkillDefinition(before.defId).name;
   const target = targetId ?? gatedPromotionTargets(run, getSkillDefinition(before.defId))[0] ?? null;
-  const out = promoteCard(run, uniqueID, target);
-  if (!out) throw new Error(`「${fromName}」暂无可用晋升目标`);
-  return `升级：${fromName} → ${getSkillDefinition(out.defId)?.name ?? out.defId}`;
+  const out = promoteOrThrow(run, uniqueID, target);
+  return `升级：${fromName} → ${getSkillDefinition(out.defId).name}`;
 }
 
 /** 牌组重置为初始卡组（默认起始卡组 = 体修基础包）。 */
@@ -117,14 +112,9 @@ export function grantRelicById(run, relicId) {
   return `获得遗物「${relicId}」`;
 }
 
-/** 移除一件遗物（背包 + 装备表 + 次数表全清，随后重算修正）。 */
+/** 移除一件遗物（走 removeRelic：背包、装备表、次数表全清，重算修正）。 */
 export function removeRelicById(run, relicId) {
-  const p = run.player;
-  if (!p.relics.includes(relicId)) throw new Error(`调试：背包中没有遗物 ${relicId}`);
-  p.relics = p.relics.filter(id => id !== relicId);
-  p.equippedRelics = p.equippedRelics.filter(id => id !== relicId);
-  delete run.relicUses[relicId];
-  refreshRunModifiers(run);
+  removeRelic(run, relicId);
   return `移除遗物「${relicId}」`;
 }
 
@@ -153,7 +143,7 @@ export function setInvulnerable(run, on) {
 export function clearDebuffs(run) {
   const p = run.player;
   const before = p.effects.length;
-  p.clearEffects(e => getEffectDefinition(e.effectId)?.type === 'debuff');
+  p.clearEffects(e => getEffectDefinition(e.effectId).type === 'debuff');
   return `清除负面效果 ${before - p.effects.length} 项`;
 }
 
@@ -176,22 +166,18 @@ export function setFloor(run, floor) {
   run.rewards = null;
   run.gameStage = 'prep';
   run.result = null;
-  run.encounter = generateEncounter(run);
+  ensureEncounter(run);   // 战斗类层才有遭遇（房间类层 encounter = null）
   return `落到第 ${n} 层（战前准备）`;
 }
 
 /**
- * 进入指定奖励房（把 run 摆成"刚进房"）：房型初始化与 completeRewards 同口径
- * （商店层掷货架 / 老虎机层记一次到访 / 古尔帕斯掷货架）。房内演出由 Shell 门面派发。
+ * 进入指定房间（把 run 摆成"刚进房"）：与 enterRoomFromPrep 的进房副作用同口径
+ * （商店房三机同房 / 古尔帕斯掷货架）。房内演出由 Shell 门面派发。
  */
 export function enterRoom(run, roomId) {
-  run.currentRoom = roomId;
   run.roomData = null;
-  run.gameStage = 'room';
   run.rewards = null;
-  ensureShopStock(run);                                   // 售货机与房间并存（商店层）
-  if (roomId === 'slot') { enterSlotRoom(run); bankOnVisit(run); } // 免费抽赠送 + 见银行机一次（递减超额取款黑名单）
-  if (roomId === 'gurpas') ensureGurpasStock(run);
+  enterRoomEffects(run, roomId);
   return `进入房间：${roomId}`;
 }
 
@@ -233,5 +219,5 @@ export function grantRandomRelic(run, rarity = null) {
   if (!id) return '随机遗物：池空（无兜底件）';
   grantRelic(run, id);
   const def = getRelicDefinition(id);
-  return `获得随机遗物「${def?.name ?? id}」（${def?.rarity ?? '?'}）`;
+  return `获得随机遗物「${def.name}」（${def.rarity ?? '?'}）`;
 }

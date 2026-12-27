@@ -1,6 +1,6 @@
 // 自动售货机（休息房：瑞米售货机 / 商店房）：两层货架的玻璃门立柜 + 右侧操作列 + 底部出货口。
 // 原点=底面中心（y=0 落地），宽 3.6 / 深 1.9 / 高约 6.8。
-// ⚠ **宽度是硬指标**（两件物品曾挤在一起过窄）：货架区要装下两层 ×
+// ⚠ **宽度是硬指标**（窄了两件物品会挤在一起）：货架区要装下两层 ×
 // 每层两件、且两件之间留出可读的货道缝——所以柜体做成「矮胖柜台机」而不是瘦高立柜。
 //
 // 造型意图：**两层货架、每层最多摆 2 件、正面一块玻璃门**。
@@ -20,27 +20,27 @@
 //   ⚠ 不得进静态合批（配方 guaranteed 条目加 `live: true`）。
 //
 // 布光职责：同老虎机/银行机——自带 unlit 发光面（柜内背板/灯带/按钮） + `lamp` 标签
-// （配方层出无火焰点光池：货柜的暖白光池落在门前）。
+// （配方层出无火焰点光池：货柜的淡蓝光池落在门前）。
 
 import * as THREE from 'three';
 import { P, K, shade, mergeStatic } from '../kit/index.js';
 
 const BAY = { t: 0.14 };   // 货架区开口的内退（背板离前脸）
+const GLOW = 0x9cc8ec;     // 主题色：淡蓝（柜内灯色/灯带/顶灯牌/display 共用一台机的灯语）
 
 export default {
   id: 'vendingMachine',
   place: 'prop',
   mount: 'floor',
   tags: ['machine', 'metal', 'container', 'glass', 'lamp', 'interactive'],
-  // 灯池：**暖白**（柜内灯管/灯带的口径，不是赌具的暖金也不是银行机的冷青）。
+  // 灯池：**淡蓝**（售货机主题色，不是暖白/灰）。
   // gain 压到 ~0.05：灯池被 composeRoom 推到门前（LAMP_FRONT_PUSH），太近会把机壳照爆。
-  // 灯池再收一档（0.12→0.07）：柜面大面积是玻璃，池子贴太近会在玻璃上打出白色高光斑，
-  // 把柜内的货全糊掉（"一排看不到两个物品"的真凶之一）
-  // 二次：单池落在**货架中段**，怼脸时光心正对敞开的柜门 → 柜内背板被照爆
+  // 柜面大面积是玻璃，池子贴太近还会在玻璃上打出白色高光斑，把柜内的货全糊掉。
+  // 灯池不能落在**货架中段**：怼脸时光心正对敞开的柜门 → 柜内背板被照爆
   // （一团白光把两排货糊掉）。灯池只留**柜脚一段**（地面上"这台亮着"），柜内亮度全交给
-  // unlit 背板与商品卡自己（怼脸时高位的池子也会在货架上方糊出一团白光，用户报"中间一团亮"）。
+  // unlit 背板与商品卡自己（怼脸时高位的池子也会在货架上方糊出一团白光）。
   lampGain: 0.05,
-  lampColor: shade(P.wax, -0.04),
+  lampColor: 0x9cc8ec,
   lampBands: [
     { h: 0.1, gain: 0.9 },    // 低位：柜脚/出货口一带（地面光池 + 机器的"落地感"）
   ],
@@ -55,7 +55,7 @@ export default {
     const iron = shade(P.iron, -0.06);
     const ironDark = shade(P.iron, -0.3);
     const steel = shade(P.silver, -0.18);
-    const lighting = shade(P.wax, -0.1);      // 柜内灯色（暖白）
+    const lighting = GLOW;                     // 柜内灯色（淡蓝主题色）
 
     // ================= 底座 + 踢脚 =================
     g.add(K.put(K.box({ color: ironDark, size: [W + 0.3, plinthH, D + 0.24], family: 'metal' }),
@@ -172,7 +172,7 @@ export default {
     for (let row = 0; row < 3; row++) {
       for (let col = 0; col < 3; col++) {
         g.add(K.put(K.cyl({
-          color: shade(P.wax, -0.25), r: 0.1, h: 0.08, seg: 6, family: 'unlit',
+          color: shade(GLOW, -0.2), r: 0.1, h: 0.08, seg: 6, family: 'unlit',
         }), colCx - 0.2 + col * 0.2, colTop - 1.1 - row * 0.3, D / 2 + 0.04));
       }
     }
@@ -216,8 +216,8 @@ export default {
     g.add(K.put(K.box({ color: ironDark, size: [W + 0.14, 0.14, D + 0.1], family: 'metal' }),
       0, cabTop + 0.07, 0));
 
-    // ================= 静态子件合并（预算回本；同老虎机口径）=================
-    // 壳体/横梁/立柱/层板/托盘/操作列/顶牌…相对机身完全不动，此前是几十个独立 mesh。
+    // ================= 静态子件合并（预算；同老虎机口径）=================
+    // 壳体/横梁/立柱/层板/托盘/操作列/顶牌…相对机身完全不动，不合并的话是几十个独立 mesh。
     // 后处理：把"不在 parts 里"的散件按材质族合并（世界变换烘进顶点）。
     let pickBody = null;
     {

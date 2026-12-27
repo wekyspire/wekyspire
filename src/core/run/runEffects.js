@@ -106,11 +106,11 @@ export function gainCard(ctx, defId, { source = '' } = {}) {
  * @param targetId 分叉目标（缺省且多分叉时按 run.rng 随机取一条，同 promoteCard）
  * @returns 晋升后的 runtime；无可用目标（内容缺省/被等阶门禁挡下）返回 null，内容自行叙述
  */
-export function upgradeCard(ctx, uniqueID, targetId = null, { source = '' } = {}) {
+export function upgradeCard(ctx, uniqueID, targetId = null, { source = '', myth = false } = {}) {
   const rt = ctx.run.player.deck.find(s => s.uniqueID === uniqueID);
   if (!rt) throw new Error(`卡组中不存在该卡：${uniqueID}`);
   const fromDefId = rt.defId;
-  const next = promoteCard(ctx.run, uniqueID, targetId);
+  const next = promoteCard(ctx.run, uniqueID, targetId, { myth });
   if (!next) return null;
   const fromName = getSkillDefinition(fromDefId).name;
   const toDef = getSkillDefinition(next.defId);
@@ -130,7 +130,7 @@ export function upgradeCard(ctx, uniqueID, targetId = null, { source = '' } = {}
  * 给 run 牌组的某张卡挂 modifier。同 modId 重挂 = 覆盖 data（存储序不变）。
  * modId 未注册会在 getCardModifier 处抛错（定义期错误就地暴露）。
  * @returns 挂上的实例；卡不在牌组 → null（内容自行叙述）
- * 表现意图暂不声明 showcase：首个事件内容接线时按 kind 'cardMod' 接（Shell 侧待接）。
+ * 与获得卡牌共用特写，标明修改了哪一张卡和实际效果。
  */
 export function attachCardModifier(ctx, uniqueID, modId, data = {}, { source = 'event' } = {}) {
   const card = ctx.run.player.deck.find(s => s.uniqueID === uniqueID);
@@ -138,6 +138,8 @@ export function attachCardModifier(ctx, uniqueID, modId, data = {}, { source = '
   const { inst } = attachModifierInstance(card, { modId, data, source });
   const def = getCardModifier(modId);
   recordEffect(ctx, { kind: 'cardMod', modId, uniqueID, name: def.name, source });
+  ctx.presenter.showcase({ kind: 'card', defId: card.defId,
+    title: getSkillDefinition(card.defId).name, desc: def.describe?.(card, inst) ?? def.name });
   return inst;
 }
 

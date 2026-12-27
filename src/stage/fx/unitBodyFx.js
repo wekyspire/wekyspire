@@ -1,20 +1,20 @@
-// 单位本体特效（L0 本体层）——WebGPU 迁移 TSL 版（原 onBeforeCompile 字符串补丁重写）：
-// 挂进单位 _body 的 MeshBasicNodeMaterial。范式（W3 立）：
-//   · uniforms = TSL uniform() 节点——对外仍是 `rec.uBurn.value = x` 的推值口径，
-//     全体调用点（unitFxLayer/剧本）零改动；
-//   · 着色链 = TSL Fn 组合（替代字符串 include）；材质创建点改用 Node 材质类
+// 单位本体特效（L0 本体层，TSL）：
+// 挂进单位 _body 的 MeshBasicNodeMaterial。范式：
+//   · uniforms = TSL uniform() 节点——对外是 `rec.uBurn.value = x` 的推值口径；
+//   · 着色链 = TSL Fn 组合；材质创建点用 Node 材质类
 //     （WebGPURenderer 反正把经典材质内部转节点，显式用节点类零额外代价）；
 //   · colorNode 全量接管 diffuse：base = materialColor（⚠ TSL 的 materialColor
 //     已含 map——MaterialNode.COLOR = color × map，再乘一次 texture(map) = tex²
-//     平方压暗，实测单位立绘中调崩掉的根因；顶点色由 NodeMaterial
-//     在 colorNode 之后自动乘入，与旧 color_fragment 注入位序一致）；
+//     平方压暗；顶点色由 NodeMaterial
+//     在 colorNode 之后自动乘入）；
 //   · map 后到的材质（立绘异步挂载）：attach 时不建链，setArt 落地后 rec.rebind()
-//     重建 colorNode 并 needsUpdate——与旧 USE_MAP 变体重编的时机/成本一一对应；
+//     重建 colorNode 并 needsUpdate；
 //   · bloom offset 通道：shade 返回 vec4(rgb, bloomOff)，attach 处在 colorNode 尾部
-//     select(bloomPassFlag) 覆写输出（W2 后处理链重搭后生效，当前偏移 pass 未建 = 死分支）。
+//     select(bloomPassFlag) 覆写输出——composer 的偏移 pass 置 bloomPassFlag=1 后重渲
+//     BLOOM_LAYER 件（本体常驻该层，见 UnitObject），偏移量进 R 通道（见 fx/bloomOffset.js）。
 //   · **If/Discard/Loop 等控制流必须待在 Fn 栈内**（顶层调 If = 「null.If」崩）——
 //     携带控制流的合成一律写成 Fn 再调用（本文件 ubfShade / cardBodyFx rebind 为范式）。
-// 效果语义与 GLSL 版逐式一致（视觉零回归）：
+// 效果语义：
 //   uBurn   0..1  燃烧=烧灼进度：碳化斑块扩张 + 火线 + 火星点 + 30 层烧透橙红 / 60 层
 //                 白炙 HDR；高热段 retain 动态双场噪声保留岛（乘算合成不盖死）
 //   uCalm   0/1   火焰亲和：碳化收敛、火势放缓
@@ -23,24 +23,25 @@
 // 纪律：
 //   · 只动 diffuseColor.rgb，不碰 alpha——alphaTest 剪影与深度写入零影响；
 //   · WGSL smoothstep 反向边（edge0>edge1）是 indeterminate（GLSL 靠驱动行为）——
-//     一律改写正向 + oneMinus（火星点 smoothstep(0.34,0.10,…) 是唯一一处旧反向写法）；
-//   · 着色链 TSL 件导出共享：W4 的 stasisShell（同源重算）与 W5 的 burnEmission
-//     （compute 化）import 同一份 Fn——单一事实源的地位与 GLSL_BODY_FX 时代相同。
+//     一律写正向 + oneMinus；
+//   · 着色链 TSL 件导出共享：stasisShell（同源重算）与 burnEmission（compute 版）
+//     import 同一份 Fn——碳化场单一事实源。
 import {
-  Fn, If, uniform, uv, materialColor, select,
+  Fn, If, uniform, uv, materialColor, select, texture,
   vec2, vec3, vec4, float, mix, clamp, abs, max, min, floor, fract,
   sin, dot, length, step, smoothstep, oneMinus,
 } from 'three/tsl';
+import { Color } from 'three';
 import { bloomPassFlag } from './bloomOffset.js';
 
 const PATCH_KEY = '_unitBodyFx';
 
-// ---- 共享 TSL 件（本体着色 / W4 stasisShell 同源重算 / W5 burnEmission compute 共用）----
+// ---- 共享 TSL 件（本体着色 / stasisShell 同源重算 / burnEmission compute 共用）----
 
 export const ubfHash = Fn(([p]) =>
   fract(sin(dot(p, vec2(127.1, 311.7))).mul(43758.5453)));
 
-// 平滑 value noise（碳化场基元）——裸 cell hash 铺色 = 方形马赛克（09-26 验收原话）
+// 平滑 value noise（碳化场基元）——裸 cell hash 铺色 = 方形马赛克
 export const ubfNoise = Fn(([p]) => {
   const i = floor(p);
   const f = fract(p);
@@ -68,7 +69,7 @@ export const ubfBurnFields = Fn(([fxUv, uBurn, uTime, uCalm]) => {
   return vec4(charField, charTh, nBig, nDet);
 });
 
-// 燃烧发射强度（W5 burnEmission compute 的发射密度源）：「燃烧边缘有活动火焰的地方」=
+// 燃烧发射强度（burnEmission compute 的发射密度源）：「燃烧边缘有活动火焰的地方」=
 // 宽火线带 × 明灭；白炙段火线熄灭后改用高热碳化区余热发射
 export const ubfBurnEmission = Fn(([fxUv, uBurn, uTime, uCalm]) => {
   const f = ubfBurnFields(fxUv, uBurn, uTime, uCalm);
@@ -135,7 +136,7 @@ export const ubfShade = Fn(([base, fxUv, uBurn, uPoison, uTime, uCalm]) => {
     const spUv = fract(sp).sub(0.5).sub(jit.mul(0.62));
     const spRnd = ubfHash(spId);
     const tw = sin(uTime.mul(spRnd.mul(9.0).add(5.0)).add(spRnd.mul(40.0))).mul(0.5).add(0.5);
-    // WGSL 正向边改写：GLSL smoothstep(0.34, 0.10, x) ≡ 1 - smoothstep(0.10, 0.34, x)
+    // WGSL 正向边写法：GLSL smoothstep(0.34, 0.10, x) ≡ 1 - smoothstep(0.10, 0.34, x)
     const dot2 = oneMinus(smoothstep(0.10, 0.34, length(spUv))).mul(step(0.86, spRnd));
     c.addAssign(vec3(2.4, 1.0, 0.25).mul(dot2).mul(tw)
       .mul(clamp(charEdge.mul(1.6).add(deepChar.mul(0.15)), 0.0, 1.0)).mul(edgeK));
@@ -143,7 +144,7 @@ export const ubfShade = Fn(([base, fxUv, uBurn, uPoison, uTime, uCalm]) => {
 
   // ---- 中毒：毒是浸润不是烧——整体渗青绿，慢速胀动 + 高频噪斑；前锋自脚底向上漫/退潮 ----
   If(uPoison.greaterThan(0.001), () => {
-    // 噪斑走平滑 fbm（裸 cell hash 铺色 = 方形马赛克，burn 段 09-26 已栽过）；
+    // 噪斑走平滑 fbm（裸 cell hash 铺色 = 方形马赛克）；
     // 时间项连续推移（不 floor）——毒斑缓慢流动，不跳变
     const pN = ubfFbm(fxUv.mul(vec2(4.2, 5.6)).add(vec2(uTime.mul(0.21), uTime.mul(-0.13))));
     const pPulse = sin(uTime.mul(3.1)).mul(0.25).add(0.75);
@@ -162,8 +163,8 @@ export const ubfShade = Fn(([base, fxUv, uBurn, uPoison, uTime, uCalm]) => {
 
 /**
  * 给单位本体材质挂特效（幂等：已挂过直接取原记录）。
- * 记录字段 = TSL uniform 节点（对外 `.value` 推值口径不变）；不反引 material
- * （charBurn 的 clone 深拷贝教训）。
+ * 记录字段 = TSL uniform 节点（对外 `.value` 推值）；不反引 material
+ * （记录挂在 userData 上，反引材质成循环引用会让 Material.clone() 的 JSON 深拷贝抛错）。
  * @returns {{ uBurn, uPoison, uCalm, uTime, rebind: () => void }}
  */
 export function attachUnitBodyFx(material) {
@@ -173,17 +174,34 @@ export function attachUnitBodyFx(material) {
     uPoison: uniform(0),
     uCalm: uniform(0),
     uTime: uniform(0),
-    // map 落地（立绘异步到图）后由 setArt 调：重建 colorNode 链（无图占位色块不编效果，
-    // 与旧 #ifdef USE_MAP 守卫生效范围一致）。重复调用幂等（同构图命中 program 缓存）。
+    moonRim: false, uRim: uniform(1),
+    uHit: uniform(0), uHitDir: uniform(1), uHitColor: uniform(new Color(0xffffff)),
+    // map 落地（立绘异步到图）后由 setArt 调：重建 colorNode 链（无图占位色块不建效果链）。
+    // 重复调用幂等（同构图命中 program 缓存）。
     rebind: () => {
       if (!material.map) { material.colorNode = null; return; }
       // materialColor 已含 map（见文件头注⚠）——不许再乘 texture(material.map)
       const base = materialColor;
       const fx = ubfShade(base.rgb, uv(), rec.uBurn, rec.uPoison, rec.uTime, rec.uCalm);
+      let lit = fx.rgb;
+      if (rec.moonRim) {
+        // 月光从左上方入射。由原图两个邻点的透明度找肩部和铠甲的亮边，深度剪影不变。
+        const soft = texture(material.map, uv().add(vec2(-0.018, 0.026))).a;
+        const hair = texture(material.map, uv().add(vec2(-0.006, 0.009))).a;
+        const edge = oneMinus(soft).mul(0.04).add(oneMinus(hair).mul(0.225));
+        const exposure = smoothstep(0.02, 0.76, uv().y).mul(rec.uRim);
+        lit = lit.add(vec3(0.39, 0.67, 1.0).mul(edge).mul(exposure));
+      }
+      // 刃面反光从接触侧掠过，中央留白很短。仅在主通道写入，不抬高 bloom 偏移。
+      const along = uv().x.sub(0.5).mul(rec.uHitDir).add(0.5).add(uv().y.sub(0.5).mul(0.22));
+      const front = oneMinus(rec.uHit).mul(1.45).add(0.06);
+      const band = oneMinus(smoothstep(0.045, 0.37, abs(along.sub(front))));
+      const hit = mix(rec.uHitColor, vec3(1, 0.93, 0.82), band.mul(0.56));
+      const amount = band.mul(0.58).add(0.21).mul(rec.uHit);
       material.colorNode = select(
         bloomPassFlag.greaterThan(0.5),
-        vec4(fx.a, 0.0, 0.0, 1.0),       // 偏移 pass：偏移量进 R 通道（W2 链接管后生效）
-        vec4(fx.rgb, base.a));
+        vec4(fx.a, 0.0, 0.0, 1.0),       // 偏移 pass：偏移量进 R 通道
+        vec4(mix(lit, hit, amount), base.a));
       material.needsUpdate = true;
     },
   };
@@ -191,6 +209,3 @@ export function attachUnitBodyFx(material) {
   if (material.map) rec.rebind();
   return rec;
 }
-
-/** 取已挂的记录（未挂 → null）。 */
-export function unitBodyFxOf(material) { return material.userData[PATCH_KEY] ?? null; }

@@ -1,12 +1,13 @@
-// 眩晕星（L3 表意层首件，stun 主题件，VFX 结构大更新 Phase 2）：
+// 眩晕星（L3 表意层，stun 主题件）：
 // 三颗五角星绕头缓转 + 轨迹拖影（每颗带 2 颗滞后淡影）——表意件读一次即懂「晕了」。
-// 形制（验收定）：五角星（程序化烘焙纹理，非光球）；
+// 形制：五角星（程序化烘焙纹理，非光球）；
 // 轨道按单位 AABB 抬升加宽——y 过头顶（1.04H）、半径取体半宽外扩（_groundRadius），
-// 不穿模（旧版 0.86H 轨道嵌进史莱姆圆顶）。
+// 不穿模（0.86H 的轨道会嵌进史莱姆圆顶）。
 // 纵深读法：星在 billboard 局部 x/z 面绕椭圆，近端大亮、远端小暗（模拟绕后）；
 // additive 微过 bloom 阈（×1.9 的亮黄闪烁）；挂宿主层 L3 分组。
 // 总控一个标量 setLevel(0..1)；逐帧走 unit.addTick；dispose 由宿主层统一调。
 import * as THREE from 'three';
+import { pinGpuResource, releaseGpuResource } from '../gpuResources.js';
 
 let _starTex = null; // 五角星纹理缓存（全体件共享，dispose 不销）
 function starTexture() {
@@ -29,6 +30,7 @@ function starTexture() {
   c.fillStyle = '#ffffff';
   c.fill();
   _starTex = new THREE.CanvasTexture(cv);
+  pinGpuResource(_starTex, 'stunStars:star');
   return _starTex;
 }
 
@@ -40,13 +42,12 @@ const SPIN = 2.2;              // 公转角速度 rad/s
 /**
  * 在宿主层的 L3 分组里建眩晕星（五角星 + 拖影）。
  * @param {UnitFxLayer} layer 单位特效宿主（unitFxLayer.js）
- * @returns {{ group, setLevel(0..1), dispose } | null}（headless 无画布 → null）
+ * @returns {{ group, setLevel(0..1), dispose }}
  */
 export function makeStunStars(layer, { color = 0xffd34c } = {}) {
-  if (typeof document === 'undefined') return null;
   const unit = layer.unit;
   const H = unit._standeeHeight ?? 22;
-  // AABB 轨道（验收：不穿模）——高过头顶，横向半径随体半宽外扩
+  // AABB 轨道——高过头顶，横向半径随体半宽外扩
   const orbitY = H * 1.04;
   const orbitRx = Math.max(H * 0.30, (unit._groundRadius ?? H * 0.35) * 0.9);
   const group = new THREE.Group();
@@ -101,7 +102,7 @@ export function makeStunStars(layer, { color = 0xffd34c } = {}) {
   const dispose = () => {
     untick();
     group.parent?.remove(group);
-    for (const s of stars) for (const p of [s.main, ...s.trail]) p.material.dispose(); // 纹理共享缓存，不销
+    for (const s of stars) for (const p of [s.main, ...s.trail]) releaseGpuResource(p.material); // 纹理共享缓存，不销
   };
   return {
     group,

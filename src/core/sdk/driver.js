@@ -14,7 +14,7 @@ import {
 // Headless 战斗 SDK：声明式装配 + 出牌驱动 + 断言/追踪助手。
 // 用于测试用例与 agent 调试战斗内容。
 //
-// const d = new BattleDriver({ deck: ['punchC', ...], enemies: ['slime'], seed: 7, trace: true });
+// const d = new BattleDriver({ deck: ['punchC', ...], enemies: ['slime'], seed: 7 });
 // d.start().play('punchC').endTurn();
 // d.expect(b => b.verdict === 'victory', '应当胜利');
 export class BattleDriver {
@@ -26,7 +26,6 @@ export class BattleDriver {
     player = {},          // Player 构造参数覆盖
     seed = 1,
     config = {},          // { initialDraw, drawPerTurn }
-    trace = false,        // 记录内核结算追踪（tracer）
     starterRelics = false, // true = 保留 createRunState 的开局默认遗物（大剑=每场注入斩）；
                           // 缺省卸下——BattleDriver 的契约是「卡组即所给」，默认不受遗物污染
                           // （要测大剑本体的用例显式传 true）
@@ -53,8 +52,6 @@ export class BattleDriver {
       seed, presenter: this.presenter, config,
     });
     this.ctx = this.battle.ctx;
-    this.traceLog = [];
-    if (trace) this.battle.kernel.tracer = (e) => this.traceLog.push(e);
   }
 
   start() { startBattle(this.battle); return this; }

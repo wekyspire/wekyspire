@@ -19,12 +19,11 @@ export function preloadBattleArt(
   { deck = [], enemies = [], allies = [] } = {},
   { cardCache = sharedCardArtCache, unitCache = sharedUnitArtCache } = {},
 ) {
-  if (typeof document === 'undefined') return; // node/headless：无图可载（Image 不存在）
   unitCache.get(null, 'player');               // 玩家立牌（side 即文件名，defId 不参与）
   // 大剑体系立绘变体（牌组斩链最高链位对应的图档；无斩卡 = null 不预载）
   const swordV = playerSwordVariant(deck.map(rt => rt?.defId));
   if (swordV) unitCache.get(null, 'player', swordV);
-  unitCache.getFile('unit_player_front.png');  // 状态栏头像正视图
+  unitCache.getFile('unit_player_front.png');  // 休息房骑士立牌（roomUnits 用）
   unitCache.getFile('knight_avatar.png');      // 状态栏骑士徽章头像
   unitCache.getFile('remi_avatar.png');        // 状态栏瑞米圆像
   for (const u of enemies) unitCache.get(u?.defId, 'enemy');

@@ -1,6 +1,6 @@
 // 桌面五枝烛台（CATALOG2 编号 43）：「矮座展枝五烛」——prop 类（metal 铁架 + stone 蜡 + unlit 焰 三族）。
 // 原点=底面中心（y=0 落地）；mount 双宿主 ['floor','smallWallTop']（S 档常上桌沿/断柱顶）。
-// 布光职责：tags 声明 lightSource/fire 即"这里有火"——不私设 PointLight（CATALOG §6），
+// 布光职责：tags 声明 lightSource/fire 即"这里有火"——不私设 PointLight，
 // 烛焰用 unlit 族冷白小锥（同 candleStand/candelabraFloor 语言）。
 // 变体走 build(opts)：枝数 arms（中烛外的环枝数）/杆高 stemH /燃灭 lit。
 

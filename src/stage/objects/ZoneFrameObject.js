@@ -4,6 +4,7 @@
 // 几何按 rect 低频重建；动画全走 gsap 推标量，无逐帧 update 负担。
 import * as THREE from 'three';
 import gsap from 'gsap';
+import { releaseGpuResource } from '../gpuResources.js';
 
 // uiScene ≈7.3px/wu：角码臂长按框尺寸自适应（夹取 1.2~2.4wu ≈ 9~18px），
 // 边线 0.14wu ≈ 1px——常量按 wu 写死会在屏上退化成亚像素细线 + 不可见角点
@@ -17,7 +18,7 @@ const CORNERS = [[-1, 1], [-1, -1], [1, -1], [1, 1]];
 // 单位 L 角码（平面中心 = 内角点，臂朝 +x/-y，臂尖渐隐；共享烘焙）
 let _bracketTex = null;
 function bracketTexture() {
-  if (_bracketTex || typeof document === 'undefined') return _bracketTex;
+  if (_bracketTex) return _bracketTex;
   const W = 64, T = 10, C = W / 2;
   const c = document.createElement('canvas');
   c.width = c.height = W;
@@ -184,9 +185,9 @@ export class ZoneFrameObject extends THREE.Group {
     this._autoHide = null;
     this._breatheTl?.kill();
     gsap.killTweensOf(this._anim);
-    for (const m of this._brackets) { gsap.killTweensOf(m.userData); m.material.dispose(); m.geometry.dispose(); }
-    for (const e of this._edges) e.geometry.dispose();
-    this._edgeMat.dispose();
+    for (const m of this._brackets) { gsap.killTweensOf(m.userData); releaseGpuResource(m.material); releaseGpuResource(m.geometry); }
+    for (const e of this._edges) releaseGpuResource(e.geometry);
+    releaseGpuResource(this._edgeMat);
     this.removeFromParent();
   }
 }

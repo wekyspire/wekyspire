@@ -1,6 +1,6 @@
 // 晶石灯（CATALOG2 编号 44）：「座上晶簇幽光」——prop 类（stone 灯座 + unlit 晶簇 双族）。
 // 原点=底面中心（y=0 落地）；mount 双宿主 ['floor','smallWallTop']（S 档可上桌沿/断柱顶）。
-// 布光职责：tags 声明 lightSource 即"这里有光"——不私设 PointLight（CATALOG §6），
+// 布光职责：tags 声明 lightSource 即"这里有光"——不私设 PointLight，
 // 幽光用 unlit 族 P.glowCyan 晶柱组合（按档明暗分色读作切面），碗内幽光芯同族点亮。
 // 变体走 build(opts)：晶柱数 shards / 中央柱高 clusterH。
 

@@ -3,7 +3,7 @@
 //   fade（渐黑/渐亮）、wipe（幕间转场）、image（CG 淡入/停留/淡出）、dialogue（点击翻页）、call（瞬时回调）。
 // 复杂 cutscene = 多段组合，例如：
 //   fade to 1 → image CG1 → image CG2 → dialogue → fade to 0
-// 占位最小集：开场 + Boss 战前/战后；正式剧情内容待补（RUN_DESIGN §9）。
+// 占位最小集：开场 + Boss 战前/战后；正式剧情内容待补（RUN_DESIGN「留坑」）。
 
 export const CUTSCENE_SCRIPTS = [
   {
@@ -12,7 +12,7 @@ export const CUTSCENE_SCRIPTS = [
       {
         type: 'dialogue',
         pages: [
-          { speaker: '???', text: '魏启之力沉睡于塔顶……而塔，共四十四层。' },
+          { speaker: '???', text: '魏启之力沉睡于塔顶……而塔，其高不可估量。' },
           { speaker: 'remi', text: '别发呆了！我在前面开路，你在后面出牌，成交？' },
           { speaker: '骑士', text: '（点点头，踏上了第一层。）' },
         ],

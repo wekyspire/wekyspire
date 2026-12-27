@@ -1,36 +1,34 @@
-// 房型配方层 布光预设（handoffs/SCENE_TASKS T3.3）：torch / moon / boss-rim 三预设。
+// 房型配方层 布光预设：moon / torch / casino / camp / shop / boss-rim。
 // 铁律（CATALOG §6）：光源资产只声明"有火"，光参数全部集中在此——资产禁私设 PointLight。
-// 基础结构移植 dungeon3D 已调好的光参（半球保底 + 唯一投影主光 + 战线主补光 + 假反弹），
+// 基础结构 = 半球保底 + 唯一投影主光 + 战线主补光 + 假反弹，
 // 预设差异 = 主光来源/强度配比/染色口径。火点光由 composeRoom 收集的 fireAnchors 生成。
 
 import * as THREE from 'three';
 import { P, desatColor } from '../kit/index.js';
-import { FLOOR_Y } from '../dungeon3D.js';
-import { LEFT_WALL_X } from './walls.js';
+import { FLOOR_Y, LEFT_WALL_X } from './walls.js';
 
-// 幽火点光基准（three 物理光度学 candela；同 dungeon3D TORCH_LIGHT_BASE 口径）。
-// 强度大幅削弱、砍到 4 成（不晃眼；亮度层级仍交给中央光池）。
+// 幽火点光基准（three 物理光度学 candela）。
+// 强度压得低（不晃眼；亮度层级交给中央光池）。
 const FIRE_BASE = 460;
 
 // ---- 灯光去饱和（tonemap 后场景过饱和且偏蓝）----
 // 处方在 kit 的 `desatColor`（保持亮度、压饱和度、冷色额外多去一档）。**每个建灯处都过一遍**：
-// 灯只留轻微色倾向，画面颜色交给材质反照率——原来月光/反光/战场补光全是高饱和蓝
-// （0x9db4ec/0x8298d4/0x93a5d8），叠加 tone mapping 后整场读成"蓝"。
+// 灯只留轻微色倾向，画面颜色交给材质反照率——高饱和蓝的光叠加 tone mapping 后整场读成"蓝"。
 // 单位染色底（preset.tint）也走同一处方：那是"单位受到的照明估计"，同样不该带高饱和蓝。
 const desat = (c) => desatColor(c).getHex();
 const desatRGB = (t) => {
   const c = desatColor(new THREE.Color(t[0], t[1], t[2]));
   return [c.r, c.g, c.b];
 };
-// 火：保留更多暖色倾向（幽火仍是幽火，只是不再偏紫）
+// 火：保留更多暖色倾向（幽火仍是幽火）
 const desatFire = (c) => desatColor(c, { k: 0.35, cap: 0.45 }).getHex();
-const FLAME_RATE = 12; // 每火火焰粒子 /秒（同 dungeon3D）
+const FLAME_RATE = 12; // 每火火焰粒子 /秒
 
 // 确定性 0..1 hash（火光相位/频率散开用；坐标派生 → 同布局重放一致）
 const hash01 = (n) => { const s = Math.sin(n) * 43758.5453; return s - Math.floor(s); };
 
 /**
- * 月光平行光（唯一投影光）的 shadow 配置——dungeon3D 多轮调试实录直接继承：
+ * 月光平行光（唯一投影光）的 shadow 配置：
  *   position 沿光轴反移 145 让整面高墙（+460）落在阴影近平面之前（防上半墙采样空=恒亮漏光）；
  *   shadow 相机须盖住加高加宽后的左墙 + 房间；bias 防自阴影痤疮。
  */
@@ -48,11 +46,10 @@ function makeMoonlight(intensity) {
 }
 
 export const LIGHTING_PRESETS = {
-  // 对比度总处方（对照手工大厅调定，数值经 gallery URL 参数 A/B 共调）：
+  // 对比度总处方：
   // 环境光一律压到 ~1.0/0.12——逐项单开都不亮，叠加却把全场洗成牛奶蓝（衰减都很慢：
-  // hemi 无衰减、fill 平行光无衰减、火 decay 1.8 + 15 盏互叠是最大洗墙源）。
+  // hemi 无衰减、fill 平行光无衰减、火 decay 1.8 + 十余盏互叠是最大洗墙源）。
   // 亮度交给局部光池（月光束/战火/战场补光 glow 5200@195 只罩战场），远墙可见性交给雾处方。
-  // 单开诊断截图见 tmp/diag-*.png。
   moon: {
     hemi: [0x3b3d43, 0x252528, 1.1],
     moon: 2.2,
@@ -63,43 +60,43 @@ export const LIGHTING_PRESETS = {
     fire: { base: FIRE_BASE * 0.5, dist: 140, cap: 12 },
     tint: { base: [0.53, 0.54, 0.57], fireGain: [0.20, 0.20, 0.22], radius: 58 },
   },
-  // 火把主导（1-2 章基调）：月光弱（小窗/无窗），火点光扛场景亮度（仍冷调幽火，暖橙禁用）
+  // 火把主导（要塞与大图书馆配方）：月光弱（小窗/无窗），火点光扛场景亮度（仍冷调幽火，暖橙禁用）
   torch: {
     hemi: [0x3b3d43, 0x252528, 1.0],
-    moon: 0.9, // 窄高窗进光量比旧小窗大，月光略抬让光束可读（火仍是主角）
+    moon: 0.9, // 窄高窗进光量大，月光略抬让光束可读（火仍是主角）
     fill: 0.12,
     bounce: [[120, 100], [90, 90]],
     battleGlow: [0xb6bac1, 5200, 195],   // 战场主补光：中性灰白（黑白主题）
     centerFill: [0xa8acb3, 3800, 170],
-    fire: { base: FIRE_BASE * 0.28, dist: 145, cap: 14 },   // 亮度减半（deferred 紧致半径配套：R≈82→≈55）
+    fire: { base: FIRE_BASE * 0.28, dist: 145, cap: 14 },   // deferred 紧致半径配套（R≈55）
     tint: { base: [0.52, 0.53, 0.56], fireGain: [0.21, 0.21, 0.23], radius: 64 },
   },
-  // 赌厅（休息房·老虎机/银行机）：**外围光再压一档、亮度靠中央光撑**。
+  // 赌厅（休息房·老虎机/银行机）：**外围光压低、亮度靠中央光撑**。
   // 处方读法：吊灯暖金光池（centerFill）是全场主亮源 → 机器/彩灯灯池（lamp）是第二层 →
   // 环境/月光/地面反弹/中景补光/烛火全部退成"暗底"（对比度来源：华丽聚光 vs 破烂四周）。
   // 暖调=赌厅基调（冷幽底色只留一点点方向感），与要塞/庄园的冷蓝划开。
   casino: {
-    hemi: [0x4a3a52, 0x2a1e24, 0.38],    // 环境光再压一档（外围光），底色偏暖紫（烛光/彩灯染过）
+    hemi: [0x4a3a52, 0x2a1e24, 0.38],    // 环境光压低（外围光），底色偏暖紫（烛光/彩灯染过）
     moon: 0.06,                          // 无窗：月光只剩方向感
     fill: 0.04,
     bounce: [[50, 86], [38, 74]],        // 地面反弹收一档（别把四周从暗里拉回来）
-    battleGlow: [0xc79a68, 2200, 145],   // 中景补光改暖金，强度再收
-    centerFill: [0xffc87a, 5600, 180],   // ★中央光撑亮度：暖金吊灯光池（原为冷紫 2500）
-    fire: { base: FIRE_BASE * 0.5, dist: 125, cap: 4 },        // 烛位减到 4：外围点缀，不参与撑亮度
+    battleGlow: [0xc79a68, 2200, 145],   // 中景暖金补光，强度低
+    centerFill: [0xffc87a, 5600, 180],   // ★中央光撑亮度：暖金吊灯光池
+    fire: { base: FIRE_BASE * 0.5, dist: 125, cap: 4 },        // 烛位 4 盏：外围点缀，不参与撑亮度
     // 灯池（机器 + 彩灯串）：机器暖金、彩灯串按后面几位彩灯色（colors 轮转，见 lamp 循环）
     lamp: {
       color: 0xffb45a, base: 4200, dist: 140, cap: 8,
-      // 彩灯串的颜色轮转：**暖金 + 嫣红/紫/白**（：不要绿——赌厅是暖调，
+      // 彩灯串的颜色轮转：**暖金 + 嫣红/紫/白**（不要绿——赌厅是暖调，
       // 绿光在暖色机器前很突兀）。机器自带显式 lampColor，不占这些轮转位。
       colors: [0xffb45a, 0xff8a6a, 0xc06a8a, 0x9a8ad8, 0xd8d0e8, 0xffd06a],
     },
     // 焦点布光（zoomin 时）：外围统一压暗 dim + **正面补光**把机器中央屏幕区打亮（setFocus）。
-    // base/offset/dist 经 restGallery 实拍 A/B 定：光心在屏幕正前方 ~14（贴太近=整面洗白、
-    // 太远=照到整间屋子）；dist 收到 70 让光池只罩机器，别把大厅重新点亮。
+    // base/offset/dist：光心在屏幕正前方 ~14（贴太近=整面洗白、
+    // 太远=照到整间屋子）；dist 70 让光池只罩机器，别把大厅重新点亮。
     focus: { color: 0xffdcae, base: 1000, dist: 70, offset: 14, dim: 0.72, rise: 3.2, lift: 0.08 },
     tint: { base: [0.6, 0.5, 0.54], fireGain: [0.28, 0.21, 0.32], radius: 60 },
   },
-  // 营地&训练场（休息房 ）：**火光主导的暖调**——与赌厅"中央暖金吊灯撑亮度"不同，
+  // 营地&训练场（休息房）：**火光主导的暖调**——与赌厅"中央暖金吊灯撑亮度"不同，
   // 这里的光源是地上的篝火/火盆（火点光基数更高、罩得更远、盏数更多），环境光压到最低
   // （"暗处围着火"的营地感），再留一道高窗月光做冷暖对比。
   camp: {
@@ -119,42 +116,39 @@ export const LIGHTING_PRESETS = {
     // 单位染色底同样偏暖（火光照人）：base 暖中性、fireGain 暖橙
     tint: { base: [0.64, 0.57, 0.5], fireGain: [0.3, 0.2, 0.12], radius: 66 },
   },
-  // 商店房：**冷白、中性的"机器房"**——"自动售货机没有被
-  // 赋予人格，是个纯中立玩意"，打光要冷白为主题、中性，质量对齐调优过的
-  // 赌厅（老虎机/银行机）：环境光压暗做对比度、亮度交给中央冷白光池 + 售货机自己的灯池。
-  // 与赌厅的区别只在色温（冷白 vs 暖金）与机器灯色（中性白 vs 暖金），不做"暖店"基调。
+  // 商店房：**暖金打光与赌厅同调**——中央暖金吊灯光池撑全场亮度，机器/灯串灯池是
+  // 第二层，环境/月光/反弹压暗做对比度（赌厅"华丽聚光 vs 破烂四周"的读法）。
+  // 售货机的淡蓝主题色（机身自带）是店内唯一的冷色点缀，与右半场机区的暖金对话。
   shop: {
-    hemi: [0x3c4450, 0x22262c, 0.55],    // 环境光压到赌厅一档（外围暗底，机器才跳出来）
-    moon: 0.1,                           // 室内：只留一道高窄缝的方向感
-    fill: 0.06,
-    bounce: [[64, 88], [48, 78]],        // 地面反弹（冷白灯下的地面池）
-    battleGlow: [0xc2ccd8, 2600, 160],   // 中景冷白补光（中性，不染蓝也不染黄）
-    centerFill: [0xf0f4fa, 5800, 175],   // ★中央光撑亮度：中性冷白顶灯光池
-    fire: { base: FIRE_BASE * 0.3, dist: 125, cap: 4 },   // 烛位是边角点缀（店里不靠火）
+    hemi: [0x4a3a52, 0x2a1e24, 0.45],    // 赌厅一档的暖紫暗底（外围暗，机器才跳出来）
+    moon: 0.06,                          // 室内：只留高窄缝的方向感
+    fill: 0.05,
+    bounce: [[54, 86], [40, 76]],        // 地面反弹收一档（赌厅口径）
+    battleGlow: [0xc79a68, 2400, 150],   // 中景暖金补光
+    centerFill: [0xffc87a, 5600, 180],   // ★中央光撑亮度：暖金吊灯光池（赌厅同款）
+    fire: { base: FIRE_BASE * 0.5, dist: 125, cap: 4 },   // 烛位是边角点缀（店里不靠火）
     lamp: {
-      color: 0xe8eef6, base: 2400, dist: 118, cap: 6,
-      // 灯串：冷白/中性为主（灯管的"管"感）；不留暖橙（暖色是赌厅/营地的身份）
-      colors: [0xe8eef6, 0xdce6f0, 0xf2f6fc, 0xd0dae6, 0xe4ecf4],
+      color: 0xffb45a, base: 4200, dist: 140, cap: 8,   // 赌厅同款光池强度（彩灯串多色光池要跳出来）
+      // 灯串颜色轮转同赌厅（暖金 + 嫣红/紫/白，不要绿）；机器自带显式 lampColor
+      //（售货机淡蓝 / 老虎机暖金 / 银行机冷青），不占这些轮转位。
+      colors: [0xffb45a, 0xff8a6a, 0xc06a8a, 0x9a8ad8, 0xd8d0e8, 0xffd06a],
     },
-    // 焦点布光（zoomin 看货架）：中性冷白补光——商品/遗物立绘的色相必须读得准，
-    // 暖光会把色相染偏（赌厅的暖金留给赌厅）
-    focus: { color: 0xeaf1f8, base: 1150, dist: 76, offset: 15, dim: 0.72, rise: 3.1, lift: 0.07 },
-    tint: { base: [0.58, 0.61, 0.66], fireGain: [0.2, 0.19, 0.18], radius: 64 },
-    // 售货机正面主光：机器在 (0, FLOOR_Y, -44.5)、面朝 +z。
+    // 焦点布光（zoomin 看货架）：暖白补光（赌厅口径）——商品/遗物立绘的色相靠
+    // 售货机自己的淡蓝柜内灯与 front 冷白主光读准，暖光只管氛围
+    focus: { color: 0xffdcae, base: 1000, dist: 70, offset: 14, dim: 0.72, rise: 3.2, lift: 0.08 },
+    tint: { base: [0.6, 0.5, 0.54], fireGain: [0.28, 0.21, 0.32], radius: 60 },
+    // 售货机正面主光：机器在 (-13.5, FLOOR_Y, -44.5)、面朝 +z。
     // 为什么必须单配一盏：售货机怼脸走 `setFocus(..., { fill: false })`（柜内货架是 unlit
     // 自发光，正面补光会把柜内背板照爆），于是"怼脸看货"反而比全景更暗——太暗就是这个缺口。
-    // 补一盏**大而软、略微偏冷的中性白**宽角聚光，从货架正前方压过去；它**不进外围压暗清单**，
-    // 全景与怼脸都是恒定的机器主光。
+    // 中性偏冷白（不染蓝不染金）：怼脸看货时货品色相必须读得准；与机身淡蓝灯带同调。
     front: {
       color: 0xe6eefc,        // 略微偏冷的中性白（不是蓝）
-      base: 560, dist: 70,    // 实测四轮定档：3400 玻璃门一团白；2050 反光压货；1300 磨砂门
-      // 整片被照亮蒙在货前；720 只剩门窗上部一条亮雾洗顶层货架（视觉复核）。
-      // 收尾两招：强度再压到 560 + 光心下沉到门窗下缘（target y 2.2）——亮区沉出玻璃
-      // 货架区，上半门面落进 penumbra 尾巴。机器轮廓交给中央顶灯光池撑，柜内 unlit
-      // 货品自己会亮，这盏只负责"别让机器黑死"
+      base: 560, dist: 70,    // 强度上千时玻璃门一团白、反光压货，磨砂门整片被照亮蒙在货前
+      // 光心下沉到门窗下缘（target y 2.2）：亮区沉到玻璃货架区，上半门面落进 penumbra
+      // 尾巴。机器轮廓交给中央顶灯光池撑，柜内 unlit 货品自己会亮，这盏只负责"别让机器黑死"
       angle: 0.66, penumbra: 0.95, decay: 1.7,
-      position: [1.6, FLOOR_Y + 10.5, -30],
-      target: [0, FLOOR_Y + 2.2, -44.5],
+      position: [-11.9, FLOOR_Y + 10.5, -30],
+      target: [-13.5, FLOOR_Y + 2.2, -44.5],
     },
   },
   // Boss 血色侧逆光：主光来自敌后右上的血色 rim，月光低压、雾重（雾参数走配方）
@@ -323,8 +317,8 @@ export function createLighting(key, fireAnchors = [], lampAnchors = []) {
   /**
    * 聚焦/取消聚焦：target=null 或 strength=0 时缓动回常规布光。
    * @param opts.fill false = **只压暗外围、不打正面补光**。售货机需要这一档：它柜内是
-   *   unlit 自发光（补光照不到商品），而走进敞开玻璃柜的补光会把柜内背板照爆
-   *   （报"怼脸时柜子中间一团白光"）；但压暗外围仍要，机器才从背景里跳出来。
+   *   unlit 自发光（补光照不到商品），而走进敞开玻璃柜的补光会把柜内背板照爆；
+   *   但压暗外围仍要，机器才从背景里跳出来。
    */
   function setFocus(target, { strength = 1, fill = true } = {}) {
     if (!target) { focusTarget = null; focusWant = 0; return; }
@@ -337,7 +331,7 @@ export function createLighting(key, fireAnchors = [], lampAnchors = []) {
   let focusFillK = 1;
 
   let time = 0;
-  /** 帧驱动：焦点缓动与压暗 + 幽火闪烁 + 火焰粒子发射（同 dungeon3D 口径） */
+  /** 帧驱动：焦点缓动与压暗 + 幽火闪烁 + 火焰粒子发射 */
   function update(dt, particles = null, camPos = null) {
     time += dt;
     // 焦点缓动
@@ -376,8 +370,7 @@ export function createLighting(key, fireAnchors = [], lampAnchors = []) {
         t.emitterAcc += dt * FLAME_RATE;
         while (t.emitterAcc >= 1) {
           t.emitterAcc -= 1;
-          // 火星粒子：尺寸减半以上、亮度适量削减（加色+bloom
-          // 偏移下原 0xd8dadd/0x9ba1a7 过曝刺眼）
+          // 火星粒子：尺寸小、颜色暗（加色+bloom 偏移下亮色会过曝刺眼）
           particles.spawn(t.x + (Math.random() - 0.5) * 1.6, t.y + 2.2, {
             count: 1, z: t.z, color: Math.random() < 0.35 ? 0x96999e : 0x6c7075,
             speed: 4.2, ttl: 0.6, gravity: 2,
@@ -396,6 +389,7 @@ export function createLighting(key, fireAnchors = [], lampAnchors = []) {
   };
   return {
     group, torches, moonlight, tint, mood, update, setFocus, focusLight,
+    structure: { hemi, fill, centerFill, battleGlow, bounceA: pA, bounceB: pB },
     setLampTint,   // (color, k) 灯池染色：恶魔 roll 等运行期换风格
   };
 }

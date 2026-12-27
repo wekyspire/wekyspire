@@ -1,7 +1,7 @@
 // 药草盆（CATALOG2 编号 75）：「陶盆+瘦苗几茎」——起居小件 prop（陶盆 stone + 苗株 cloth 双族）。
 // 原点=底面中心（y=0 落地）；陶盆=lathe 斜壁花盆（口宽底窄，口径约 1.4），口沿唇圈 clayDark、
 // 盆土压暗一档；瘦苗=细脚杆 + 沿茎两片错生小叶（压扁 sphereLo），苗色 P.herb 深浅交替、逐株外倾。
-// mount 双宿主 ['floor','smallWallTop']（S 档柱顶件，宿主准入见 CATALOG §1.2）。
+// mount 双宿主 ['floor','smallWallTop']（S 档柱顶件）。
 // 变体走 build(opts)：苗数 sprouts（2~6）。
 
 import * as THREE from 'three';

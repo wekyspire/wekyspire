@@ -10,25 +10,18 @@ import { resolveEnemyHitFx, runEnemyHitBeat, enemyLungeSuppressed, enemyLungeOve
 import { bossHurtFxOf } from '../../fx/bossStateFx.js';
 import { enemyDeathBeatOf, enemySpawnGarnishOf } from '../../fx/enemyLifeFx.js';
 import { trackedGate, ownedGate } from '../../fx/spells/projectileTrack.js';
+import { impactPose } from '../../animator/hitPoses.js';
+import { playPose, startPose } from '../../animator/PoseMixer.js';
+import { fortressMelee } from '../../fx/scripts/enemies/fortressMelee.js';
 import { runScript } from '../../fx/script.js';
 import { unitH } from '../../fx/scripts/enemies/fxPieces.js';
+import { splitGuard } from '../../fx/battleSigns.js';
+import { releaseGpuResource } from '../../gpuResources.js';
 
 export const unitBeats = {
-  // 本函数只剩编排，参数一律读表不写魔法数）：按伤害落点分流——
-  //   攻击方姿态（非主角行动要有身体反馈）：主级伤害的来源单位
-  //     （敌人/盟友；主角除外——其反馈由卡牌演出承担）向目标「蓄势后拉 → 发力突进」，
-  //     锋尖抵近那一帧 = 受击演出（火花/数字/震荡）起点；收势回位与受击方击退并行。
-  //     附级 tick（燃烧/中毒）与环境伤害不摆（无身体语言，减法即丰富）。
-  //   生命值受伤（dealt>0）：闪色 + 火花簇 + 伤害数字 + 击退（节拍阻塞，幅度随伤害缩放；
-  //     盟友受击是生动版——击退 + 向后小跳几步再跳回槽位）；
-  //   附级伤害（type='minor'，燃烧/中毒/荆棘 tick 等）：配方降规格——小数字、无翻红、
-  //     无击退、无震荡、短节拍（减法即丰富：tick 不再每次满屏红闪）；
-  //   致命击（killed）：配方加重——震荡加成 + 数字放大；
-  //   护盾吸收（absorbed>0）：蓝色火花 + 灰色吸收数字（较小、偏移开）；
-  //     吸穿护盾的最后一击（显示盾量 - 吸收 ≤ 0）追加破碎粒子——破碎只由伤害驱动，
-  //     自然消失（回合开始清零）只是保护框随 sync 静默隐去；
-  //   无生命值伤害不翻红不击退，节拍短停即收。
-  // HP/盾量数字的显示状态变化在本节拍后的 sync 才应用——先演后变
+  // 抵近/弹道 → 同帧触发双方命中效果、受力姿势、数字和震动 → 收势。
+  // 槽位和死亡倾倒仍由节拍独占，身体的回稳尾巴由 reaction 轨承接，不挡下一击。
+  // HP/盾量数字的显示状态变化在本节拍后的 sync 才应用。
   _damageHit(unit, payload, finish) {
     const dealt = payload?.dealt ?? 0;
     const absorbed = payload?.shieldAbsorbed ?? 0;
@@ -41,10 +34,7 @@ export const unitBeats = {
     // core 是附级（不吃加成/不触发受击响应），通用路径因此不给突进——这里按来源特判
     // 放行，并把配方升回「有击退有撞击感」（只动演出参数，core 语义不变）。
     const remiCharge = !!src && src._defId === 'remi' && !src._dead;
-    if (remiCharge) {
-      r.knockback = true;
-      if (r.flash == null) r.flash = 0xfff2d8; // 物理撞击的淡暖白闪（非伤害红闪）
-    }
+    if (remiCharge && r.flash == null) r.flash = 0xfff2d8;
     const lunging = !!src && srcId !== this._snapshot?.player?.uniqueID
       && !src._dead && ((payload?.type ?? 'major') === 'major' || remiCharge)
       && !enemyLungeSuppressed(src._defId); // 远程型敌人（施法者/射击/扎根）不突进——身体语言在 act 起手
@@ -62,15 +52,19 @@ export const unitBeats = {
     const chargeTravel = Math.max(dist - 4.2, dist * 0.55);
     const chargeLean = -Math.sign(ddx || 1) * 0.30;
     // 逐敌签名飞行（史莱姆跳扑等，ENEMY_FX.md）：覆写通用「后拉→突进→回位」三段
-    const lungeChoreo = lunging && !remiCharge ? enemyLungeOverrideOf(src._defId) : null;
+    const lungeChoreo = lunging && !remiCharge
+      ? enemyLungeOverrideOf(src._defId) ?? (this._scene3D?.recipe.fortress ? fortressMelee : null)
+      : null;
 
     const h = runScript(async (ctx) => {
       // 命中演出（伤害节拍驱动）：伤害量/攻击来向在这里才有真值——
       // 尺寸随伤害缩放、方向语义按卡名/体系（刀光斩向、拳面镜像、火系落点爆）；
       // 多段伤害逐拍触发 = 连击/乱拳的密集命中白送。fire-and-forget
       // （_fxRunScript 舞台寿命锚）：不占本节拍时序，受击既有演出（突进/击退/闪光）照常。
-      const dmgFx = dealt > 0 ? resolveDamageFx(payload?.skillDefId) : null;
-      // 敌方来源回落（五模板通配）：玩家技能表查不到的 major 伤害交给敌方三式
+      // 被盾整吞的火球也要消费那一发飞行，否则下一击会误拿已落地的回执。
+      const dmgFx = dealt > 0 || (payload?.type !== 'minor' && (absorbed || payload?.defenseBlocked || payload?.dodged))
+        ? resolveDamageFx(payload?.skillDefId) : null;
+      // 敌方来源回落：玩家技能表查不到的 major 伤害交给敌方三式
       // （普攻撞击/连击小快/重击大冲击）——判据与配方在 enemyHitFx.js。
       // 意图 = 本次行动预告（伤害拍时点尚未刷新）：重击/连击按怪的出力口径判。
       // 不按 dealt 门控：盾整吞/闪避（dodged 拍）攻击方特效照播（攻击方施加语义）。
@@ -88,31 +82,33 @@ export const unitBeats = {
       let projSync = null;
       if (dmgFx?.proj === 'tracked') projSync = trackedGate(this._projectiles, unit);
       else if (dmgFx?.proj === 'owned') projSync = ownedGate();
-      if (dmgFx) {
-        this._fxRunScript((c) => runDamageBeat(c, this._spellDeps(), {
-          fx: dmgFx, unit, dealt,
-          fromX: src?.position.x ?? null,   // 拳面镜像：攻击来向
-          projSync,
-        }));
-      } else if (enemyFx) {
-        this._fxRunScript((c) => runEnemyHitBeat(c, this._spellDeps(), {
-          fx: enemyFx, unit, dealt,
-          // 盾吞/闪避时 dealt=0：量级按出手重量（gross）——攻击方特效不因防住缩水
-          swing: dealt > 0 ? dealt : Math.max(payload?.gross ?? 0, 0),
-          fromX: src?.position.x ?? null,
-          source: src ?? null,   // 攻击方视图（Boss 命中拍按阶段分档用）
-        }));
+      const direction = (src && Math.sign(ddx)) || (unit.side === 'enemy' ? 1 : -1);
+      const hit = impactPose(unit, payload, direction, remiCharge);
+      // 让过锋尖再回位。长跳扑和弹道都等真实接触，快攻也至少播完撤肩这半段。
+      let evade = null;
+      if (payload?.dodged && hit && unit.motion) {
+        evade = ownedGate();
+        ctx.onKill(evade.arrived);
+        this._fxRunScript(async c => {
+          const dodge = startPose(c, unit, hit.clip, hit);
+          await dodge?.to(c, 'clear');
+          await evade.gate();
+          if (!c.killed) await dodge?.to(c);
+        });
       }
-      // Boss 受击补充（目标侧，bossStateFx）：boss 被打的主题反馈——装甲涟漪/电弧
-      // 噼啪/岩屑崩落。与 dmgFx/enemyFx 正交（那两路演「攻击方打出什么」，这路演
-      // 「这只 boss 挨打会怎样」）；盾吸收也算挨打（absorbed>0 同样触发涟漪）
-      const hurtFx = (dealt > 0 || absorbed > 0) && unit?._defId ? bossHurtFxOf(unit._defId) : null;
-      if (hurtFx) {
-        this._fxRunScript((c) => hurtFx(c, this._spellDeps(), {
-          unit, dealt, absorbed, fromX: src?.position.x ?? null,
-        }));
+      const damageFx = () => this._fxRunScript(async c => {
+        // 自持飞行若被中断，也要解除伤害拍的等待。
+        if (dmgFx.proj === 'owned') c.onKill(projSync.arrived);
+        await runDamageBeat(c, this._spellDeps(), {
+          fx: dmgFx, unit, dealt, fromX: src?.position.x ?? null, projSync,
+        });
+      });
+      if (dmgFx?.proj) damageFx();
+      if (projSync) {
+        await projSync.gate();
+        if (ctx.killed) return;
       }
-      if (projSync) await projSync.gate();   // 投射物卡：受击演出自抵达帧起
+      let lunge = null;
       if (lunging && remiCharge) {
         // 冲撞四拍：蹲伏蓄势 → 全距离冲刺（小跳弧+前扑）→ 撞击 → 高弹后跳+二跳回家。
         // 被打断（收拍/拆台）经 onKill 归位归零，不晾在半路上（正常结束也过这，幂等）。
@@ -144,7 +140,7 @@ export const unitBeats = {
         src.setPose({ squash: 0.82, widen: 1.14, lean: chargeLean });
       } else if (lunging && lungeChoreo) {
         // 签名飞行：末帧 = 锋尖抵近，受击演出自此起（契约同通用②）
-        await lungeChoreo.approach(ctx, this._spellDeps(), { src, sx, sy, sz, ux, uz, reach, dist, unit });
+        lunge = await lungeChoreo.approach(ctx, this._spellDeps(), { src, sx, sy, sz, ux, uz, reach, dist, unit, tier: enemyFx?.tier });
       } else if (lunging) {
         // 突进被打断（收拍/拆台）不许把攻击方晾在半路上：归位 + 姿态清零（正常结束也过这，幂等）
         ctx.onKill(() => { src.position.x = sx; src.position.z = sz; src.resetPose(); });
@@ -167,6 +163,30 @@ export const unitBeats = {
           },
         });
       }
+      // 接触点是唯一时刻，不再在物种配方里用毫秒数猜突进或弹道的结束。
+      if (ctx.killed) return;
+      evade?.arrived();
+      if (dmgFx && !dmgFx.proj) damageFx();
+      if (enemyFx) {
+        this._fxRunScript((c) => runEnemyHitBeat(c, this._spellDeps(), {
+          fx: enemyFx, unit, dealt, lunge,
+          // 盾吞/闪避时 dealt=0：量级按出手重量（gross）——攻击方特效不因防住缩水
+          swing: dealt > 0 ? dealt : Math.max(payload?.gross ?? 0, 0),
+          fromX: src?.position.x ?? null,
+          source: src ?? null,   // 攻击方视图（Boss 命中拍按阶段分档用）
+        }));
+      }
+      // Boss 受击补充（目标侧，bossStateFx）：boss 被打的主题反馈——装甲涟漪/电弧
+      // 噼啪/岩屑崩落。与 dmgFx/enemyFx 正交（那两路演「攻击方打出什么」，这路演
+      // 「这只 boss 挨打会怎样」）；盾吸收也算挨打（absorbed>0 同样触发涟漪）
+      const hurtFx = (dealt > 0 || absorbed > 0) && unit?._defId ? bossHurtFxOf(unit._defId) : null;
+      if (hurtFx) {
+        this._fxRunScript((c) => hurtFx(c, this._spellDeps(), {
+          unit, dealt, absorbed, fromX: src?.position.x ?? null,
+        }));
+      }
+      if (!evade && hit && unit.motion) this._fxRunScript(c => playPose(c, unit, hit.clip, hit));
+
       // ③ 收势回位：不起新 await 链——与受击方演出并行，末尾统一等齐
       const recover = lunging
         ? remiCharge
@@ -197,7 +217,7 @@ export const unitBeats = {
             });
           })()
         : lungeChoreo
-          ? lungeChoreo.recover(ctx, this._spellDeps(), { src, sx, sy, sz, ux, uz, reach })
+          ? lungeChoreo.recover(ctx, this._spellDeps(), { src, sx, sy, sz, ux, uz, reach, lunge })
           : ctx.custom(srcId, {
           durationMs: 220, ease: 'power2.out',
           onUpdate: (t) => {
@@ -222,13 +242,23 @@ export const unitBeats = {
         if (severity >= 4) {
           this.notify('impact', {
             at: { x: unit.position.x, z: unit.position.z },
-            severity,
+            severity, guardBreak: !!payload.guardBreak,
           });
         }
       }
 
+      if (payload.guardBreak) {
+        this.notify('guardBreak', { at: { x: unit.position.x, z: unit.position.z } });
+        // 命中时用碎光，血条同步时菱形裂开，给伤害数字和晕眩意图留出位置。
+        this._fxRunScript(ctx => splitGuard(ctx, this.scene, unit));
+        this.shake.impulse(2.4);
+        this.particles.spawn(unit.position.x, unit.position.y + unitH(unit) * 0.48, {
+          count: 38, color: 0x9bf2ff, speed: 28, ttl: 0.55, size: 2.1, z: unit.position.z,
+        });
+        if (!absorbed && this._displayShieldOf(unit.uniqueID) > 0) this._shieldBreakFx(unit);
+      }
       if (absorbed > 0) {
-        // 点粒子是真 3D：z 必须取单位实际深度（缺省 z=70 是旧 2D 特效层，斜相机下投影错位）
+        // 点粒子是真 3D：z 必须取单位实际深度（缺省 z=70 属于 2D 特效层，斜相机下投影错位）
         this.particles.spawn(unit.position.x, unit.position.y + unitH(unit) * 0.50, {
           count: 20, color: 0x9ccfff, speed: 18, ttl: 0.6, size: 1.5, z: unit.position.z,
         });
@@ -251,8 +281,7 @@ export const unitBeats = {
       }
 
       if (dealt > 0) {
-        const flashed = r.flash != null;
-        if (flashed) unit.flash(r.flash);
+        if (r.flash != null) unit.impactLight(r.flash, direction);
         for (const s of r.sparks) {
           this.particles.spawn(unit.position.x, unit.position.y + unitH(unit) * 0.50, { ...s, z: unit.position.z });
         }
@@ -273,136 +302,13 @@ export const unitBeats = {
           scalePop: r.number.scalePop,
           space: 'ui',
         });
-        if (r.knockback) {
-          const x0 = unit.position.x;
-          const srcX = payload?.source?.uniqueID != null
-            ? (this._units.get(payload.source.uniqueID)?.position.x ?? null) : null;
-          // 击退方向 = 远离伤害源；无来源（环境/附级）按阵营默认：我方朝左、敌方朝右
-          // 无来源（环境/附级）按阵营默认：我方朝左、敌方朝右
-          const dir = srcX != null
-            ? (Math.sign(x0 - srcX) || (unit.side === 'enemy' ? 1 : -1))
-            : (unit.side === 'enemy' ? 1 : -1);
-          if (unit.side === 'ally') {
-            // 盟友（瑞米）受击要生动：冲击击退 → 向后小跳两步
-            // （y 弧线 + 后撤步进，后仰逐跳回正）→ 一步跳回槽位。
-            // 被打断（收拍/拆台）经 onKill 归位归零，不晾在半路上（正常结束也过这，幂等）。
-            const y0 = unit.position.y;
-            const back = 2.0 + Math.min(dealt, 20) * 0.09; // 冲击击退（随伤害缩放）
-            const leanBack = -dir * 0.14;                  // 后仰角：立牌顶倒向远离伤害源
-            ctx.onKill(() => { unit.position.x = x0; unit.position.y = y0; unit.resetPose(); });
-            // ① 冲击：快速击退 + 后仰
-            await ctx.custom(unit.uniqueID, { durationMs: 80, ease: 'power2.out', onUpdate: (t) => {
-              unit.position.x = x0 + dir * back * t;
-              unit.setPose({ lean: leanBack * t });
-            } });
-            // ② 后撤小跳 ×2（sin 弧线腾空，步进递减——踉跄稳住）
-            let fromX = x0 + dir * back;
-            let leanFrom = leanBack;
-            for (const seg of [{ step: 1.5, h: 1.5, ms: 150, leanTo: leanBack * 0.55 },
-              { step: 1.0, h: 1.2, ms: 140, leanTo: leanBack * 0.25 }]) {
-              const fx = fromX;
-              const lf = leanFrom;
-              await ctx.custom(unit.uniqueID, { durationMs: seg.ms, ease: 'none', onUpdate: (t) => {
-                unit.position.x = fx + dir * seg.step * t;
-                unit.position.y = y0 + seg.h * Math.sin(Math.PI * t);
-                unit.setPose({ lean: lf + (seg.leanTo - lf) * t });
-              } });
-              fromX = fx + dir * seg.step;
-              leanFrom = seg.leanTo;
-            }
-            // ③ 跳回槽位（与攻击方收势并行）
-            const fx = fromX;
-            const lf = leanFrom;
-            const home = ctx.custom(unit.uniqueID, { durationMs: 180, ease: 'none', onUpdate: (t) => {
-              unit.position.x = fx + (x0 - fx) * t;
-              unit.position.y = y0 + 1.3 * Math.sin(Math.PI * t);
-              unit.setPose({ lean: lf * (1 - t) });
-            } });
-            await Promise.all([home, recover ?? Promise.resolve()]);
-            if (flashed) unit.restoreColor();
-            return;
-          }
-          // 重击（敌方）：击退 + 绕脚后仰 → 衰减摇晃弹回——立牌
-          // 「差点被拍倒」的语言（后仰角与死亡倾倒同轴，重击 = 没倒成的死亡前半程）。
-          // 致死重击不在此演：后仰/击退归死亡节拍的「撑不住」链，不叠两段
-          if (payload?.heavy && unit.side === 'enemy') {
-            if (!payload?.killed) {
-              const knock = 2.4 + Math.min(dealt, 40) * 0.06;                          // 2.4~4.8
-              const lean = THREE.MathUtils.degToRad(16 + Math.min(dealt, 40) * 0.28);  // 16°~27°
-              ctx.onKill(() => { unit.position.x = x0; unit.billboard.rotation.x = 0; unit.resetPose(); });
-              // ① 受击后仰（~110ms）：击退 + 绕脚仰到 lean 角 + 冲击压扁（果冻痛感的重击档）
-              await ctx.custom(unit.uniqueID, { durationMs: 110, ease: 'power2.out', onUpdate: (t) => {
-                unit.position.x = x0 + dir * knock * t;
-                unit.billboard.rotation.x = -lean * t;
-                unit.setPose({ squash: 1 - 0.12 * t });
-              } });
-              // ② 弹回摇晃（~560ms）：后仰角指数衰减 × 余弦摆（起步续仰 → 过冲回弹 →
-              // 归零），压扁随摇晃平方缓释，击退位移 quad-out 回槽——「晃着晃着站稳」
-              await Promise.all([
-                ctx.custom(unit.uniqueID, { durationMs: 560, ease: 'none', onUpdate: (t) => {
-                  const decay = Math.exp(-3.4 * t);
-                  unit.billboard.rotation.x = -lean * decay * Math.cos(t * Math.PI * 2.6);
-                  unit.position.x = x0 + dir * knock * (1 - t) * (1 - t);
-                  unit.setPose({ squash: 1 - 0.12 * (1 - t) * (1 - t) });
-                } }),
-                recover ?? Promise.resolve(),
-              ]);
-              unit.billboard.rotation.x = 0;
-            } else {
-              await Promise.all([ctx.wait(r.beatMs), recover ?? Promise.resolve()]);
-            }
-            if (flashed) unit.restoreColor();
-            return;
-          }
-          // 通用击退（敌方/主角）：幅度随伤害缩放（与震荡同语言）——轻伤轻晃、重伤踉跄
-          const knock = 1.1 + Math.min(dealt, 20) * 0.055;
-          // 果冻痛感（任何伤害都要「痛一下」）：受击瞬压扁 →
-          // 回弹拉长 → 晃稳（衰减余弦，与召唤起立的 squash-stretch 同语言）——
-          // 敌方专属（主角的受击反馈由卡牌演出承担）
-          let flinch = null;
-          if (unit.side === 'enemy') {
-            const amp = 0.07 + Math.min(dealt, 24) * 0.0015;   // 0.07~0.106 随伤害
-            ctx.onKill(() => { unit.setPose({ squash: 1 }); });
-            flinch = ctx.custom(unit.uniqueID, {
-              durationMs: 360, ease: 'none',
-              onUpdate: (t) => unit.setPose({
-                squash: 1 - amp * Math.cos(t * Math.PI * 2.2) * Math.exp(-2.2 * t),
-              }),
-            });
-          }
-          await ctx.tween(unit.uniqueID, { x: x0 + dir * knock }, { durationMs: 80, ease: 'power1.in' });
-          await Promise.all([
-            ctx.tween(unit.uniqueID, { x: x0 }, { durationMs: 120 }),
-            // 致命击不等痛感收尾（不拖死亡节拍——倒下途中微弹更生动，曲线末段自归 1）
-            payload?.killed ? Promise.resolve() : (flinch ?? Promise.resolve()),
-            recover ?? Promise.resolve(),
-          ]);
-          if (flinch && !payload?.killed) unit.setPose({ squash: 1 });   // 收尾硬化（阻尼尾巴不残留）
-          if (flashed) unit.restoreColor();
-          return;
-        }
-        // minor 路径的 flash 还原在节拍等待之后（在首个 await 前还原 = 同帧
-        // 设置同帧还原，染色不可见——中毒 tick 染绿靠这个时点）
-        // 附级 tick 的轻痛感（敌方）：短促小幅度压弹——「任何伤害」口径的下半场
-        if (unit.side === 'enemy') {
-          const amp = 0.035;
-          const flinch = ctx.custom(unit.uniqueID, {
-            durationMs: 300, ease: 'none',
-            onUpdate: (t) => unit.setPose({
-              squash: 1 - amp * Math.cos(t * Math.PI * 2.2) * Math.exp(-2.2 * t),
-            }),
-          });
-          await Promise.all([ctx.wait(r.beatMs), flinch, recover ?? Promise.resolve()]);
-          unit.setPose({ squash: 1 });
-          if (flashed) unit.restoreColor();
-          return;
-        }
-        await Promise.all([ctx.wait(r.beatMs), recover ?? Promise.resolve()]); // 附级：短节拍即收
-        if (flashed) unit.restoreColor();
-        return;
       }
-      // 全吸收：无击退链，短停一拍让吸收数字可读后收节拍
-      await Promise.all([ctx.wait(80), recover ?? Promise.resolve()]);
+      // 与动作同一个时钟，倍速下不另起墙钟等待。格挡可快速接下一击。
+      const rapid = lungeChoreo === fortressMelee && enemyFx?.tier === 'rapid'
+        && !payload.guardBreak && !payload.killed && !payload.heavy && !lunge?.last;
+      const hold = hit?.beatMs ?? r.beatMs;
+      const pause = ctx.tweenRaw({ t: 0 }, { t: 1 }, { durationMs: rapid ? Math.min(hold, 125) : hold, ease: 'none' });
+      await Promise.all([pause, recover]);
     }, { animator: this.animator });
     this._fxScripts.add(h);
     h.promise.then(() => {
@@ -430,6 +336,7 @@ export const unitBeats = {
     const startRad = Math.abs(billboard.rotation.x) > 0.1
       ? Math.abs(billboard.rotation.x)
       : THREE.MathUtils.degToRad(78);
+    billboard.rotation.x = -startRad;
 
     // ① 立起（~0.38s，power3.out：起得急、临直立减速——「挣起来」的发力感）
     this.animator.animateCustom(unit.uniqueID, {
@@ -473,7 +380,9 @@ export const unitBeats = {
   // 逐帧 yaw 不吃掉倾倒角），旋转轴过脚底——立牌物理感的根源；牌面立面底部锚定，
   // 绕原点转即天然「栽倒」而非「缩没」。
   _unitDeathBeat(unit, payload, finish) {
+    unit.clearMotion?.();
     const id = unit.uniqueID;
+    this._bubbles?.hide(id);
     // 假死分支（将复苏：春风/复苏系，补前端假死/复活语义）——
     // 倒地留尸不焚毁：复苏时 ANIM_UNIT_SPAWN 从倒地姿态重新立起。判据读 **payload
     // 里 core unit 的复活倒计时**（结算内同步挂上，实时）；不能用本舞台快照——
@@ -650,7 +559,7 @@ export const unitBeats = {
     const startColor = body.material?.color?.clone() ?? new THREE.Color(0xffffff);
     const halves = [0, 1].map((i) => {
       // 半宽几何 + 半幅 UV（各占原位一半，两片拼回原图）：⚠ 不能用全宽几何裁 UV——
-      // 那会把半张脸横向拉伸 2 倍且两片重叠成糊（glm-flash 两轮「融化/灰斑」病根）。
+      // 那会把半张脸横向拉伸 2 倍且两片重叠成糊。
       // 几何 y 平移 +h/2：原点挪到半片脚底——rotation.x 即绕脚栽倒（死亡节拍同构）
       const geo = new THREE.PlaneGeometry(width / 2, height);
       geo.translate(0, height / 2, 0);
@@ -683,8 +592,8 @@ export const unitBeats = {
     const { x: px, y: py, z: pz } = unit.position;
     const id = unit.uniqueID;
     const cleanHalves = () => {
-      for (const m of halves) { unit.billboard.remove(m); m.geometry.dispose(); m.material.dispose(); }
-      unit.billboard.remove(seam); seam.geometry.dispose(); seam.material.dispose();
+      for (const m of halves) { unit.billboard.remove(m); releaseGpuResource(m.geometry); releaseGpuResource(m.material); }
+      unit.billboard.remove(seam); releaseGpuResource(seam.geometry); releaseGpuResource(seam.material);
     };
     // 分离量全程很小（峰值 0.16w）——「裂开」靠缝与错缝读，不靠飞开
     const setSep = (sep) => {

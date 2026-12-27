@@ -18,7 +18,7 @@
 // 聚焦追光要能把它照亮（见 interactive/slotMachineRig.js 与 rooms/lighting.js 的 setFocus）。
 //
 // 布光职责：自带 unlit 发光面（彩灯/顶灯牌/按钮） + `lamp` 标签（配方层出无火焰点光池）。
-// ⚠ 网格数已到 `interactive` 预算上限（60，见 test/sceneProps.test.js）：再加件必须同时删件。
+// ⚠ 网格数已到 `interactive` 预算上限（60）：再加件必须同时删件。
 
 import * as THREE from 'three';
 import { P, K, shade, M, mergeStatic } from '../kit/index.js';
@@ -44,8 +44,8 @@ export const SLOT_SYMBOLS = Object.freeze([
  *   ② 覆盖层：每带一份四边形（UV 0..1，半径 +gap 抬出衬底表面防 z-fighting），
  *      每带一个 **geometry group** → rig 可用 5 个独立材质（各带一张图）一次贴上。
  * 覆盖层 group 的 materialIndex = 带序号 k（0..N-1），rig 按 `userData.symbolKeys[k]` 取图。
- * 逐面顶点色（每段 4 个独立顶点，避免色带跨面插值）；图案 k 的带心在角度 `k/N·2π`，
- * 故绕 X 转 `-k/N·2π` 即把它转到正前。
+ * 逐面顶点色（每段 4 个独立顶点，避免色带跨面插值）；图案 k 的带心在角度 `(k+0.5)/N·2π`，
+ * 故绕 X 转 `-(k+0.5)/N·2π` 即把它转到正前。
  */
 function drumGeometry({ radius, width, colors, segPerBand = 4, coreColor, overlay = false, overlayGap = 0.02,
   iconHalf = 0.31, iconSeg = 3, iconUv = { u0: 0.18, u1: 0.85, v0: 0.207, v1: 0.852 } }) {
@@ -76,7 +76,7 @@ function drumGeometry({ radius, width, colors, segPerBand = 4, coreColor, overla
     const k = Math.floor(i / segPerBand) % bands;
     const c = bandColor(i, k).clone();
     const vA = P3(a0, -hx), vB = P3(a1, -hx), vC = P3(a1, hx), vD = P3(a0, hx);
-    // 绕序必须**朝外**（轴向改到 X 后原绕序变内向 → 被背面剔除，整根鼓看不见）
+    // 绕序必须**朝外**（朝内 → 被背面剔除，整根鼓看不见）
     push(vA, c); push(vD, c); push(vC, c);
     push(vA, c); push(vC, c); push(vB, c);
   }
@@ -94,9 +94,9 @@ function drumGeometry({ radius, width, colors, segPerBand = 4, coreColor, overla
   }
   // ---- ② 覆盖层：每带一张**方形图案补丁**（rig 逐带贴图）----
   // 为什么要"方形补丁"而不是"整条带"：带面在世界里是 0.72(宽) × 1.13(弧长) 的窄长条，
-  // 直接把方图铺满整条带 → 图标被纵向拉长 1.56 倍（报障）。现在补丁是正方形，
+  // 直接把方图铺满整条带 → 图标被纵向拉长 1.56 倍。补丁是正方形，
   // 且只采素材的图标包围盒（`iconUv`），宽高比 1:1 映射 → 不变形。
-  // 画框不在鼓上：**静止的"窗口分格框"**画在窗口内（见 buildCellFrames），
+  // 画框不在鼓上：**静止的"窗口分格框"**画在窗口内（见 build() 内的「窗口分格框」段），
   // 这样"框发光、图案不发光"天经地义，也省掉鼓上那圈顶点。
   // 分组（materialIndex）：0..N-1 = 各带图案；N = 衬底。
   // ⚠ 一旦 rig 把 material 换成**数组**，three 只画有 group 的区间（projectObject 按组遍历）——
@@ -140,11 +140,11 @@ export default {
   tags: ['machine', 'metal', 'container', 'lamp', 'casino', 'interactive'],
   // 灯池强度系数：机器灯池**推到了机身前方**（见 composeRoom 的 LAMP_FRONT_PUSH），
   // 离受光面比'埋机箱里'近得多，同 base 会把正面照爆成白光 —— 按 gain 压到 ~1/10（0.34→0.10：正红壳体在高光下会先丢色相变粉，
-  // 实测机壳像素 (249,143,137) 即过曝，压到 0.10 后由房间中央光主导 → 深红）。
-  // **预算**：网格数靠"静态子件按族合并"（59 → 17）+ 两圈灯改 InstancedMesh 回到标准
-  // interactive 上限内；顶点数（原 3530，合并把索引几何摊平会涨 ~22%）也靠同样的两条回本到
-  // 2954 < 3000 → **budget 例外已撤销**，本资产与其他交互件同一口径。
-  // 后续再加件仍须同时删件或继续合并（口径见 SCENE_PROP_WORKFLOW §预算）。
+  // 机壳像素 (249,143,137) 即过曝，压到 0.10 后由房间中央光主导 → 深红）。
+  // **预算**：网格数靠"静态子件按族合并" + 两圈灯走 InstancedMesh 才落在 interactive 上限内
+  // （17 个 mesh）；顶点数 2954 < 3000（合并会把索引几何摊平，顶点数上涨）。
+  // 本资产与其他交互件同一预算口径：后续再加件仍须同时删件或继续合并
+  // （口径见 SCENE_PROP_WORKFLOW）。
   lampGain: 0.10,
   lampColor: shade(P.gold, 0.3),   // 机器自带暖金色（不占彩灯串的颜色轮转位）
   footprint: { x: 5.6, z: 3.6 },
@@ -173,9 +173,9 @@ export default {
     let cellFrameMesh = null;   // 窗口分格框（导出给 rig：恶魔选择的「框发热」辉光宿主）
 
     // ================= 柜体（带**真实开窗**）=================
-    // 病灶备忘：早期版本柜体是一整块箱子，窗口只是正面上的暗色矩形 + 从箱面探出的鼓顶——
-    // 怼脸看到的是一块平的色块（不是滚轴），"暗背板"也埋在箱子里根本没露面。
-    // 现在 = 上/下横梁 + 左右立柱围出真开口，鼓退到开口后方（真凹腔），暗背板才是屏底。
+    // 柜体不能是一整块箱子、窗口只是正面上的暗色矩形 + 从箱面探出的鼓顶：那样怼脸看到的
+    // 是一块平的色块（不是滚轴），"暗背板"也埋在箱子里露不出来。
+    // 柜体 = 上/下横梁 + 左右立柱围出真开口，鼓退到开口后方（真凹腔），暗背板是屏底。
     g.add(K.put(K.box({ color: shellDark, size: [W + 0.34, 0.3, D + 0.24], family: 'metal' }),
       0, 0.15, 0));
     g.add(K.put(K.box({ color: shade(shell, -0.16), size: [W + 0.18, 0.34, D + 0.12], family: 'metal' }),
@@ -192,9 +192,8 @@ export default {
         sx * (winW / 2 + postW / 2), winY, 0));                          // 左右立柱
     }
     // 背板（开口后方的暗底：腔体自成一个暗箱，鼓在前、背板在最后）
-    // ⚠ 原另有一层"机身后侧的侧影背板"，怼脸/正面都看不到（网格数已到 interactive 预算上限），已删。
     // 柜体金饰：两侧立柱 + 顶部横箍（各 1 件）。**前脸一律落在 L1 带（→1.308）**，
-    // 不再贴柜面 1.20 前后 0.01 徘徊（那是窗框区闪烁的来源之一）。
+    // 不贴柜面 1.20 前后 0.01 徘徊（那是窗框区闪烁的来源之一）。
     for (const sx of [-1, 1]) {
       g.add(K.put(K.box({ color: gold, size: [T * 0.8, bodyH, T * 0.8], family: 'metal' }),
         sx * (W / 2 - 0.12), y0 + bodyH / 2, D / 2 - 0.02));
@@ -202,16 +201,16 @@ export default {
     g.add(K.put(K.box({ color: gold, size: [W, T * 0.7, T * 0.7], family: 'metal' }), 0, y0 + bodyH - 0.1, D / 2 - 0.03));
 
     // ================= 屏幕窗（怼脸主角）=================
-    // **前脸分层口径（消除 z-fighting，用户报障）**：一切贴在正面的件都按"离面深度带"排布，
+    // **前脸分层口径（消除 z-fighting）**：一切贴在正面的件都按"离面深度带"排布，
     // 相邻带差 ≥0.04，绝不留两片共面（共面 = 深度精度内互相闪烁）。
-    //   L0 柜面 1.200 ｜ L1 立柱金饰 →1.228 ｜ L2 压边框 →1.410 ｜ L3 灯泡/指示灯（嵌进框）1.350
+    //   L0 柜面 1.200 ｜ L1 立柱金饰 →1.308 ｜ L2 压边框 →1.410 ｜ L3 灯泡/指示灯（嵌进框）1.350
     //   ｜ L4 付款线 1.450 ｜ L5 额头/腰线饰片 1.23~1.31
-    // 另外压边框**不许比柜体宽**（早前 1.62+0.13=1.75 越过了柜宽 1.7，和柜侧/立柱交叉）。
+    // 另外压边框**不许比柜体宽**（越过柜宽会和柜侧/立柱交叉）。
     // 窗内暗背板（腔底，隔着鼓在最后；开窗后它才真正可见）
     g.add(K.put(K.box({ color: P.night, size: [winW + 1.0, winH + 1.6, 0.3], family: 'metal' }),
       0, winY, -0.62));
     // 四边金属压边（bezel）：上下各一条 + 左右各一条，围出一个**恰好套住开口**的方框
-    // （带条宽 bzT：外缘 = winW/2 + bzT = 1.42，落在柜侧立柱内侧 1.432 之内 → 不再交叉）
+    // （带条宽 bzT：外缘 = winW/2 + bzT = 1.42，落在柜侧立柱内侧 1.432 之内 → 不交叉）
     const bzT = 0.22, bzD = 0.34;
     const bzZ = D / 2 + 0.04;                 // 框中心：前脸 1.41（离柜面 0.21）
     g.add(K.put(K.box({ color: shade(gold, 0.06), size: [winW + bzT * 2, bzT, bzD], family: 'metal' }),
@@ -323,17 +322,16 @@ export default {
     }
 
     // ================= 屏幕彩灯 & 锁定指示灯（InstancedMesh）=================
-    // **必须挂在压边框上**：沿压边中心线矩形排布、球心嵌进框体一点。早期版本把它们悬在窗口
-    // 前方 0.42 处（无依托），怼脸看就是一圈浮空的球（报障）。
-    // **预算回本**：14 颗球原为 14 个 mesh / 840 顶点；改为两个
-    // InstancedMesh（彩灯 + 锁定指示灯）后只剩 2 个 mesh / 120 顶点，颜色走 instanceColor
-    // （rig 逐帧 setColorAt）——本条即"撤销顶点数例外"的回本手段。
+    // **必须挂在压边框上**：沿压边中心线矩形排布、球心嵌进框体一点；悬在窗口前方（无依托），
+    // 怼脸看就是一圈浮空的球。
+    // **预算**：14 颗球走两个 InstancedMesh（彩灯 + 锁定指示灯），合计 2 个 mesh / 120 顶点，
+    // 颜色走 instanceColor（rig 逐帧 setColorAt）。
     const ringZ = bzZ + bzD / 2 - 0.06;              // 嵌进压边前脸（L3），球心在框体内
     const rTopY = openTop + bzT / 2, rBotY = openBot - bzT / 2;
     const rSideX = winW / 2 + bzT / 2;
     const spanX = winW / 2 + bzT / 2;
-    // 彩灯**逐颗不同色**（："多加几个彩灯"）：色相登记在 tints[] 上，rig 的常亮呼吸/
-    // 中奖灯效都按这颗的底色走。注意不要用 flameCore 这类近白色：亮起来会整圈糊成白（报障过）。
+    // 彩灯**逐颗不同色**：色相登记在 tints[] 上，rig 的常亮呼吸/
+    // 中奖灯效都按这颗的底色走。注意不要用 flameCore 这类近白色：亮起来会整圈糊成白。
     const RING_TINTS = [P.gold, P.potionRed, P.potionBlue, P.potionGreen, P.gold, P.ember];
     const bulbSlots = [];
     const addBulb = (bx, by) => bulbSlots.push({
@@ -386,8 +384,7 @@ export default {
       0, my + 0.1, D / 2 - 0.11));
 
     // ================= 正面图案装饰（怼脸细节：多加彩灯、条纹）=================
-    // 立柱上的红细线：**贴在最外的金立柱脸上**（L1.5 带）——早前那条金线在 x=±1.60
-    // 被压边框整个吞掉、还和立柱前脸共面闪烁，已删。
+    // 立柱上的红细线：**贴在最外的金立柱脸上**（L1.5 带）。
     for (const sx of [-1, 1]) {
       g.add(K.put(K.box({ color: shade(P.potionRed, -0.12), size: [0.07, winH + 0.5, 0.08], family: 'metal' }),
         sx * (W / 2 - 0.12), winY, D / 2 + 0.14));
@@ -449,7 +446,7 @@ export default {
     // 计数器 = 外框 + 一块 rig 烘字/刻度的面板（数字滚动动画在 rig 里，见 slotMachineRig）。
     const mawX = -0.67, mawY = 2.42, mawW = 1.4, mawH = 0.68, mawZ = D / 2 + 0.03;
     // 外框用**暗黄铜**（不跟壳体红抢，且比铁件更像"机器上的一个功能口"）；左右缘各让开
-    // 立柱金饰（±1.452）与计数器，宽度/位置是算过的（见 AM 上一条教训：贴面件不许越过柜宽）
+    // 立柱金饰（±1.452）与计数器，宽度/位置是算过的（贴面件不许越过柜宽）
     g.add(K.put(K.box({ color: shade(P.gold, -0.34), size: [mawW + 0.16, mawH + 0.16, 0.18], family: 'metal' }),
       mawX, mawY, mawZ));
     // 暗腔：**不合并**（可点热区 + rig 粉碎时闪红）——前脸退到框面之后 0.08，读作"真有口"
@@ -471,7 +468,7 @@ export default {
       for (let i = 0; i < teeth; i++) {
         const x0 = mawX - (mawW - 0.3) / 2 + i * tw;
         // ⚠ 绕序：`M.unlit` 是单面（FrontSide），上牙朝下 = 与下牙镜像 → 必须**反绕**，
-        // 否则整排上牙被背面剔除（病灶：怼脸只见下排 4 颗牙、上面是一块空的暗腔）。
+        // 否则整排上牙被背面剔除（怼脸只见下排 4 颗牙、上面是一块空的暗腔）。
         tri(x0, mawY - mawH / 2 + 0.10, x0 + tw, mawY - mawH / 2 + 0.10, x0 + tw / 2, mawY - mawH / 2 + 0.10 + th);
         tri(x0, mawY + mawH / 2 - 0.10, x0 + tw / 2, mawY + mawH / 2 - 0.10 - th, x0 + tw, mawY + mawH / 2 - 0.10);
       }
@@ -513,8 +510,8 @@ export default {
     leverPivot.add(K.put(knobMesh, 0.56, 1.86, 0));
     g.add(leverPivot);
 
-    // ================= 静态子件合并（预算回本）=================
-    // 壳体/金饰/压边/腰线/操作台…相对机身**完全不动**，此前是几十个独立 mesh
+    // ================= 静态子件合并（预算）=================
+    // 壳体/金饰/压边/腰线/操作台…相对机身**完全不动**，不合并的话是几十个独立 mesh
     // （interactive 件不进合批 → 每个都是一次 draw call）。这里做一次后处理：
     // 把"没有 animRole 且不在 parts 里"的散件挑出来，按材质族合并（世界变换烘进顶点）。
     // 动件（转轮/拉杆/彩灯/指示灯/拨针/闸口/画牌/分格框）有 animRole 或显式登记 → 保持独立。

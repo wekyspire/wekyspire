@@ -1,30 +1,28 @@
-// 共享后处理件（stage/post/ 层）——WebGPU 迁移 TSL 版（GLSL 字符串件全部重写）：
+// 共享后处理件（stage/post/ 层），TSL 版：
 // 全屏 pass 的**唯一事实源**——体积月光 composer（scenes/volumetricMoon.js）与
 // uiScene composer（post/uiComposer.js）共用同一套节点函数，bloom 阈值等全局约定
 // 只在这里各有一份，改一处两链同步。
 //
-// TSL 化要点（W2 立的规矩）：
+// TSL 化要点：
 //   · 全屏 pass = Scene + PlaneGeometry(2,2) + MeshBasicNodeMaterial（colorNode 注入），
-//     正交相机原样（顶点管线与 WebGL 时代数学等价）；纹理输入 = TextureNode，调用方
+//     正交相机原样；纹理输入 = TextureNode，调用方
 //     每帧换 `.value`（RT ping-pong 的标准姿势）；
-//   · 渲进 RT 的 pass 天然无输出变换（isOutputTarget=false），与 WebGL RT 排除一致；
+//   · 渲进 RT 的 pass 天然无输出变换（isOutputTarget=false）；
 //   · **RT 纹理采样必须过 passUV（V 翻转）**——WebGPU 帧缓冲原点在左上（WebGL 在
-//     左下），本后端渲出的 RT 纹理内容与 uv() 的屏幕朝向相反（probe-w2 实测：
-//     不翻转则整帧上下颠倒）。NDC 重建/屏幕空间计算仍用 uv（它跟随片元 NDC
-//     朝向，与后端无关）；只有「把 RT 当纹理读」的采样点用 passUV。
+//     左下），本后端渲出的 RT 纹理内容与 uv() 的屏幕朝向相反（不翻转则整帧上下颠倒）。
+//     NDC 重建/屏幕空间计算仍用 uv（它跟随片元 NDC 朝向，与后端无关）；只有「把 RT
+//     当纹理读」的采样点用 passUV。
 //
-// 输出变换铁律（flavor A，取代 W2 的「节点内 tone + 临时摘
-// renderer.toneMapping」旧规矩——两套约定混用曾致塔楼整帧无 tone）：
-//   · **tone mapping + sRGB 的唯一落点 = 渲染器输出 blit**：渲屏幕（renderTarget=null）
-//     的 render() 自动走「内部 HalfFloat FB → 帧末 blit 施加 renderer.toneMapping +
-//     outputColorSpace」；帧内多条渲屏幕的 pass 顺序汇入同一 FB（首 pass autoClear
-//     清底、后续 pass autoClear=false 线性叠加），末次 blit 对全帧统一变换一次；
+// 输出变换铁律（flavor A）：
+//   · 当前配置下，Three r185 每次渲屏幕（renderTarget=null）都从内部 HalfFloat
+//     帧缓冲执行一次输出变换。映射后的值写入画布，不写回线性帧缓冲。
+//     首次绘制清底，层牌、UI 保留颜色继续叠画。最后一次 blit 看到完整线性结果。
 //   · **所有 composer 链终段只出线性 HDR**（bloom 加算完即止）——任何节点内 tone
 //     都会被 blit 再映射一次 = 双重 tone；
 //   · **任何代码不得临时改 renderer.toneMapping/outputColorSpace**：它是全帧共享
 //     状态，帧内最后一个渲屏幕的 blit 按当时值施加给**整帧**（含先前 pass 的内容）——
-//     uiComposer 旧例的摘除窗口曾把塔楼世界的 tone 整帧冲掉（probe-blit 实测：
-//     画布 = sRGB(FB) 恰好无 tone）。调参只走 applyToneMapping（常驻设定，非逐帧）；
+//     临时摘除 tone 的窗口会把塔楼世界的 tone 整帧冲掉（画布 = sRGB(FB) 恰好无
+//     tone）。调参只走 applyToneMapping（常驻设定，非逐帧）；
 //   · bloom 仍在各链内部、线性段做（tone 必须在其后，否则光晕发灰发脏）。
 //
 // 两条铁律（RT 间接合成成立的前提，uiComposer 依赖）：
@@ -38,13 +36,14 @@ import {
   Fn, texture, uv,
   vec2, vec4, clamp, max, oneMinus,
 } from 'three/tsl';
+import { releaseGpuResource } from '../gpuResources.js';
 
-/** RT 纹理采样 UV（V 翻转，理由见文件头注最后一条）。 */
+/** RT 纹理采样 UV（V 翻转，理由见文件头注「TSL 化要点」）。 */
 export const passUV = vec2(uv().x, oneMinus(uv().y));
 
 // 全屏 pass 相机：模块级单例（渲染期无状态，所有 pass 共享一台）。
-// 正交 (-1..1) 无旋转：平面四角直落 NDC——与旧 VERT 的 vec4(position.xy,0,1) 等价。
-const FS_CAM = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+// 正交 (-1..1) 无旋转：平面四角直落 NDC。
+export const FULL_SCREEN_CAMERA = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
 /**
  * 建一个全屏 quad pass（返回只有一子的 Scene）。
@@ -52,8 +51,8 @@ const FS_CAM = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
  * @param {object} [opts]
  * @param {boolean} [opts.keepAlpha] RT 要保留 colorNode 的 alpha（如云 march 的透射率）
  *   时必开：**非透明材质在 NodeBuilder 片元末段被强制 `DiffuseColor.w = 1.0`**
- *   （opaque_fragment 约定，probe-cloudgal9 实测 WGSL 铁证）——RT alpha 恒 1，
- *   composite 的 sc·(1−cl.a) 恒为 0（塔楼全黑病灶）。transparent 摘掉这行；
+ *   （opaque_fragment 约定）——RT alpha 恒 1，
+ *   composite 的 sc·(1−cl.a) 恒为 0（塔楼全黑）。transparent 摘掉这行；
  *   blending 置 NoBlending 防 NormalBlending 把 rgb 按 alpha 混进 RT 底色。
  */
 export function makeFullScreenPass(colorNode, { keepAlpha = false } = {}) {
@@ -68,16 +67,11 @@ export function makeFullScreenPass(colorNode, { keepAlpha = false } = {}) {
   return scene;
 }
 
-/** 渲一个全屏 pass（调用方负责 setRenderTarget）。 */
-export function renderFullScreenPass(renderer, scene) {
-  renderer.render(scene, FS_CAM);
-}
-
 /** 销毁全屏 pass 的几何与材质（RT 由持有方自己销毁）。 */
 export function disposeFullScreenPass(scene) {
   for (const child of [...scene.children]) {
-    child.geometry.dispose();
-    child.material.dispose();
+    releaseGpuResource(child.geometry);
+    releaseGpuResource(child.material);
   }
 }
 
@@ -109,8 +103,8 @@ export const tslBlur = Fn(([tSrc, uDir]) => {
 
 // ---- 终段合成节点（两链共享）----
 // flavor A（见文件头注「输出变换铁律」）：终段**只出线性 HDR**——tone map 与 sRGB
-// 编码统一由渲染器帧末输出 blit 施加（Khronos PBR Neutral 曲线走 three 内置
-// NeutralToneMapping，与旧手译节点版同一公式）。节点内 tone 库已随 flavor A 删除。
+// 编码统一由渲染器输出 blit 施加（Khronos PBR Neutral 曲线走 three 内置
+// NeutralToneMapping）。
 
 // 世界链终段：线性色 + bloom 加算，直出线性 HDR。uGrade = 场景缓变 grade
 // （sceneMood 的曝光/冷暖/压暗乘子——两链共享同一 uniform 实例）
@@ -138,7 +132,7 @@ export const DEFAULT_TONE_MODE = 'neutral';
 
 /**
  * 设全局色调映射——全帧唯一调参口（flavor A）：写 renderer.toneMapping /
- * toneMappingExposure，帧末输出 blit 对整帧统一施加一次。
+ * toneMappingExposure，各次输出 blit 都使用这组常驻设置。
  * ⚠ 这是常驻设定，不是逐帧开关——任何「渲屏幕前临时改、渲完恢复」的写法都会
  * 污染全帧输出变换（见文件头注铁律）。传 null/undefined 的 mode 视为 noop。
  */
@@ -151,11 +145,11 @@ export function applyToneMapping(renderer, mode, exposure = 1) {
 }
 
 /**
- * 加法发光件约定（铁律②）：rgb 加算保持旧 AdditiveBlending 观感（SRC_ALPHA 因子，
+ * 加法发光件约定（铁律②）：rgb 加算保持 AdditiveBlending 观感（SRC_ALPHA 因子，
  * opacity 呼吸动画照旧生效），但 alpha 通道**不写**（ZERO, ONE）——光不占地。
  * uiScene 进 RT 再合成的链路里，普通 AdditiveBlending 会把光斑 alpha 累进覆盖率，
  * 终段合成时把背后的世界挡掉；直渲路径下本约定与 AdditiveBlending 逐像素等价
- * （画布不透明，alpha 写什么是垃圾值都无人在乎），两条路径零回归。
+ * （画布不透明，alpha 写什么是垃圾值都无人在乎）。
  */
 export function additiveLight(material) {
   material.blending = THREE.CustomBlending;
@@ -167,6 +161,3 @@ export function additiveLight(material) {
   material.transparent = true;
   return material;
 }
-
-// ---- 旧 GLSL 字符串件（FRAG_BRIGHT/FRAG_BLUR/GLSL_TONE_LIB/FRAG_FINAL/VERT）已随
-// W2 删除；fx/gpu/ 两件死文件（gpuParticles/burnEmission）的旧 import 由 W5 compute 化重建。

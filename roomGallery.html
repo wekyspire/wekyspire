@@ -19,28 +19,61 @@
       html, body { margin: 0; padding: 0; overflow: hidden; background: #07090f; }
       #room-canvas { display: block; }
       #room-overlay {
-        position: fixed; top: 10px; left: 12px; pointer-events: none;
-        font: 13px/1.7 monospace; color: #cfd8e3;
-        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+        position: fixed; top: 14px; left: 14px; z-index: 2;
+        font: 13px/1.6 system-ui, sans-serif; color: #cfdae4;
+        max-width: calc(100vw - 56px); padding: 10px 13px; border-radius: 7px;
+        background: #0e131be8; border: 1px solid #374252;
       }
-      #room-overlay h1 { margin: 0 0 2px; font: 600 15px/1.4 monospace; color: #e8eef8; }
+      summary { cursor: pointer; font-weight: 600; color: #f2e4c6; }
+      summary span { margin-left: 12px; color: #a8bbce; font-size: 12px; font-weight: normal; }
       #room-overlay select, #room-overlay input, #room-overlay button {
-        pointer-events: auto; margin-top: 4px; background: #10141f; color: #cfd8e3;
-        border: 1px solid #3a465c; border-radius: 4px; padding: 2px 6px; font: 12px monospace;
+        background: #151f2c; color: inherit; border: 1px solid #425368;
+        border-radius: 4px; padding: 4px 7px; font-size: 12px;
       }
+      #room-overlay button, #room-overlay select { cursor: pointer; }
+      #room-overlay button:hover { border-color: #d9ba7c; }
+      #room-overlay label { display: inline-flex; align-items: center; gap: 4px; }
+      #room-overlay input { accent-color: #d4b774; }
+      #room-overlay .row:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: 7px; }
+      #room-info { margin-top: 5px; color: #99aabe; font-size: 12px; }
+      #room-guide {
+        position: fixed; width: calc(100vh * 16 / 9); height: 100vh; top: 0; left: 50%;
+        transform: translateX(-50%); pointer-events: none; z-index: 1;
+      }
+      .guide-box {
+        box-sizing: border-box; position: absolute; color: #91bade; border: 1px dashed;
+        background: #5686b01a; text-shadow: 1px 1px 3px black; font: 12px/20px sans-serif;
+      }
+      .guide-box.view { border: 1px solid #a9b6c65e; background: transparent; }
+      .guide-box.ui { border-color: #a9b6c657; color: #a9b6c6; background: #31425755; }
+      .guide-box.item { color: #ffdd97; background: #eea34a11; border-style: solid; }
     </style>
   </head>
   <body>
-    <div id="room-overlay">
-      <h1>房型陈列页 · roomGallery</h1>
-      <div id="room-info"></div>
-      <div>配方：
-        <select id="recipe-select"></select>
-        种子：<input id="seed-input" size="10" />
+    <details id="room-overlay" open>
+      <summary>房间陈列 <span id="room-title"></span></summary>
+      <div class="row">
+        <label>配方 <select id="recipe-select"></select></label>
+        <label>种子 <input id="seed-input" size="10" title="第一章填数字复现旅途，文字使用独立房间种子" /></label>
         <button id="rebuild">重建</button>
+        <button id="next-seed" title="数字种子加一，复查同一楼层的变化">下个种子</button>
+        <button id="camera-reset">战斗机位</button>
       </div>
-      <div>拖拽旋转 ｜ 滚轮缩放 ｜ 相机默认取战斗机位（fov24 斜视）</div>
-    </div>
+      <div class="row" id="fortress-controls" hidden>
+        <label>第一章 <select id="floor-select"></select></label>
+        <select id="challenge-select" aria-label="挑战分支" hidden>
+          <option value="fight">普通战</option>
+          <option value="elite">精英战</option>
+        </select>
+        <select id="enemy-select" aria-label="首领" hidden></select>
+        <label><input type="checkbox" id="ally-toggle" />同行</label>
+        <label><input type="checkbox" id="guide-toggle" />构图辅助</label>
+        <button id="impact">破防</button>
+        <button id="gate" hidden>落闸</button>
+      </div>
+      <div id="room-info"></div>
+    </details>
+    <div id="room-guide" hidden></div>
     <script type="module" src="/src/debug/roomGallery.js"></script>
   </body>
 </html>

@@ -3,6 +3,7 @@
 // 心跳包络 = 双搏（lub-dub：主搏 + 0.18 相位副搏，远比正弦像心跳）；
 // 颜色烘两档常量色由 tick 内 lerp（不逐帧改 uniform 节点——Sprite 材质色即直通）。
 // 总控一个标量 setLevel(0..1)；逐帧走 unit.addTick；dispose 由宿主层统一调。
+import { releaseGpuResource } from '../gpuResources.js';
 import * as THREE from 'three';
 import { glowTexture } from './orbs.js';
 
@@ -11,10 +12,9 @@ const HOT = new THREE.Color(1.55, 0.16, 0.06);   // 引线将尽：白炽红（�
 
 /**
  * @param {UnitFxLayer} layer 单位特效宿主（unitFxLayer.js）
- * @returns {{ group, setLevel(0..1), dispose } | null}（headless 无画布 → null）
+ * @returns {{ group, setLevel(0..1), dispose }}
  */
 export function makeFuseGlow(layer) {
-  if (typeof document === 'undefined') return null;
   const unit = layer.unit;
   const H = unit._standeeHeight ?? 22;
   const group = new THREE.Group();
@@ -49,7 +49,7 @@ export function makeFuseGlow(layer) {
   const dispose = () => {
     untick();
     group.parent?.remove(group);
-    mat.dispose(); // glowTexture 共享缓存纹理，不销
+    releaseGpuResource(mat); // glowTexture 共享缓存纹理，不销
   };
   return {
     group,

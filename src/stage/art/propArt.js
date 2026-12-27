@@ -13,6 +13,8 @@
 import * as THREE from 'three';
 import { ArtImageCache, indexArtUrls } from './imageCache.js';
 
+import { pinGpuResource } from '../gpuResources.js';
+
 const PROP_ART_URLS = typeof document !== 'undefined' ? indexArtUrls(
   import.meta.glob('../../assets/props/*.{png,jpg,jpeg,webp}', { eager: true, query: '?url', import: 'default' })
 ) : {};   // node 无 glob：空表（同 relicArt 的守卫口径）
@@ -62,6 +64,7 @@ export class PropArtCache extends ArtImageCache {
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;
     tex.needsUpdate = true;
+    pinGpuResource(tex, `propArt:${url}`);
     this._textures.set(url, tex);
     return tex;
   }

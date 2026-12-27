@@ -4,10 +4,10 @@
 //   └─ 粒子池: 升腾粒子（软圆点，颜色在指定色板间取；上升+微漂移，缩放淡入淡出）
 // 状态衔接：update(dt, level) 的 level∈[0,1] 为目标强度，内部包络缓动趋近——
 // 状态切换天然淡入淡出（离开高亮时余存粒子随包络收缩收尾，无硬切）。
-// node 无 document 时不建任何 mesh（Group 空，update 无操作）——单测可安全构造。
 
 import * as THREE from 'three';
 import { additiveLight } from '../post/passes.js';
+import { releaseGpuResource } from '../gpuResources.js';
 
 const ENV_RATE = 6;      // 包络趋近速率（/s）：约 0.3s 淡入淡出
 const BREATHE_FREQ = 3;  // glow 呼吸频率（rad/s）
@@ -32,11 +32,6 @@ export class HighlightFX {
     this._target = 0;  // 目标强度
     this._time = 0;
 
-    if (typeof document === 'undefined') {
-      this._glow = null;
-      this._particles = [];
-      return;
-    }
     const glowTex = bakeRadialTexture();
     this._glow = new THREE.Mesh(
       new THREE.PlaneGeometry(glowSize, glowSize),
@@ -74,12 +69,9 @@ export class HighlightFX {
     this._level += (this._target - this._level) * k;
     if (Math.abs(this._target - this._level) < 0.01) this._level = this._target;
 
-    if (this._glow) {
-      const breathe = 0.62 + 0.38 * (0.5 + 0.5 * Math.sin(this._time * BREATHE_FREQ));
-      this._glow.material.opacity = this._level * 0.55 * breathe;
-      this._glow.visible = this._level > 0.02;
-    }
-    if (!this._particles.length) return;
+    const breathe = 0.62 + 0.38 * (0.5 + 0.5 * Math.sin(this._time * BREATHE_FREQ));
+    this._glow.material.opacity = this._level * 0.55 * breathe;
+    this._glow.visible = this._level > 0.02;
     const active = this._level > 0.05;
     for (const p of this._particles) {
       p.life += dt;
@@ -108,17 +100,15 @@ export class HighlightFX {
   }
 
   dispose() {
-    for (const p of this._particles ?? []) {
-      p.mesh.geometry.dispose();
-      p.mesh.material.map?.dispose?.();
-      p.mesh.material.dispose();
+    for (const p of this._particles) {
+      releaseGpuResource(p.mesh.geometry);
+      releaseGpuResource(p.mesh.material.map);
+      releaseGpuResource(p.mesh.material);
     }
     this._particles = [];
-    if (this._glow) {
-      this._glow.geometry.dispose();
-      this._glow.material.map?.dispose?.();
-      this._glow.material.dispose();
-    }
+    releaseGpuResource(this._glow.geometry);
+    releaseGpuResource(this._glow.material.map);
+    releaseGpuResource(this._glow.material);
     this.group.parent?.remove(this.group);
   }
 }

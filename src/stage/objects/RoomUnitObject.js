@@ -14,6 +14,7 @@
 // 可序列化纯数据，未来 wire 回放可直接重放同一条指令流。
 
 import * as THREE from 'three';
+import { GpuResourceScope } from '../gpuResources.js';
 
 const DEFAULT_HEIGHT = 10; // 立牌世界高度（骑士 12，瑞米 6——由导演按单位给）
 const HOP_HEIGHT = 1.6;    // 单跳抛物线峰高（世界单位）
@@ -53,10 +54,11 @@ export class RoomUnitObject extends THREE.Group {
     this._billboard = new THREE.Group();
     this._billboard.name = 'billboard';
     this.add(this._billboard);
-    this._body = new THREE.Mesh(
+    this._gpu = new GpuResourceScope(`roomUnit:${name}`);
+    this._body = this._gpu.create(() => new THREE.Mesh(
       new THREE.PlaneGeometry(standeeHeight, standeeHeight),
       new THREE.MeshBasicMaterial({ color: 0x2a2f3a, transparent: true }),
-    );
+    ));
     this._body.position.y = standeeHeight / 2;
     this._billboard.add(this._body);
     this._applyPoseArt();
@@ -73,16 +75,16 @@ export class RoomUnitObject extends THREE.Group {
     const img = file ? this._unitArt?.getFile?.(file) : null;
     if (!img) return;                       // 未就绪/无素材：保占位，等 refreshArt
     const aspect = img.naturalWidth / img.naturalHeight;
-    const tex = new THREE.Texture(img);
-    tex.needsUpdate = true;
-    tex.colorSpace = THREE.SRGBColorSpace;
-    const old = this._body.material.map;
-    this._body.material.map = tex;
+    const tex = this._gpu.create(() => {
+      const t = new THREE.Texture(img);
+      t.needsUpdate = true;
+      t.colorSpace = THREE.SRGBColorSpace;
+      return t;
+    }, 'art');
+    this._gpu.replace(this._body.material, 'map', tex);
     this._body.material.color.set(0xffffff);
     this._body.material.needsUpdate = true;
-    old?.dispose?.();
-    this._body.geometry.dispose();
-    this._body.geometry = new THREE.PlaneGeometry(this._standeeHeight * aspect, this._standeeHeight);
+    this._gpu.replace(this._body, 'geometry', new THREE.PlaneGeometry(this._standeeHeight * aspect, this._standeeHeight), 'bodyGeo');
     this._body.position.y = this._standeeHeight / 2;
     this._artAttached = true;
   }
@@ -185,9 +187,8 @@ export class RoomUnitObject extends THREE.Group {
   }
 
   dispose() {
-    this._body.material.map?.dispose?.();
-    this._body.material.dispose();
-    this._body.geometry.dispose();
+    this.removeFromParent();
+    this._gpu.dispose();
     for (const h of [this._hop, ...this._hopQueue]) h?.resolve?.();
     this._hop = null;
     this._hopQueue.length = 0;

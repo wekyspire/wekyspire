@@ -2,7 +2,7 @@
 // 原点=盆心（y=0 落地）；圈足+宽浅石盆（lathe 外撇沿），沿口一圈焦色环（压暗岩色），
 // 盆面暗油盘（unlit P.night）+ 芯焰（unlit 冷白小锥，同 candleStand 语言）。
 // 全高约 1.3、口径约 2.9（S 档）。布光职责：tags 声明 lightSource/fire 即「这里有火」
-// ——不私设 PointLight（CATALOG §6）。变体走 build(opts)：芯数/燃灭。
+// ——不私设 PointLight。变体走 build(opts)：芯数/燃灭。
 
 import * as THREE from 'three';
 import { P, K, shade } from '../kit/index.js';

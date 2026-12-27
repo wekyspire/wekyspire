@@ -7,12 +7,13 @@
 //     跨行动累积（上限回收）；物理逐帧积分。
 //
 // 动画接口（剧本经 unit.parts.get('mefmCannons').userData.cannon 取）：
-//   state { heat, heatTarget, raise, recoilFront, recoilBack }
+//   state { heat, heatTarget, raise, recoilFront, recoilBack, aimWorld, barrelFront, barrelBack }
 //   muzzleWorld(armKey, idx)  炮管端头世界坐标（'front' | 'back'，idx 0/1）
 //   recoil(armKey)            开火后坐脉冲（tick 里指数衰减）
 //   spawnCasing(worldPos, { dir })  从指定位置推一枚弹壳（dir -1/+1 = 抛向机体哪侧）
 // heatTarget 由 P2 剧本推到 1（慢慢红热）；普攻期间可临时抬高、打完回落。
 
+import { disposeGpuResourceNow, releaseGpuResource } from '../../gpuResources.js';
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
@@ -35,7 +36,6 @@ const ARM_H_K = 0.38;             // 机炮臂高度 / 立牌高度（大小）
 const ARM_Y_K = 0.63;             // 近侧臂中心高度
 const FRONT_FACE_X_K = -0.12;     // 铁盒前脸平面（炮管根部对齐基准）
 const BARREL_ROOT_U = 0.16;       // 素材里炮管进入机匣的归一化位置（=根部）
-const X_OFFSET_K = 0;             // 双机炮整体横向微调（负 = 往左/玩家侧）
 const BACK_DX_K = -0.5;              // 远侧臂相对近侧的横向偏移（负 = 更左）
 const BACK_DY_K = 0.01;           // 远侧臂抬高量（露头）
 const BACK_SCALE = 0.92;          // 远侧臂缩放（透视收缩）
@@ -58,16 +58,17 @@ function texFromImage(img) {
 }
 
 function attachMefmCannons(unit) {
-  if (typeof document === 'undefined') return null;
   const H = unit._standeeHeight ?? 22;
-  const standee = unit.standee;
+  // 火控以悬挂后的机匣为参照。炮臂仍按原画坐标构建，父节点补偿铰点到足底的高度。
+  const hinge = new THREE.Group();
+  const release = unit.bindSocket(hinge, 0.5, ARM_Y_K, 0);
   const group = new THREE.Group();
   group.name = 'mefmCannons';
-  standee.add(group);
+  hinge.add(group);
+  group.position.y = -ARM_Y_K * H;
   unit.parts.set('mefmCannons', group);
 
   // —— 素材加载（冷/热两张同尺寸，shader 内 lerp）——
-  const urlCold = ART.cannon, urlHot = ART.cannonHot, urlCasing = ART.casing;
   let texCold = null, texHot = null, casingTex = null;
   const casings = [];   // 先于 loadTextures 声明（贴图晚到时要回填已有弹壳的 map）
   const uHeat = tslUniform(0.0);
@@ -106,8 +107,8 @@ function attachMefmCannons(unit) {
     };
     return arm;
   };
-  const front = mkArm('cannonFront', X_OFFSET_K * H, 0, FRONT_Z, 1.0);
-  const back = mkArm('cannonBack', (X_OFFSET_K + BACK_DX_K) * H, BACK_DY_K * H, BACK_Z, BACK_SCALE);
+  const front = mkArm('cannonFront', 0, 0, FRONT_Z, 1.0);
+  const back = mkArm('cannonBack', BACK_DX_K * H, BACK_DY_K * H, BACK_Z, BACK_SCALE);
 
   const buildMaterial = () => {
     if (mat || !texCold || !texHot) return;
@@ -126,14 +127,14 @@ function attachMefmCannons(unit) {
   };
   const loadTextures = () => {
     if (!texCold) {
-      const img = urlCold ? partArt.getByUrl(urlCold) : null;
+      const img = partArt.getByUrl(ART.cannon);
       if (img) texCold = texFromImage(img);
     }
     if (!texHot) {
-      const img = urlHot ? partArt.getByUrl(urlHot) : null;
+      const img = partArt.getByUrl(ART.cannonHot);
       if (img) texHot = texFromImage(img);
     }
-    const imgNow = urlCold ? partArt.getByUrl(urlCold) : null;
+    const imgNow = partArt.getByUrl(ART.cannon);
     if (imgNow) {
       const a = imgNow.naturalWidth / imgNow.naturalHeight;
       if (Math.abs(a - aspect) > 0.01) {
@@ -141,12 +142,12 @@ function attachMefmCannons(unit) {
         armW = armH * aspect;
         const next = new THREE.PlaneGeometry(armW, armH);
         for (const arm of [front, back]) { arm.mesh.geometry = next; arm.relayout(); }
-        geo.dispose();
+        disposeGpuResourceNow(geo);
         geo = next;
       }
     }
     if (!casingTex) {
-      const img = urlCasing ? partArt.getByUrl(urlCasing) : null;
+      const img = partArt.getByUrl(ART.casing);
       if (img) {
         casingTex = texFromImage(img);
         for (const c of casings) {
@@ -170,7 +171,7 @@ function attachMefmCannons(unit) {
     const c = casings[i];
     if (!c) return;
     casingGroup.remove(c.sp);
-    c.sp.material.dispose();
+    releaseGpuResource(c.sp.material);
     casings.splice(i, 1);
   };
 
@@ -179,8 +180,8 @@ function attachMefmCannons(unit) {
   // 目标换到立牌本地系（随立牌 lean/yaw/缩放自动校正）
   const targetLocal = () => {
     if (!state.aimWorld) return null;
-    standee.updateWorldMatrix(true, false);
-    return standee.worldToLocal(_aimV.set(
+    group.updateWorldMatrix(true, false);
+    return group.worldToLocal(_aimV.set(
       state.aimWorld.x, state.aimWorld.y, state.aimWorld.z ?? 0,
     ));
   };
@@ -305,7 +306,6 @@ function attachMefmCannons(unit) {
       }
       c.sp.position.set(c.x, c.y, c.z);
       c.sp.material.opacity = Math.max(0, c.fade);
-      c.sp.scale.set(CASING_W, CASING_H, 1);
     }
   });
 
@@ -313,15 +313,16 @@ function attachMefmCannons(unit) {
     untick();
     offLoad();
     unit.parts.delete('mefmCannons');
-    standee.remove(group);
+    release();
+    group.removeFromParent();
     unit.remove(casingGroup);
     for (let i = casings.length - 1; i >= 0; i--) removeCasing(i);
-    geo.dispose();
-    placeholder.dispose();
-    mat?.dispose();
-    texCold?.dispose();
-    texHot?.dispose();
-    casingTex?.dispose();
+    releaseGpuResource(geo);
+    releaseGpuResource(placeholder);
+    releaseGpuResource(mat);
+    releaseGpuResource(texCold);
+    releaseGpuResource(texHot);
+    releaseGpuResource(casingTex);
   };
   group.userData.dispose = dispose;
   return { group, dispose };

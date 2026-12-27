@@ -2,7 +2,7 @@
 // 纯数据计算，不接触 Canvas：文本宽度通过注入的 measure(text, style) 获得，
 // 因此 node 环境下可用假 measure 全量单测；texture.js 负责把放置结果画到离屏 canvas。
 //
-// 铁律（§4.6）：每次排版同时产出纹理所需的 placements 与 hitRegions，两者成对替换。
+// 每次排版同时产出纹理所需的 placements 与 hitRegions，两者成对替换。
 // hitRegions 的 rect 使用排版局部坐标（与烘焙分辨率无关），Picker 用 UV 反算后查询。
 
 export const DEFAULT_TEXT_STYLE = Object.freeze({
@@ -99,7 +99,7 @@ export function layoutRichText(tokens, options) {
         placeText(token.content, { color: colorTable[token.color] || st.color });
         break;
       case 'effect': {
-        // 图标 + 特征色名称文本（与 skill token 同构），两段都是热区
+        // 图标 + 特征色名称文本，两段都是热区
         const look = resolveEffect(token.effectName) || {};
         const iconRun = placeIcon('effect', token.effectName);
         hitRegions.push({ type: 'effect', payload: { name: token.effectName }, rect: { x: iconRun.x, y: iconRun.y, w: iconRun.w, h: st.lineHeight } });

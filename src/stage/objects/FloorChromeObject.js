@@ -2,16 +2,17 @@
 //   每枚 = 塔钉（菱形）→ 短横 → 层号（悬空数字，描边 + 软投影）；Boss 层数字/钉/横吃敌人红。
 //   显隐与缩放不排期：每帧按「相机取景高度离该层锚点几个层距」驱动——靠近 fade-in 并微微
 //   zoom-in，远去 fade-out 并微微 zoom-out；一次跨多层的上楼下楼动画无需任何专门编排。
-//   未登陆层（floor > 历史最高到层）经逐牌资格标量压 0（maxOpacity mask——爬升途经不提前亮相）。
+//   未登陆层（floor > 历史最高到层）经逐牌资格标量压 0（爬升途经不提前亮相）。
 //   敌人预告走单独轨道：**每层独立实例**，内容按 prep 快照的 floor 落到该层那枚牌上
 //   （层牌未登陆被资格标量压着 → 新层预告落定前必不亮相——没有换父，就没有
 //   「新敌人闪现旧层牌」的时序窗）。
 import * as THREE from 'three';
 import gsap from 'gsap';
 import { isBossFloor } from '../../core/run/runFlow.js';
+import { TOWER_TOTAL_FLOORS } from '../../core/run/towerLayout.js';
 import { UI_FONT } from '../richtext/uiFont.js';
-import { deferDisposeTexture } from '../deferredDispose.js';
-import { EnemyPreviewObject } from './EnemyPreviewObject.js';
+import { pinGpuResource, releaseGpuResource, replaceGpuResource } from '../gpuResources.js';
+import { FloorPreviewObject } from './FloorPreviewObject.js';
 import { playFloorClearRow } from '../fx/floorClearFx.js';
 
 const PX_PER_WU = 61;        // 塔深处屏幕换算（1280×720 下 ≈61px/wu；烘焙逻辑像素按它折世界尺寸）
@@ -30,7 +31,7 @@ const _smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - 
 // 两端渐隐的横线（共享烘焙）
 let _lineTex = null;
 function lineTexture() {
-  if (_lineTex || typeof document === 'undefined') return _lineTex;
+  if (_lineTex) return _lineTex;
   const c = document.createElement('canvas');
   c.width = 128; c.height = 8;
   const g = c.getContext('2d');
@@ -43,16 +44,17 @@ function lineTexture() {
   g.fillRect(0, 0, 128, 8);
   _lineTex = new THREE.CanvasTexture(c);
   _lineTex.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(_lineTex, 'floorChrome:line');
   return _lineTex;
 }
 
 export class FloorChromeObject extends THREE.Group {
-  constructor({ unitArt = null } = {}) {
+  constructor({ unitArt }) {
     super();
     this.name = 'floorChrome';
     this._floor = 1;           // 当前层（敌人预告挂点 + 必建锚）
     this._landed = 0;          // 登陆水位线：floor > _landed 的楼层牌整体压 0
-    this._total = 44;
+    this._total = TOWER_TOTAL_FLOORS;
     this._markers = new Map(); // floor -> { group, mats..., elig, op, digitsCX, digitsTop }
     this._focusY = null;       // 相机取景高度（世界 y；宿主每帧喂）
     this._anchorFor = null;    // (floor) => {x,y,z} 世界位（宿主注入：塔局部 → 世界）
@@ -64,7 +66,7 @@ export class FloorChromeObject extends THREE.Group {
     this._geoUnit = new THREE.PlaneGeometry(1, 1);
     this._unitArt = unitArt;
     this._clearFx = null;    // 在途「楼层通过」残影演出（playClear 建；done/dispose 收）
-    // 敌人预告：每层独立实例（floor → EnemyPreviewObject），内容按快照 floor 寻址；
+    // 楼层内容预告：每层独立实例（floor → FloorPreviewObject），内容按快照 floor 寻址；
     // 任意时刻只有内容所属层的实例有 entries（其它层清空），拾取 id 因此不撞
     this._previews = new Map();
     this._picker = null;     // 拾取器（宿主注入；转发现存/未来实例）
@@ -120,50 +122,47 @@ export class FloorChromeObject extends THREE.Group {
     const boss = isBossFloor(floor);
     const S = 3, numPx = 82, unitPx = 26, pad = 22, gap = 8;
     const numeral = `${floor}`;
-    let wD = 1.6, digitsH = 1.2, digitsY = 0;
-    if (typeof document !== 'undefined') {
-      const c = document.createElement('canvas');
-      const g = c.getContext('2d');
-      g.font = `${numPx}px ${UI_FONT}`;
-      const numW = g.measureText(numeral).width;
+    let wD, digitsH, digitsY;
+    const c = document.createElement('canvas');
+    const g = c.getContext('2d');
+    g.font = `${numPx}px ${UI_FONT}`;
+    const numW = g.measureText(numeral).width;
+    g.font = `${unitPx}px ${UI_FONT}`;
+    const unitW = g.measureText('层').width;
+    const W = Math.ceil(numW + gap * 2 + unitW * 2 + pad * 2);
+    const H = Math.ceil(numPx * 1.15 + pad * 2);
+    c.width = W * S; c.height = H * S;
+    g.scale(S, S);
+    g.textBaseline = 'alphabetic';
+    g.lineJoin = 'round';
+    const baseline = pad + numPx * 0.82;
+    const ink = boss ? '#e85a5a' : '#f2f2f2';
+    const unitInk = boss ? 'rgba(232,90,90,0.85)' : 'rgba(198,205,216,0.85)';
+    const outline = 'rgba(10,10,16,0.92)';
+    const pass = (fill) => {
       g.font = `${unitPx}px ${UI_FONT}`;
-      const unitW = g.measureText('层').width;
-      const W = Math.ceil(numW + gap * 2 + unitW * 2 + pad * 2);
-      const H = Math.ceil(numPx * 1.15 + pad * 2);
-      c.width = W * S; c.height = H * S;
-      g.scale(S, S);
-      g.textBaseline = 'alphabetic';
-      g.lineJoin = 'round';
-      const baseline = pad + numPx * 0.82;
-      const ink = boss ? '#e85a5a' : '#f2f2f2';
-      const unitInk = boss ? 'rgba(232,90,90,0.85)' : 'rgba(198,205,216,0.85)';
-      const outline = 'rgba(10,10,16,0.92)';
-      const pass = (fill) => {
-        g.font = `${unitPx}px ${UI_FONT}`;
-        if (fill) g.fillStyle = unitInk; else { g.strokeStyle = outline; g.lineWidth = 5; }
-        fill ? g.fillText('第', pad, baseline) : g.strokeText('层', pad , baseline);
-        g.font = `${numPx}px ${UI_FONT}`;
-        if (fill) g.fillStyle = ink; else { g.strokeStyle = outline; g.lineWidth = 7; }
-        fill ? g.fillText(numeral, pad + unitW + gap, baseline) : g.strokeText(numeral, pad + unitW + gap, baseline);
-        g.font = `${unitPx}px ${UI_FONT}`;
-        if (fill) g.fillStyle = unitInk; else { g.strokeStyle = outline; g.lineWidth = 5; }
-        fill ? g.fillText('层', pad + unitW + gap + numW + gap, baseline) : g.strokeText('层', pad + unitW + gap + numW + gap, baseline);
-      };
-      g.shadowColor = 'rgba(0,0,0,0.55)'; g.shadowBlur = 10; g.shadowOffsetY = 3;
-      pass(false);
-      g.shadowColor = 'rgba(0,0,0,0)'; g.shadowBlur = 0; g.shadowOffsetY = 0;
-      pass(true);
-      const tex = new THREE.CanvasTexture(c);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = 4;
-      deferDisposeTexture(m.digitsMat.map);
-      m.digitsMat.map = tex;
-      m.digitsMat.needsUpdate = true;
-      wD = W / PX_PER_WU;
-      digitsH = H / PX_PER_WU;
-      // 数字躯干（cap height）中心对上连线高度：cap 中心距画布顶 ≈ baseline - 0.30×字号
-      digitsY = (H / 2 - (baseline - numPx * 0.30)) / PX_PER_WU;
-    }
+      if (fill) g.fillStyle = unitInk; else { g.strokeStyle = outline; g.lineWidth = 5; }
+      fill ? g.fillText('第', pad, baseline) : g.strokeText('第', pad, baseline);
+      g.font = `${numPx}px ${UI_FONT}`;
+      if (fill) g.fillStyle = ink; else { g.strokeStyle = outline; g.lineWidth = 7; }
+      fill ? g.fillText(numeral, pad + unitW + gap, baseline) : g.strokeText(numeral, pad + unitW + gap, baseline);
+      g.font = `${unitPx}px ${UI_FONT}`;
+      if (fill) g.fillStyle = unitInk; else { g.strokeStyle = outline; g.lineWidth = 5; }
+      fill ? g.fillText('层', pad + unitW + gap + numW + gap, baseline) : g.strokeText('层', pad + unitW + gap + numW + gap, baseline);
+    };
+    g.shadowColor = 'rgba(0,0,0,0.55)'; g.shadowBlur = 10; g.shadowOffsetY = 3;
+    pass(false);
+    g.shadowColor = 'rgba(0,0,0,0)'; g.shadowBlur = 0; g.shadowOffsetY = 0;
+    pass(true);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    replaceGpuResource(m.digitsMat, 'map', tex);
+    m.digitsMat.needsUpdate = true;
+    wD = W / PX_PER_WU;
+    digitsH = H / PX_PER_WU;
+    // 数字躯干（cap height）中心对上连线高度：cap 中心距画布顶 ≈ baseline - 0.30×字号
+    digitsY = (H / 2 - (baseline - numPx * 0.30)) / PX_PER_WU;
     const dRight = -(TICK.gap + TICK.len + 0.30);
     m.digits.scale.set(wD, digitsH, 1);
     m.digits.position.set(dRight - wD / 2, digitsY, 0);
@@ -173,7 +172,7 @@ export class FloorChromeObject extends THREE.Group {
 
   // ================= 对外 API =================
 
-  /** 当前层指针（预告挂点的语义已随每层独立实例消失——这里只保必建锚）。
+  /** 当前层指针（只保必建锚）。
    *  不动登陆水位线——爬升开始即调，途经层不许提前亮相。 */
   setFloor(floor, totalFloors = null) {
     floor = Math.max(1, floor ?? 1);
@@ -189,13 +188,14 @@ export class FloorChromeObject extends THREE.Group {
     this._ensureMarker(floor);
   }
 
-  /** prep 快照的敌人编成：按 opts.floor（快照楼层字段）落到**该层**的实例上——
-   *  其它层的实例清空（旧层敌人滞留 = 闪现病灶）；层牌未建顺带必建。 */
-  setEncounter(list, opts = {}) {
+  /** prep 快照的楼层内容（战斗类 = 敌人编成；房间类 = 身份符号）：按 opts.floor
+   *  （快照楼层字段）落到**该层**的实例上——其它层的实例清空（旧层内容滞留会在
+   *  别的层牌上闪现）；层牌未建顺带必建。 */
+  setFloorContent(payload, opts = {}) {
     const floor = Math.max(1, opts.floor ?? this._floor);
-    for (const [f, pv] of this._previews) if (f !== floor) pv.setEncounter([]);
+    for (const [f, pv] of this._previews) if (f !== floor) pv.setFloorContent({ encounter: [] });
     const pv = this._previewFor(floor);
-    pv.setEncounter(list, opts);
+    pv.setFloorContent(payload);
     pv.scale.setScalar(this.previewScaleFor(pv.layoutHalfWidth * 2));
     this._placePreviewInstance(floor, pv);
   }
@@ -210,7 +210,7 @@ export class FloorChromeObject extends THREE.Group {
   _previewFor(floor) {
     let pv = this._previews.get(floor);
     if (!pv) {
-      pv = new EnemyPreviewObject({ bakeText: null, unitArt: this._unitArt });
+      pv = new FloorPreviewObject({ unitArt: this._unitArt });
       if (this._picker) pv.attachPicker(this._picker);
       this._previews.set(floor, pv);
     }
@@ -238,7 +238,7 @@ export class FloorChromeObject extends THREE.Group {
     return { x: m.digitsCX, y: m.digitsTop + GAP_V + 11.2 * rowScale, z: 0 };
   }
 
-  /** 行宽（预告内部单位）→ 行组缩放（与 setEncounter 的预算自适应同式）。 */
+  /** 行宽（预告内部单位）→ 行组缩放（与 setFloorContent 的预算自适应同式）。 */
   previewScaleFor(rowInternal) {
     return Math.min(PREVIEW_SCALE, (WIDTH_BUDGET - 0.5) / Math.max(rowInternal, 1));
   }
@@ -318,15 +318,15 @@ export class FloorChromeObject extends THREE.Group {
     for (const [, pv] of this._previews) { pv.removeFromParent(); pv.dispose(); }
     this._previews.clear();
     for (const [, m] of this._markers) {
-      m.pinMat.dispose();
-      m.tickMat.dispose();   // 线纹理是模块级共享烘焙，不销
-      deferDisposeTexture(m.digitsMat.map);
-      m.digitsMat.dispose();
+      releaseGpuResource(m.pinMat);
+      releaseGpuResource(m.tickMat);   // 线纹理是模块级共享烘焙，不销
+      releaseGpuResource(m.digitsMat.map);
+      releaseGpuResource(m.digitsMat);
       m.group.removeFromParent();
     }
     this._markers.clear();
-    this._geoPin.dispose();
-    this._geoUnit.dispose();
+    releaseGpuResource(this._geoPin);
+    releaseGpuResource(this._geoUnit);
     this.removeFromParent();
   }
 }

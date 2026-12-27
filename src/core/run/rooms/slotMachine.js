@@ -3,20 +3,20 @@ import {
   availablePacks, packCardPool, commonPool, rewardTierTable, rewardTierCap,
   rollTiered,
 } from '../rewards.js';
-import { draftRelic, draftRelics } from '../../relics/draft.js';
-import { grantRelic } from '../prep.js';
-import { promoteCard, gatedPromotionTargets, canPromoteRuntime } from '../promotion.js';
+import { draftRelic, draftRelics, rarityOf } from '../../relics/draft.js';
+import { grantRelic, removeRelic } from '../prep.js';
+import { promoteOrThrow, gatedPromotionTargets, canPromoteRuntime } from '../promotion.js';
 import { getSkillDefinition } from '../../skills/registry.js';
 import { getRelicDefinition } from '../../relics/registry.js';
 import { getEffectDefinition } from '../../effects/registry.js';
 import { recordGold } from '../runStats.js';
+import { weightedPick } from '../../state/rng.js';
 
 // 老虎机（SLOT_MACHINE.md）：**资源交换**——花费金币 roll，产出可放弃；吞噬遗物/卡换金币。
 //
-// 本文件是**引擎**（headless 与前端共用同一份）。前端目前是占位 UI（能用即可，视觉效果后做）。
+// 本文件是**引擎**（headless 与前端共用同一份）。
 //
-// 已实装
-//   · 赠抽：每次进老虎机房免费赠送 2 抽（免费抽照常计入粉碎/安慰奖/保底爬坡）
+//   · 赠抽：每次进商店房免费赠送 SLOT.freeRollsPerVisit 抽（免费抽照常计入粉碎/安慰奖/保底爬坡）
 //   · 涨价：单价 7 起，每次付费 roll 后 +5（粉碎换金兼负删卡主渠道）
 //   · 保底：小奖 18% 起、每次未中 +7%；大奖 2% 起、每次未中 +2%；中奖后各自重置；
 //           小奖+大奖 > 100% 时小奖实际按 (100% − 大奖) 计
@@ -27,13 +27,12 @@ import { recordGold } from '../runStats.js';
 //           S 级嚼不动（吐出来）；诅咒卡 → 下次 roll 免费
 //   · 故事模式：第 5/11 次小奖必为瑞米的苹果；拿到两个后第 2 次大奖必为金苹果
 //
-// 未实装（下一批）：**银行机**（存取款/连击利率/超额取款的恶魔 roll）与**恶魔 roll 的 24 个词条**
-//   —— 后者需要 `脆弱`/`伤残` 等尚未实装的效果与「下一场战斗」「下三场战斗」的跨战斗计时。
+// 同房的银行机见 rooms/bank.js。
 
 export const SLOT = Object.freeze({
   baseCost: 7,        // 首次单价
   costStep: 5,        // 每次付费 roll 后涨价
-  freeRollsPerVisit: 1, // 每次进房赠送的免费抽数（D5）
+  freeRollsPerVisit: 1, // 每次进房赠送的免费抽数
   minorBase: 0.18, minorStep: 0.07,   // 小奖概率（未中即累加，中奖重置）
   majorBase: 0.02, majorStep: 0.02,   // 大奖概率
   devourEvery: 7,     // 每累积这么多次 roll 可吞噬一次
@@ -59,7 +58,7 @@ export const SLOT = Object.freeze({
 });
 
 /**
- * 离房安慰奖（SLOT_MACHINE.md §老虎机）：**进房后拉了 2 次以上杆且一次都没中奖**，
+ * 离房安慰奖（SLOT_MACHINE.md）：**进房后拉杆次数达到 SLOT.giftAfterPulls 且一次都没中奖**，
  * 离开房间时老虎机送一份「可乐 / 鸡腿」二选一。效果文本是唯一事实源（面板、场景演出、
  * 获得物特写都读它）；颜色等表现由 Stage 侧自己定。
  */
@@ -84,42 +83,39 @@ export const SLOT_GIFTS = Object.freeze({
   },
 });
 
-const intIn = (range, rng) => range[0] + Math.floor(rng.next() * (range[1] - range[0] + 1));
-const rarOf = (def) => (['C', 'B', 'A', 'S'].includes(def?.rarity) ? def.rarity : 'C');
-
 // ---- 机器状态 ----
 
+// 本次遇到的老虎机瞬态是否尚未建立（没摸过机器，或不是本层那台）
+const slotStale = (run) => !run.slot || run.slot.floor !== run.floor;
+
+/** 本层老虎机的初始瞬态（计数全零）。 */
+const freshSlotState = (run) => ({ floor: run.floor, rolls: 0, sinceMinor: 0, sinceMajor: 0 });
+
 /**
- * 进房初始化（runFlow.completeRewards 在踏入老虎机房时调用）：瞬态机器状态 + 本房
- * 免费抽赠送（D5）。赠送必须发生在**进房时机**——早先挂在 slotState 懒初始化里时，
+ * 进房初始化（runFlow.enterRoomEffects 在踏入商店房时调用）：瞬态机器状态 + 本房
+ * 免费抽赠送。赠送必须发生在**进房时机**——挂在 slotState 懒初始化里时，
  * spinSlot 在懒初始化之前读免费次数，任何"进房后先 spin 后渲染"的调用序（headless
- * 回放即如此）都会让本房第一拉错误走付费分支（试玩实录过 -5 金且免费次数
- * 不减；浏览器因进房即建面板而侥幸无恙）。
+ * 回放即如此）都会让本房第一拉错误走付费分支。
  */
 export function enterSlotRoom(run) {
-  const fresh = !run.slot || run.slot.floor !== run.floor;
-  if (fresh) run.slot = { floor: run.floor, rolls: 0, sinceMinor: 0, sinceMajor: 0 };
-  if (fresh) run.slotFreeRolls = (run.slotFreeRolls ?? 0) + SLOT.freeRollsPerVisit;
+  if (!slotStale(run)) return;
+  run.slot = freshSlotState(run);
+  run.slotFreeRolls = (run.slotFreeRolls ?? 0) + SLOT.freeRollsPerVisit;
 }
 
-/** 本次遇到的老虎机瞬态（懒初始化兜底——正常流由 enterSlotRoom 先行；只建瞬态不发免费抽）。 */
+/** 本次遇到的老虎机瞬态（懒初始化——正常流由 enterSlotRoom 先行；只建瞬态不发免费抽）。 */
 function slotState(run) {
-  if (!run.slot || run.slot.floor !== run.floor) {
-    run.slot = { floor: run.floor, rolls: 0, sinceMinor: 0, sinceMajor: 0 };
-  }
+  if (slotStale(run)) run.slot = freshSlotState(run);
   return run.slot;
 }
 
 /** 当前单价：SLOT.baseCost 起，每次付费 roll 后 +SLOT.costStep（免费 roll 不涨价）。纯读——不初始化机器状态。 */
-export const spinCost = (run) => SLOT.baseCost
+const spinCost = (run) => SLOT.baseCost
   + SLOT.costStep * (run.slot?.floor === run.floor ? run.slot.rolls : 0);
 
 /** 吞噬进度（**跨遇到累积**，用掉即清零）。 */
 export const devourProgress = (run) => run.slotDevour ?? 0;
 export const devourReady = (run) => devourProgress(run) >= SLOT.devourEvery;
-
-/** 待结算的产出（roll 出来的东西挂在这里，等玩家领取或放弃）。 */
-export const slotPending = (run) => run.slotPending ?? null;
 
 /**
  * 离房安慰奖是否欠着：**同一层内累计拉杆 ≥ SLOT.giftAfterPulls 次且全程零获奖**、且还没领过
@@ -179,23 +175,19 @@ const choiceOf = (defs) => ({
   choices: defs.map(d => ({ id: d.id, name: d.name ?? d.id })),
 });
 
-/** 随机一张「可升级卡」的升级后复制品（可选加入牌库，**不替换原有卡**）。 */
+/** 随机一张「可升级卡」的升级后复制品（可选加入牌库，**不替换原有卡**）：取该卡第一个晋升目标。 */
 function rollUpgradeCopy(run) {
-  const upgradable = run.player.deck.filter((rt) => {
-    const def = getSkillDefinition(rt.defId);
-    return gatedPromotionTargets(run, def).length > 0;
-  });
+  const upgradable = run.player.deck.filter(rt => canPromoteRuntime(rt, run));
   if (!upgradable.length) return null;
   const rt = upgradable[Math.floor(run.rng.next() * upgradable.length)];
-  const target = gatedPromotionTargets(run, getSkillDefinition(rt.defId))[0];
-  return target ?? null;
+  return gatedPromotionTargets(run, getSkillDefinition(rt.defId))[0];
 }
 
 /** 小奖：返回 payload（null = 该奖项当前无货，换一个再掷）。
  *  卡类奖项走 normal 通道（C/B，与体系等级脱钩）。 */
 function makeMinor(run, kind) {
   switch (kind) {
-    case 'moneySmall': return { money: intIn(SLOT.moneySmall, run.rng) };
+    case 'moneySmall': return { money: run.rng.int(...SLOT.moneySmall) };
     case 'heal': return { healPct: SLOT.healPct };
     case 'pack': {
       const packs = availablePacks(run).map(p => p.id);
@@ -205,7 +197,7 @@ function makeMinor(run, kind) {
       return defs.length ? { packId, ...choiceOf(defs) } : null;
     }
     case 'highCard': {
-      // 「任意一张高级卡」：新等阶制下 = B 阶（normal 通道的顶档；A 直出是大奖/精英的特权）
+      // 「任意一张高级卡」= B 阶（normal 通道的顶档；A 直出是大奖/精英的特权）
       const packs = availablePacks(run).map(p => p.id);
       const high = packs.flatMap(p => packCardPool(run, p, 'B'))
         .filter(d => d.tier === 'B');
@@ -214,7 +206,7 @@ function makeMinor(run, kind) {
       return choiceOf(rollTiered(run, pool, 3, rewardTierTable('normal')));
     }
     case 'commonCard': {
-      // 「低级灰卡」：新等阶制下 = C 阶通用卡
+      // 「低级灰卡」= C 阶通用卡
       const low = commonPool(run, 'B').filter(d => d.tier === 'C');
       const use = low.length ? low : commonPool(run, 'B');
       return use.length ? choiceOf(rollTiered(run, use, 3, rewardTierTable('normal'))) : null;
@@ -240,10 +232,10 @@ function makeMinor(run, kind) {
  *  来源通道制）；S 永不入包，「超越」由 A 档承担。 */
 function makeMajor(run, kind) {
   switch (kind) {
-    case 'moneyBig': return { money: intIn(SLOT.moneyBig, run.rng) };
+    case 'moneyBig': return { money: run.rng.int(...SLOT.moneyBig) };
     case 'fullRestore': return { fullRestore: true };
     case 'packAbove': {
-      // 「齐平甚至超越灵脉等级」→ 新等阶制：elite 通道卡包（B/A 分布）
+      // 「齐平甚至超越灵脉等级」→ elite 通道卡包（B/A 分布）
       const packs = availablePacks(run).map(p => p.id);
       const packId = packs[Math.floor(run.rng.next() * packs.length)];
       const pool = packCardPool(run, packId, rewardTierCap('elite'));
@@ -270,7 +262,7 @@ function makeMajor(run, kind) {
     case 'randomUpgrades': return { upgrade: { kind: 'random', count: 2 } };
     case 'relicA': {
       const ids = draftRelics(run, 3, { rarity: 'A', sources: ['draft'] });
-      return ids.length ? { relicChoices: ids.map(id => ({ id, name: getRelicDefinition(id)?.name ?? id })) } : null;
+      return ids.length ? { relicChoices: ids.map(id => ({ id, name: getRelicDefinition(id).name })) } : null;
     }
     case 'relicS': {
       const ids = draftRelics(run, 1, { rarity: 'S', sources: ['draft'] });
@@ -285,24 +277,16 @@ function makeMajor(run, kind) {
   }
 }
 
-function pickWeighted(weights, rng) {
-  const keys = Object.keys(weights);
-  const total = keys.reduce((s, k) => s + weights[k], 0);
-  let roll = rng.next() * total;
-  for (const k of keys) { roll -= weights[k]; if (roll < 0) return k; }
-  return keys[keys.length - 1];
-}
-
 /** 带重掷地造一个奖项（该奖项当前无货时换同档另一个再掷，最多 8 次）。 */
 function makePrize(run, tier) {
   const weights = tier === 'major' ? SLOT.majorWeights : SLOT.minorWeights;
   const make = tier === 'major' ? makeMajor : makeMinor;
   for (let i = 0; i < 8; i++) {
-    const kind = pickWeighted(weights, run.rng);
+    const kind = weightedPick(Object.entries(weights), run.rng)[0];
     const payload = make(run, kind);
     if (payload) return { tier, kind, ...payload };
   }
-  return { tier, kind: 'moneySmall', money: intIn(SLOT.moneySmall, run.rng) }; // 兜底：总得给点什么
+  return { tier, kind: 'moneySmall', money: run.rng.int(...SLOT.moneySmall) }; // 兜底：总得给点什么
 }
 
 // ---- roll ----
@@ -312,7 +296,7 @@ function makePrize(run, tier) {
  * 产出不允许被下一次 roll 顶掉：还有未结算的产出时直接抛错。
  */
 export function spinSlot(run) {
-  if (run.currentRoom !== 'slot') throw new Error('当前不在老虎机房');
+  if (run.currentRoom !== 'shop') throw new Error('当前不在商店房（老虎机在商店房里）');
   if (run.slotPending) throw new Error('上一次的产出还没处理（领取或放弃）');
   // 恶魔 roll 挂着时机器是"恶魔形态"：先把词条选了（钱已经到手，不能拿钱跑）
   if (run.bank?.pendingRoll) throw new Error('先处理恶魔 roll（在机器上选一个词条）');
@@ -342,7 +326,7 @@ export function spinSlot(run) {
   if (!tier) {
     st.sinceMinor += 1;
     st.sinceMajor += 1;
-    // 未中奖不是"产出"：不挂 pending，玩家可以立刻再拉杆（headless 试玩 report-r1-A 缺陷#5）
+    // 未中奖不是"产出"：不挂 pending，玩家可以立刻再拉杆
     return { tier: 'none', kind: 'nothing', cost, free };
   }
   st.won = true;   // 本房中过奖 → 不再给离房安慰奖
@@ -444,8 +428,7 @@ export function declineSlotPrize(run, out = {}) {
 /** 免费指定升级的落地点（前端选卡界面 / headless 直接调）。分叉时 targetId 由升级子面板传入。 */
 export function slotUpgrade(run, uniqueID, targetId = null) {
   if (!run.slotUpgradePending) throw new Error('当前没有待指定的免费升级');
-  const r = promoteCard(run, uniqueID, targetId);
-  if (!r) throw new Error('该卡没有可用的升级目标');
+  const r = promoteOrThrow(run, uniqueID, targetId);
   run.slotUpgradePending = false;
   run.slotPending = null;
   return { kind: 'freeUpgrade', uniqueID, defId: r.defId };
@@ -455,14 +438,10 @@ export function slotUpgrade(run, uniqueID, targetId = null) {
 function randomUpgrade(run, n) {
   const done = [];
   for (let i = 0; i < n; i++) {
-    const pool = run.player.deck.filter((rt) => {
-      if (gatedPromotionTargets(run, getSkillDefinition(rt.defId)).length === 0) return false;
-      return true;
-    });
+    const pool = run.player.deck.filter(rt => canPromoteRuntime(rt, run));
     if (!pool.length) break;
     const rt = pool[Math.floor(run.rng.next() * pool.length)];
-    const next = promoteCard(run, rt.uniqueID);
-    if (next) done.push(next.defId);
+    done.push(promoteOrThrow(run, rt.uniqueID).defId); // 池已过 canPromoteRuntime 门禁，必有目标
   }
   return done;
 }
@@ -471,21 +450,18 @@ function randomUpgrade(run, n) {
 
 /** 可吞噬的遗物（S 嚼不动；已装备的也能吃——玩家自己的选择）。 */
 export function devourableRelics(run) {
-  return (run.player.relics ?? []).filter((id) => {
+  return (run.player.relics ?? []).flatMap((id) => {
     const def = getRelicDefinition(id);
-    return def && rarOf(def) !== 'S' && SLOT.devourValue.relic[rarOf(def)];
-  }).map(id => ({
-    id,
-    name: getRelicDefinition(id)?.name ?? id,
-    rarity: rarOf(getRelicDefinition(id)),
-  }));
+    const rarity = rarityOf(def);
+    return rarity !== 'S' && SLOT.devourValue.relic[rarity] ? [{ id, name: def.name, rarity }] : [];
+  });
 }
 
 /** 可吞噬的卡（按等阶计价；诅咒卡另有奖励）。 */
 export function devourableCards(run) {
   return (run.player.deck ?? []).map((rt, index) => {
     const def = getSkillDefinition(rt.defId);
-    return { index, uniqueID: rt.uniqueID, defId: rt.defId, name: def?.name ?? rt.defId, tier: def?.tier ?? 'C' };
+    return { index, uniqueID: rt.uniqueID, defId: rt.defId, name: def.name, tier: def.tier };
   }).filter(c => SLOT.devourValue.card[c.tier]);
 }
 
@@ -494,28 +470,22 @@ export function devourableCards(run) {
  * S 级遗物嚼不动（抛错）；诅咒卡（curse 标记）额外获得「下次 roll 免费」。
  */
 export function devourSlot(run, { kind, relicId = null, uniqueID = null } = {}) {
-  if (run.currentRoom !== 'slot') throw new Error('当前不在老虎机房');
+  if (run.currentRoom !== 'shop') throw new Error('当前不在商店房（老虎机在商店房里）');
   if (!devourReady(run)) throw new Error(`吞噬进度不足（${devourProgress(run)}/${SLOT.devourEvery}）`);
-  const roll = (range) => intIn(range, run.rng);
   let gold = 0;
   let freeRoll = false;
 
   if (kind === 'relic') {
-    const def = getRelicDefinition(relicId);
-    if (!def) throw new Error(`没有这件遗物：${relicId}`);
-    if (rarOf(def) === 'S') throw new Error('老虎机嚼了嚼，又将遗物吐了出来！它的牙齿似乎不如这件遗物一般坚固...');
-    const i = run.player.relics.indexOf(relicId);
-    if (i < 0) throw new Error(`背包里没有这件遗物：${relicId}`);
-    gold = roll(SLOT.devourValue.relic[rarOf(def)]);
-    run.player.relics.splice(i, 1);
-    run.player.equippedRelics = run.player.equippedRelics.filter(id => id !== relicId);
-    delete run.relicUses?.[relicId];
+    const rarity = rarityOf(getRelicDefinition(relicId));
+    if (rarity === 'S') throw new Error('老虎机嚼了嚼，又将遗物吐了出来！它的牙齿似乎不如这件遗物一般坚固...');
+    gold = run.rng.int(...SLOT.devourValue.relic[rarity]);
+    removeRelic(run, relicId);
   } else if (kind === 'card') {
     const idx = run.player.deck.findIndex(rt => rt.uniqueID === uniqueID);
     if (idx < 0) throw new Error(`牌库里没有这张卡：${uniqueID}`);
     const def = getSkillDefinition(run.player.deck[idx].defId);
-    gold = roll(SLOT.devourValue.card[def?.tier ?? 'C']);
-    if (def?.curse) { freeRoll = true; } // 诅咒卡：老虎机吃得满意
+    gold = run.rng.int(...SLOT.devourValue.card[def.tier]);
+    if (def.curse) { freeRoll = true; } // 诅咒卡：老虎机吃得满意
     run.player.deck.splice(idx, 1);
   } else {
     throw new Error('吞噬目标必须是遗物或卡牌');
@@ -530,5 +500,5 @@ export function devourSlot(run, { kind, relicId = null, uniqueID = null } = {}) 
 
 // 效果是否负面（全状态恢复时清除负面、保留正面）
 function isDebuff(effectId) {
-  return getEffectDefinition(effectId)?.type === 'debuff';
+  return getEffectDefinition(effectId).type === 'debuff';
 }

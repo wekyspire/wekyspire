@@ -1,8 +1,8 @@
-// 按钮牌面烘焙：扁平矩形底 + 灰描边 + 白字（的 UI 风格：
+// 按钮牌面烘焙：扁平矩形底 + 灰描边 + 白字。UI 风格：
 // **黑白主题：黑底白字灰描边、扁平化**——不要纵向渐变自体发光、不要金色描边大字）。
 // 与 bakeCardFace 同契约：返回 { texture, hitRegions, width, height }，
 // width/height 为排版局部坐标（10px/wu 约定，与牌面一致），texture 内部 scale 倍分辨率。
-// 仅浏览器可用（需真实 canvas）；单测由 BattleStage 回退到注入的 bakeLabel。
+// 需要真实 canvas。
 
 import * as THREE from 'three';
 import { UI_FONT } from './uiFont.js';
@@ -17,11 +17,9 @@ const THEMES = {
 
 /**
  * @param {object} data  { label, sublabel = null, enabled = true, active = false }
- * @param {object} options  { width = 150, height = 60, scale = 2, labelStyle }（局部坐标 10px/wu）
- *   labelStyle: { color, stroke, strokeWidth } —— 覆盖主题文字色（休息房操纵条要"白字黑边"，
- *   场景底子颜色杂，主题色没有黑描边时对比不够）
+ * @param {object} options  { width = 150, height = 60, scale = 2 }（局部坐标 10px/wu）
  */
-export function bakeButtonFace(data, { width = 150, height = 60, scale = 2, labelStyle = null } = {}) {
+export function bakeButtonFace(data, { width = 150, height = 60, scale = 2 } = {}) {
   const { label, sublabel = null, enabled = true, active = false } = data;
   const canvas = document.createElement('canvas');
   canvas.width = Math.ceil(width * scale);
@@ -40,13 +38,13 @@ export function bakeButtonFace(data, { width = 150, height = 60, scale = 2, labe
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const paint = (text, x, y, fontPx, fallbackColor) => {
+  // 主题色文字 + 深描边（主副标签同一处理：场景底色杂，裸字对比不够）
+  const paint = (text, x, y, fontPx, color) => {
     ctx.font = `${fontPx}px ${UI_FONT}`;
-    // 主标签走 labelStyle（白字黑边）；副标签沿用主题色，只补一层黑描边
     ctx.lineJoin = 'round';
-    ctx.lineWidth = labelStyle?.strokeWidth ?? Math.max(1.2, fontPx * 0.07); // 发丝级（与粗体互斥，见 textBakers 头注）
-    ctx.strokeStyle = labelStyle?.stroke ?? 'rgba(0,0,0,0.85)';
-    ctx.fillStyle = labelStyle ? (labelStyle.color ?? '#ffffff') : fallbackColor;
+    ctx.lineWidth = Math.max(1.2, fontPx * 0.07); // 发丝级（与粗体互斥，见 textBakers 头注）
+    ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+    ctx.fillStyle = color;
     ctx.strokeText(text, x, y);
     ctx.fillText(text, x, y);
   };

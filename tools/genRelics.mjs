@@ -1,7 +1,7 @@
 // 遗物缺图补齐（ComfyUI API · Qwen Image 2.1）：画风对齐 art_src/遗物/PROMPT_TEMPLATE.md
 // 的既定惯例（柔和厚涂、低完成度、单物居中、白描边贴剪影、55–70% 画布高）。
 // 与 genEnemies 的差别：遗物带白描边 → 不能用白底（白描边会被洪水抠图吃掉），
-// 固定洋红底（沿袭 seedream 遗物管线 --bg chroma 的做法），出图后走 tools/seedream/key.py
+// 固定洋红底，出图后走 tools/seedream/key.py
 // （边缘色估计 + 洪水填充，洋红底自动识别）。
 // 用法：node tools/genRelics.mjs [--dry] [--only=名1,名2] [--force]
 // 产物：art_src/遗物/out_comfy/<遗物名>.png（未抠图原图，抠图与入库另走 key.py + compress_art.py）
@@ -18,7 +18,7 @@ const ONLY = (process.argv.find(a => a.startsWith('--only=')) || '').split('=')[
 const STYLE = 'soft thick gouache digital painting, low completion, coarse visible brush strokes, simplified shapes, minimal detail, matte flat lighting, slightly top-down three-quarter view, single object centered floating, object height about sixty percent of canvas, generous margins on all sides, not touching frame edges, one clean continuous white outline ring of even thickness hugging the object silhouette, plain pure magenta background, flat uniform background color, no shadow, nothing else in frame, stylized game item icon art';
 const NEGATIVE = 'detailed, intricate, fine texture, photorealistic, photographic, 3d render, smooth airbrush gradients, bright saturated neon colors, clean vector, glossy, ornate, complex pattern, many small elements, high frequency detail, white background, black background, gradient background, environment, scenery, ground, ground shadow, drop shadow, reflection, text, numbers, signature, watermark, logo, border, frame, decorative pattern, person, hands, arrows, labels, multiple objects, set display, cropped at edge, touching the frame edge, sharp specular highlights';
 
-// 描述纪律（PROMPT_TEMPLATE 实测）：只写「是什么 + 大致轮廓 + 主色/主材质」，高频名词留白
+// 描述纪律：只写「是什么 + 大致轮廓 + 主色/主材质」，高频名词留白
 const RELICS = [
   { id: '塔的石头', prompt: 'a small flat stone flake chipped off from a brick wall, gray-beige, rough' },
   { id: '鸟羽', prompt: 'a single pure white feather, soft, faintly luminous' },
@@ -31,8 +31,8 @@ const RELICS = [
   { id: '囤囤鼠之宝藏', prompt: 'a gnawed acorn strung on a thin red cord' },
   { id: '破釜', prompt: 'an old black iron cauldron pot with a chipped rim and one clean hole punched through the bottom' },
   // 大剑 = 骑士设计稿同款（unit_player_sword 系列背上那柄）：厚重的朴素**双刃**直刃大剑，
-  // 剑身远长于宽、两条对称直刃收进一个棱角剑尖；严禁单刃/砍刀/弯刃/钩口/纹路
-  // （2026-10-11 用户两度验收打回：①过窄过装饰 ②「cleaver-like」生成了单刃大刀）
+  // 剑身远长于宽、两条对称直刃收进一个棱角剑尖；严禁过窄、过装饰、单刃/砍刀/弯刃/钩口/纹路
+  // （不写「cleaver-like」，会生成单刃大刀）
   { id: '大剑', prompt: 'a very long two-handed greatsword laid diagonally, straight double-edged blade with two symmetric straight cutting edges converging into an angular pointed tip, blade much longer than wide, thick heavy flat blade, plain dark blue-grey steel, no engravings no grooves no fuller no notches, one simple straight bar crossguard, plain dark wrapped grip, utilitarian unadorned, diagonal pose, fully inside the frame, wide margins', neg: 'single-edged, single edge blade, curved blade, cleaver, dao, broadsword, katana, scimitar, hook, sawtooth, fuller, engraving, runes, gemstone, gold' },
   { id: '戟', prompt: 'a very tall trident halberd with a thick black shaft and three thick blunt prongs, laid diagonally, diagonal pose, fully inside the frame, wide margins' },
 ];

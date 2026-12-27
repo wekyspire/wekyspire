@@ -1,5 +1,5 @@
-import { getRelicDefinition, hasRelic, allRelics } from '../relics/registry.js';
-import { isDraftable, FILLER_RELIC_ID } from '../relics/draft.js';
+import { getRelicDefinition } from '../relics/registry.js';
+import { FILLER_RELIC_ID } from '../relics/draft.js';
 import { PLAYER_BASE_AP, PLAYER_BASE_MANA } from '../state/player.js';
 
 // 战前准备阶段（RUN_DESIGN §4.5）：prep 阶段的遗物装卸与主动使用。
@@ -13,7 +13,7 @@ import { PLAYER_BASE_AP, PLAYER_BASE_MANA } from '../state/player.js';
 const SLOT_COST = (def) => (def?.nonSlot ? 0 : (Number.isFinite(def?.cost) ? def.cost : 1));
 
 /** 遗物是否"非槽位式"（恒生效、不需装备）。 */
-export const isNonSlot = (id) => !!getRelicDefinition(id)?.nonSlot;
+export const isNonSlot = (id) => !!getRelicDefinition(id).nonSlot;
 
 /** 已激活的遗物 id：装备中的 + 全部非槽位式的（战斗挂载与 run 修正都按这个口径）。 */
 export function activeRelics(run) {
@@ -65,13 +65,13 @@ export function refreshRunModifiers(run, battleState = null) {
   const patch = { maxMana: 0, maxActionPoints: 0, attack: 0, defense: 0, maxHandSize: 0, chantCapacity: 0 };
   for (const id of activeRelics(run)) {
     const def = getRelicDefinition(id);
-    const mods = def?.runModifiers;
+    const mods = def.runModifiers;
     const add = typeof mods === 'function' ? mods(p) : (mods ?? {});
     for (const k of Object.keys(patch)) patch[k] += add[k] ?? 0;
     // 遗物声明的**战斗级**修正：只在战斗内折入（生命周期 = 一场战斗，
     // 传 battleState 才生效；prep 装卸时自动不计）。
     if (battleState) {
-      const bmods = def?.battleModifiers;
+      const bmods = def.battleModifiers;
       const badd = typeof bmods === 'function' ? bmods(p) : (bmods ?? {});
       for (const k of Object.keys(patch)) patch[k] += badd[k] ?? 0;
     }
@@ -126,12 +126,26 @@ export function grantRelic(run, relicId) {
   return run;
 }
 
+/**
+ * 遗物离背包的唯一入口（吞噬 / 古尔帕斯收购 / 调试移除）：背包、装备表、次数表全清，
+ * 随后重算 run 修正。不在背包里直接抛错。
+ */
+export function removeRelic(run, relicId) {
+  const p = run.player;
+  const i = p.relics.indexOf(relicId);
+  if (i < 0) throw new Error(`背包中没有遗物：${relicId}`);
+  p.relics.splice(i, 1);
+  p.equippedRelics = p.equippedRelics.filter(id => id !== relicId);
+  delete run.relicUses[relicId];
+  refreshRunModifiers(run);
+}
+
 /** 装备遗物：Σcost ≤ relicSlots；非槽位式不进装卸界面故不可装备。 */
 export function equipRelic(run, relicId) {
   if (!run.player.relics.includes(relicId)) throw new Error(`背包中没有遗物：${relicId}`);
   if (run.player.equippedRelics.includes(relicId)) throw new Error(`遗物已装备：${relicId}`);
   const def = getRelicDefinition(relicId);
-  if (def?.nonSlot) throw new Error(`非槽位式遗物无需装备（恒生效）：${relicId}`);
+  if (def.nonSlot) throw new Error(`非槽位式遗物无需装备（恒生效）：${relicId}`);
   const cost = SLOT_COST(def);
   if (usedSlots(run) + cost > run.player.relicSlots) {
     throw new Error(`遗物槽不足（占 ${cost}，已用 ${usedSlots(run)}/${run.player.relicSlots}），先卸下再装备`);
@@ -163,5 +177,3 @@ export function prepUseRelic(run, relicId) {
   refreshRunModifiers(run);
   return run;
 }
-
-export { hasRelic, allRelics, isDraftable };

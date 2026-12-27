@@ -15,12 +15,13 @@ export const ENEMY_HIT_SPELLS = Object.freeze({
 
 // 逐敌专属命中 beat（Boss 主题化）：defId → async (ctx, deps, {fx, unit, dealt, fromX})。
 // fx.tier 仍是三档决议（normal/rapid/heavy），Boss beat 只换视觉皮（palette + garnish），
-// 共享底座是导出的 enemyImpactBeat。注册口给 fx/scripts/bosses/ 一文件一 Boss
-// （内容归属原则）；未注册 = 三式通配。注册随 BattleStage 模块加载发生，早于任何战斗。
+// 共享底座是导出的 enemyImpactBeat。注册口给 fx/scripts/bosses/（一文件一 Boss）
+// 与 fx/scripts/enemies/，内容归属原则；未注册 = 三式通配。注册随 BattleStage
+// 模块加载发生，早于任何战斗。
 const ENEMY_HIT_BEATS = new Map();
 export function registerEnemyHitBeat(defId, fn) { ENEMY_HIT_BEATS.set(defId, fn); }
 
-// 小怪命中主题表（2026-10-15 敌人演出批）：defId → { pal, garnish }——
+// 小怪命中主题表：defId → { pal, garnish }——
 // 不重写 beat 编排（三式底座不动），只换命中瞬间的配色与主题附加粒子。
 // pal 键对位 enemyImpactBeat 的 pal 参数（color/hot/rim/sparkColor/dustColor 等）；
 // garnish(ctx, deps, {unit, at, heavy, dealt, swing, s}) = 命中一拍的种族附加件
@@ -29,7 +30,8 @@ const ENEMY_HIT_THEMES = new Map();
 export function registerEnemyHitTheme(defId, theme) { ENEMY_HIT_THEMES.set(defId, theme); }
 
 // 远程型敌人名单：命中拍的「蓄势后拉 → 发力突进」对它们是错语言（施法者/射击机器/
-// 扎根植物不扑人——身体语言由 act 起手的投射物承担）。注册口同在 fx/scripts/bosses/。
+// 扎根植物不扑人——身体语言由 act 起手的投射物承担）。注册口在 fx/scripts/bosses/
+// 与 fx/scripts/enemies/。
 const ENEMY_NO_LUNGE = new Set();
 export function registerEnemyNoLunge(defId) { ENEMY_NO_LUNGE.add(defId); }
 export function enemyLungeSuppressed(defId) { return ENEMY_NO_LUNGE.has(defId); }
@@ -38,7 +40,7 @@ export function enemyLungeSuppressed(defId) { return ENEMY_NO_LUNGE.has(defId); 
 // g = { src, sx, sy, sz, ux, uz, reach, dist, unit }。契约同通用三段：approach
 // 在命中前 await 演完（末帧 = 锋尖抵近，受击演出自此起），recover 返回 promise
 // 与受击并行收尾；onKill 自理归位归零。签名飞行语言（史莱姆跳扑等，
-// ENEMY_FX.md）注册在 fx/scripts/enemies/。
+// ENEMY_FX.md）注册在 fx/scripts/enemies/ 与 fx/scripts/bosses/。
 const ENEMY_LUNGE_OVERRIDES = new Map();
 export function registerEnemyLunge(defId, choreo) { ENEMY_LUNGE_OVERRIDES.set(defId, choreo); }
 export function enemyLungeOverrideOf(defId) { return ENEMY_LUNGE_OVERRIDES.get(defId) ?? null; }

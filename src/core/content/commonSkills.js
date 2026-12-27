@@ -3,7 +3,7 @@
 //   汲取 = 魏启获取（纳气存气 + 护盾/AP 代价），跨战斗资源引擎的战斗内表达；
 //   激发 = 魏启 → AP 的即时转换（AP 获取不受上限截断，爆发蓄能语义）。
 // 魏启罐系列无费用无冷却，纯消耗品（纳气 N，打出即焚）。
-// §2 散卡：杂技（下一张进入牌库的卡抽回手牌）。
+// 散卡：杂技（下一张进入牌库的卡抽回手牌）。
 
 import { registerSkill } from '../skills/registry.js';
 import { enemyTarget } from './skills.js';
@@ -11,7 +11,8 @@ import { zoneOf } from '../state/battleState.js';
 import { AddEffectInstruction } from '../instructions/effects.js';
 import { DealDamageInstruction, GainShieldInstruction, ApplyHealInstruction } from '../instructions/combat.js';
 import { GainActionPointsInstruction, GainManaInstruction } from '../instructions/resources.js';
-import { PlayerTurnEndInstruction } from '../instructions/turn.js';
+import { PlayerTurnEndInstruction, PlayerTurnStartInstruction } from '../instructions/turn.js';
+import { registerEffect } from '../effects/registry.js';
 import {
   AddCardInstruction, DiscardCardInstruction, MoveCardInstruction, TransformCardInstruction,
   DrawCardsInstruction,
@@ -19,7 +20,67 @@ import {
 import { UseSkillInstruction, SkillCooldownInstruction } from '../instructions/skill.js';
 import { ChantTriggerInstruction } from '../instructions/turn.js';
 import { applyBattleModifier } from '../run/prep.js';
-import { requestHandSelection, selected } from './cardKit.js';
+import {
+  requestHandSelection, selected, attackDamage, attackAmount, previewDamageAmount,
+  resolvedDamageText, drawCards, gainShield, addEffect,
+} from './cardKit.js';
+
+// 肉鸽通用牌。三张独立散卡，分别给重盾、连击和跨回合留手提供解法。
+const tactics = {
+  type: 'normal', pack: 'common', endlessOnly: true, openingChoice: true, cardMode: 'normal',
+  cost: { mana: 0, actionPoint: 1 }, charges: { max: 1, cooldownTurns: 2 },
+};
+const edgeText = n => `${n}/named{穿透}伤害，抽1`;
+registerSkill({
+  ...tactics, id: 'testEdgeC', series: 'testEdge', image: 'testEdge', name: '试锋', tier: 'C', targetMode: 'enemy',
+  use(sctx) {
+    attackDamage(sctx, 5, { pierce: true });
+    drawCards(sctx, 1);
+    return true;
+  },
+  describe: () => edgeText(5),
+  battleDescribe: sctx => edgeText(previewDamageAmount(sctx, attackAmount(sctx, 5), [], { pierce: true, range: true })),
+});
+
+const rainText = hit => `${hit}×4，出牌时目标已/named{破防}则返还1行动力`;
+registerSkill({
+  ...tactics, id: 'downpourB', series: 'downpour', image: 'downpour', name: '骤雨', tier: 'B', targetMode: 'enemy',
+  cost: { mana: 1, actionPoint: 1 },
+  use(sctx) {
+    const target = enemyTarget(sctx);
+    if (!target) return true;
+    if (target.guard?.broken) sctx.kernel.submitInstruction(new GainActionPointsInstruction({ amount: 1 }));
+    for (let i = 0; i < 4; i++) attackDamage(sctx, 3, { target });
+    return true;
+  },
+  describe: () => rainText('3伤害'),
+  battleDescribe: sctx => rainText(resolvedDamageText(sctx, 3)),
+});
+
+registerEffect({
+  id: 'bankedAction', name: '待发', type: 'buff', stacking: 'count', icon: '拳', color: 'blue',
+  description: '下回合开始时获得层数等量的行动力，随后移除。',
+  subscriptions: unit => [{
+    when: PlayerTurnStartInstruction, phase: 'post',
+    react(instr, ctx) {
+      const amount = unit.getEffectStacks('bankedAction');
+      ctx.kernel.submitInstruction(new GainActionPointsInstruction({ amount }), instr);
+      ctx.kernel.submitInstruction(new AddEffectInstruction({
+        target: unit, effectId: 'bankedAction', stacks: -amount,
+      }), instr);
+    },
+  }],
+});
+
+registerSkill({
+  ...tactics, id: 'gatherForceC', series: 'gatherForce', image: 'gatherForce', name: '按兵', tier: 'C', targetMode: 'none',
+  use(sctx) {
+    gainShield(sctx, 4);
+    addEffect(sctx, 'bankedAction', 1);
+    return true;
+  },
+  describe: () => '4护盾，/effect{待发}1',
+});
 
 // ---- 状态卡（敌方塞入，非奖励池）----
 
@@ -312,7 +373,7 @@ const psiShield = (id, name, tier, shield, promotesTo) => registerSkill({
 psiShield('psiShieldC', '灵力护盾', 'C', 6, 'psiShieldB');
 psiShield('psiShieldB', '灵能护盾', 'B', 8);
 
-// ---- §2 散卡 ----
+// ---- 散卡 ----
 
 // 杂技（A，1AP）：下一张进入牌库的卡抽回手牌。
 // 「进入牌库」覆盖三条主要路径：打出的卡收尾回库（UseSkill POST）、弃牌回库

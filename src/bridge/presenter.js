@@ -2,22 +2,22 @@ import { EventNames } from './events.js';
 import { enqueueAnimInstruction, WIRE_END_GATE } from './wire.js';
 
 // BridgePresenter：Core presenter 接口的默认实现。
-// 翻译规则（老版 animationSequencer + 两套状态设计的继承）：
+// 翻译规则：
 //   战斗事件 → sequencer 动画指令。sequencer 是 command queue（多指令可并发 running，
 //              tags/waitTags 决定阻塞；默认 waitTags=['all'] = 严格串行），
 //              时长走 ANIM_TIMING 超时兜底，start 时经 frontendBus 发给 Stage，
 //              Stage 播完回 finish。所有参与时序的 non-trivial 动画都应由它编排，
 //              只有 fire-and-forget 的小特效（粒子、脉冲）允许旁路。
 //   状态同步 → **sync 动画指令**（tags:['state']）：前端显示状态只在 sync 节拍推进，
-//              快照在指令 start 时拉取（合并此前全部变更）。每个 presenter 方法按
+//              快照在入队时捕获（合并此前全部变更）。每个 presenter 方法按
 //              方向决定 sync 与动画节拍的相对位置：
 //                效果类（伤害/治疗/…）→ anim 先，sync 后（演完再变数字）
 //                入场类（抽牌/造牌/…）→ sync 先，anim 后（先转移再播动画）
 //                离场类（弃/焚/迁移）  → anim 先，sync 后（飞进坟堆数字才+1）
-//   生命周期 → battleStart 直接事件（不等动画，另发一次 sync 建初始场景）；
-//              battleEnd 走队列尾闸——前置动画全部完成后才发 BATTLE_END（S0）。
+//   生命周期 → battleStart 只发一次 sync 建初始场景（不等动画）；
+//              battleEnd 走队列尾闸——前置动画全部完成后才发 BATTLE_END。
 //   requestInput → sync（玩家决策前显示状态必须最新）+ 回调给 interactionHandler。
-// 每次调用都 markDirty：状态投影统一在这里标脏（替代旧仓库的 Vue watch）。
+// 每次调用都 markDirty：状态投影统一在这里标脏。
 // 兜底：markDirty 后若没有任何显式 sync 覆盖（Core 存在不经 presenter 的迁移），
 // bridge 在 tick 末补一次 syncState——显示状态永远不会长期滞留。
 export function createBridgePresenter({
@@ -56,11 +56,8 @@ export function createBridgePresenter({
     // 兜底出口：bridge 在 tick 末发现脏状态无显式 sync 覆盖时调用
     syncState,
 
-    battleStart: ({ battleState }) => {
+    battleStart: () => {
       markDirty();
-      backendBus.emit(EventNames.BATTLE_START, {
-        enemies: battleState.enemies.map(e => ({ uniqueID: e.uniqueID, name: e.name })),
-      });
       syncState(); // 初始场景经同一通道建立（队列空闲 → 立即应用）
     },
     battleEnd: ({ result }) => {
@@ -69,8 +66,8 @@ export function createBridgePresenter({
       // 不补 'death' 的话幕间转场会把还在倾倒/焚毁的尸体切走）；死亡彼此并行，
       // 等待时长 = 最长一条死亡链而非串行和
       syncState({ waitTags: ['all', 'death'] }); // 终局状态（死亡/结果）同步给显示层
-      // BATTLE_END 排队尾（S0）：死亡动画与终局 sync 全部完成后才发射，
-      // run 层的幕间转场/切舞台不再打断尚未播完的终局演出。
+      // BATTLE_END 排队尾：死亡动画与终局 sync 全部完成后才发射，
+      // run 层的幕间转场/切舞台不会打断尚未播完的终局演出。
       // 自完结指令：发射即 finish（同步泵起后续——如 endBattle 入队的幕间黑幕）
       sequencer.enqueueInstruction({
         meta: { event: WIRE_END_GATE },
@@ -98,7 +95,10 @@ export function createBridgePresenter({
         log(`${p.source?.name ?? '环境'} 对 ${p.target.name} 的攻击被护盾完全吸收（吸收 ${p.shieldAbsorbed}）`, 'combat');
       } else if (p.dodged) {
         log(`${p.source?.name ?? '环境'} 对 ${p.target.name} 的攻击被闪避`, 'combat');
+      } else if (p.defenseBlocked > 0) {
+        log(`${p.target.name} 防住了这次攻击`, 'combat');
       }
+      if (p.guardBreak) log(`${p.target.name} 被破防，跳过下一次行动`, 'combat');
     },
     heal: (p) => {
       anim(EventNames.ANIM_HEAL, p);
@@ -122,16 +122,17 @@ export function createBridgePresenter({
       // 时刻）；自身同样旁挂——否则死亡时长经 sync 的 'all' 标签传递性再串行全队。
       // 乱序覆盖由显示时刻单调守卫兜底（更晚的快照天然含 isDead）
       syncState({ tagAll: false, waitTags: ['all', `unit:${uid}`] });
-      log(`${p.unit.name} 被击败！`, 'combat');
+      log(p.tags?.includes('retire') ? `${p.unit.name} 年久失修，散架了。` : `${p.unit.name} 被击败！`, 'combat');
     },
 
     // 单位生成（召唤）：入场类——先 sync（视图/槽位就位）再播「立起」演出。
-    // 立起拍等同名单位的死亡拍：复活（假死→复苏）从倒地姿态起身的衔接；
-    // 新召唤无同名前序，waitTags 自然落空零影响
+    // 复活等本人倒下。换班要连同新人的首张快照一起等原岗退场，避免同槽叠影。
     unitSpawned: (p) => {
-      syncState();
-      anim(EventNames.ANIM_UNIT_SPAWN, p, { waitTags: ['all', `unit:${p.unit?.uniqueID}`] });
-      log(p.source ? `${p.source.name} 召唤了 ${p.unit.name}！` : `${p.unit.name} 现身！`, 'combat');
+      const waitTags = ['all', `unit:${p.replaces ?? p.unit?.uniqueID}`];
+      syncState(p.replaces != null ? { waitTags } : null);
+      anim(EventNames.ANIM_UNIT_SPAWN, p, { waitTags });
+      if (p.replaces != null) log(`${p.unit.name} 接替了守关人。`, 'combat');
+      else log(p.source ? `${p.source.name} 召唤了 ${p.unit.name}！` : `${p.unit.name} 现身！`, 'combat');
     },
 
     // ---- 入场/信息类：先 sync，后动画（先转移再播动画） ----

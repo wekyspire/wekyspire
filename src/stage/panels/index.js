@@ -1,29 +1,26 @@
-// 各休息阶段面板的构建器：「快照 → widget 列表」纯映射。
-// 一个面板一个 builder；PanelObject 只认 widget 描述，不认识任何面板语义。
-// action 字段即上报给宿主：`local: true` 的由舞台自己消化（面板本地交互态，如勾选），
-// 其余转给 runController.dispatchPanelIntent（见 handoffs/THREE_UI_MIGRATION §2.1）。
-//
 // 本文件只做装配与转发——各域实现在同目录：
-//   shared.js     共享小件（标签映射 / DIM_META / ROOM_META / 通用按钮 / 产出文案）
+//   shared.js     共享小件（标签映射 / DIM_META / ROOM_META / 产出文案）
 //   prep.js       战前准备    reward.js    战后奖励    ascension.js 进阶事件
-//   roomCamp.js   营地&训练场 roomSlot.js  老虎机/银行机 roomGurpas.js 古尔帕斯之店
-//   shop.js       售货机        room.js     房间分发器
+//   roomCamp.js   营地训练场两半面板   roomSlot.js 老虎机/银行机（场景房 dock 面板）
+//   roomGurpas.js 古尔帕斯之店  shop.js 售货机   room.js 无场景房间的分发器
+//
+// 「快照 → widget 列表」纯映射：一个面板一个 builder；PanelObject 只认 widget 描述，不认识
+// 任何面板语义。action 字段即上报给宿主：`local: true` 的由舞台自己消化（面板本地交互态），
+// 其余转给 runController.dispatchPanelIntent。
 
-import { DIM_META, slotPrizeText } from './shared.js';
+import { DIM_META } from './shared.js';
 import { buildPrepPanel } from './prep.js';
 import { buildRewardPanel } from './reward.js';
 import { buildAscensionPanel } from './ascension.js';
 import { buildRoomPanel } from './room.js';
 import { buildShopPanel } from './shop.js';
 import { buildSlotPanel, buildBankPanel } from './roomSlot.js';
-import { buildCampPartPanel, buildTrainingPartPanel, buildCampTrainingPanel } from './roomCamp.js';
+import { buildCampPartPanel, buildTrainingPartPanel } from './roomCamp.js';
 
+// 场景房机器面板的构建器经这里取（machines/ 各机器模块）
 export {
-  DIM_META, slotPrizeText,
-  buildPrepPanel, buildRewardPanel, buildAscensionPanel,
-  buildRoomPanel, buildShopPanel,
-  buildSlotPanel, buildBankPanel,
-  buildCampPartPanel, buildTrainingPartPanel, buildCampTrainingPanel,
+  DIM_META, buildShopPanel, buildSlotPanel, buildBankPanel,
+  buildCampPartPanel, buildTrainingPartPanel,
 };
 
 /**

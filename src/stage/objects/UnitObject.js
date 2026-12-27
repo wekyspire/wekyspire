@@ -7,13 +7,13 @@
 //   │   │   │            无图回退 side 配色色块
 //   │   │   └─ （L1-L3 特效分组 / 裂半快照面：贴体件，随尸体倾倒）
 //   │   ├─ hpBar:   底槽 + 填充条（左锚定）+ 数字文本（"20/60"）
+//   │   │   ├─ guardMark: 本回合可破防的生命刻度，破防后裂开，随血量末端移动
 //   │   │   ├─ shieldGroup: 护盾层（shield>0 时可见）——蓝色保护框包裹血条
 //   │   │   │  + 左侧盾徽数值 chip（数值变更时放缩跳动，牌库脉冲同语言）
 //   │   │   └─ fxRows: 血条上方左对齐效果行（矢量图标 + 特征色名称 + 层数，
 //   │   │      buff 层数绿 / debuff 层数红；行网格带 userData.token
 //   │   │      （{ type:'effect', payload:{ effectId, name } }，与卡面热区同构），
 //   │   │      Picker 二级查询返回 token 命中 → tooltip 协议与卡面热区同构）
-//   │   ├─ fxAnchor: 头侧效果图标锚点（overlay 后续批次，先留位）
 //   │   ├─ intention: 意图图标条（头顶预告——假死尸的「?」不随尸体倒平）
 //   │   └─ ring:    目标标注金环（水平贴地，随 rig yaw 对准——假透视椭圆纪律）
 // 极简状态机（idle 呼吸 / hurt 抖动红闪 / dead 倒地）由 update(dt) + BattleStage 节拍驱动；
@@ -24,13 +24,16 @@
 
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
-import { DEFERRED_ON, applyGbufHardTest } from '../post/gbufDepth.js'; // 本体特效挂 colorNode 的材质必须显式是 Node 材质（three.core 单例共享，混用安全）
+import { uv, length, smoothstep, oneMinus } from 'three/tsl';
+import { PoseMixer } from '../animator/PoseMixer.js';
+import { bodyType, createStandeeSkin } from '../animator/standeeSkin.js';
 import { UnitFxLayer } from '../fx/unitFxLayer.js';
 import { makeShieldDome, shieldDomeLevel } from '../fx/shieldDome.js';
 import { BLOOM_LAYER } from '../fx/bloomOffset.js';
-import { deferDisposeTexture } from '../deferredDispose.js';
+import { GpuResourceScope, pinGpuResource } from '../gpuResources.js';
 import { UI_FONT } from '../richtext/uiFont.js';
-import { isAttackKind } from '../../core/intentKinds.js';
+import { attackNumbers, isAttackKind } from '../../core/intentKinds.js';
+import { getNamedTerm } from '../../core/skills/namedTerms.js';
 
 const SIDE_COLORS = Object.freeze({
   player: 0x4a6fa5,
@@ -45,6 +48,8 @@ const HP_FILL_COLORS = Object.freeze({
 
 const HP_BAR_WIDTH = 12;
 const HP_BAR_HEIGHT = 1.5;
+const GUARD_TINT = getNamedTerm('守势').color;
+const BREAK_TINT = getNamedTerm('破防').color;
 const SHIELD_FRAME_PAD = 0.45;  // 保护框相对血条的外扩
 const SHIELD_FRAME_COLOR = 0x5aa8ff;
 const SHIELD_POP_DUR = 0.28;    // 数值变更放缩跳动时长（牌库脉冲同语言）
@@ -109,7 +114,7 @@ export class UnitObject extends THREE.Group {
 
     // unit 层级（rig）：统领 billboard（倾倒体）与 status（血条/盾/效果行/意图）。
     // faceCamera 逐帧水平 yaw 转向相机（立牌形/圆柱 billboard，只 yaw——斜视下
-    // 立牌不转正会被透视压斜；立面保持垂直地面，球面 pitch 后仰已弃）。
+    // 立牌不转正会被透视压斜；立面保持垂直地面）。
     // 脚下的假透视水平件（金环/护盾地环等）也挂这里：它们只有 yaw 对准相机后
     // 椭圆长轴才与立牌底边平行；倾倒（死亡倾倒/假死留尸）只作用 billboard，
     // status 与地面件不跟着倒
@@ -128,6 +133,12 @@ export class UnitObject extends THREE.Group {
     // 立牌（底部锚定）：仿射动效只作用在 standee 子组
     this._standee = new THREE.Group();
     this._standee.name = 'standee';
+    this._standee.rotation.order = 'YXZ';
+    this.motion = new PoseMixer();
+    this._sockets = new Set();
+    this._skin = null;
+    this._stoop = this._stoopTarget = 0;
+    this._impactT = 0;
     this._billboard.add(this._standee);
     const w0 = standeeHeight * 0.72;
     this._body = new THREE.Mesh(
@@ -139,7 +150,7 @@ export class UnitObject extends THREE.Group {
     this._body.name = 'body';
     // deferred 路径：立牌对 G-buffer 深度做硬遮挡（forward 余量 pass 不写深度）；
     // 非 deferred 局不接入节点（构建期常量门控，前向零开销）
-    if (DEFERRED_ON) applyGbufHardTest(this._body.material);
+    options.gbufDepth?.applyHardTest(this._body.material);
     this._body.position.y = standeeHeight / 2;
     // bloom offset 通道（fx/bloomOffset.js）：本体常驻 BLOOM_LAYER——偏移 pass 每帧
     // 重渲一遍（单位寥寥几个 quad，代价可忽略），偏移量由本体补丁按 uBurn 现算现写
@@ -156,7 +167,9 @@ export class UnitObject extends THREE.Group {
     // （rig 层：不随尸体倾倒）
     this._hpBar = new THREE.Group();
     this._hpBar.name = 'hpBar';
-    this._hpBar.position.set(0, 3.4, 0.6);
+    this._shortEnemy = side === 'enemy' && standeeHeight <= 16;
+    this._statusLift = 0;
+    this._hpBar.position.set(0, this._shortEnemy ? 2.7 : 3.4, 0.6);
     this._rig.add(this._hpBar);
     this._hpBg = statusify(new THREE.Mesh(
       new THREE.PlaneGeometry(HP_BAR_WIDTH, HP_BAR_HEIGHT),
@@ -223,14 +236,20 @@ export class UnitObject extends THREE.Group {
     this._shieldChip.add(this._shieldLabel);
     this._shieldPopT = 0;
 
+    // 守势直接在血条上标出破防点，不占效果行。完整和裂开两种纹理跨单位共享。
+    if (side === 'enemy') {
+      this._guardMark = statusify(new THREE.Mesh(
+        new THREE.PlaneGeometry(1.6, 2),
+        new THREE.MeshBasicMaterial({ transparent: true, fog: false })), 4);
+      this._guardMark.name = 'guardMark';
+      this._guardMark.position.set(0, 0.12, 0.1);
+      this._guardMark.visible = false;
+      this._hpBar.add(this._guardMark);
+    }
+
     // 效果行（血条上方左对齐纵列）：投影 effects 签名驱动重建
     this._fxRows = [];
     this._fxSig = null;
-
-    // 效果图标锚点（overlay 后续批次；rig 层——不随尸体倾倒）
-    this.fxAnchor = new THREE.Object3D();
-    this.fxAnchor.position.set(standeeHeight * 0.4, standeeHeight * 0.8, 0);
-    this._rig.add(this.fxAnchor);
 
     // 意图图标条（敌方专属）：头顶预告下一手——五基础意图（剑/盾/升/降/?）
     // 两两组合横排，仅攻击附 N×M 数字。呼吸浮动由 update 驱动（与 idle 呼吸
@@ -248,7 +267,7 @@ export class UnitObject extends THREE.Group {
     this._name = '';
     this._intentionT = Math.random() * Math.PI * 2;
 
-    this._breathT = Math.random() * Math.PI * 2; // 相位随机，避免全场同步呼吸
+    this._breathT = (Math.imul(_h, 0x9e3779b1) >>> 0) / 4294967296 * Math.PI * 2; // 同一角色复现相位
     this._dead = false;
     this._signature = null;
     this._lightTint = new THREE.Color(0xffffff); // 场景灯光染色（sampleStandeeTint 逐帧供给）
@@ -260,27 +279,69 @@ export class UnitObject extends THREE.Group {
     // VFX 固定四层宿主（L0 本体补丁 + L1–L3 overlay 槽位池；fx/unitFxLayer.js）——
     // 挂 billboard 的分组在这里建好，aura 配方只经它推 level
     this._fxLayer = new UnitFxLayer(this);
+    if (options.moonRim) {
+      this._fxLayer.body.moonRim = true;
+      // 脚下短影跟随重心和离地高度，立牌起跳时影子留在地上。
+      const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, color: 0x030714, fog: false });
+      m.opacityNode = oneMinus(smoothstep(0.02, 0.5, length(uv().sub(0.5)))).mul(0.72);
+      const shadow = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m);
+      shadow.rotation.x = -Math.PI / 2;
+      shadow.position.y = 0.18;
+      shadow.raycast = () => {};
+      this._rig.add(shadow);
+      this._footShadow = shadow;
+    }
+    // 单位视图的 GPU 资源所有权：构造完成即整体登记（效果行是重建频繁的子 scope）
+    this._gpu = new GpuResourceScope(`unit:${uniqueID}`);
+    this._gpu.adopt(this);
+    this._effectGpu = this._gpu.child('effectRows');
   }
 
   /** 立牌纹理挂载（异步到图后调用）：替换占位色块，按图片纵横比重排平面。 */
   setArt(img) {
     const aspect = img.naturalWidth / img.naturalHeight;
-    const texture = new THREE.Texture(img);
-    texture.needsUpdate = true;
-    texture.colorSpace = THREE.SRGBColorSpace;
-    const old = this._body.material.map;
-    this._body.material.map = texture;
+    const texture = this._gpu.create(() => {
+      const t = new THREE.Texture(img);
+      t.needsUpdate = true;
+      t.colorSpace = THREE.SRGBColorSpace;
+      return t;
+    }, 'art');
+    this._gpu.replace(this._body.material, 'map', texture);
     this._body.material.color.set(0xffffff);
     this._body.material.needsUpdate = true;
-    this._fxLayer?.body?.rebind?.(); // L0 着色链在立绘落地后建（USE_MAP 变体重编的同位时机）
-    deferDisposeTexture(old);
-    this._body.geometry.dispose();
-    this._body.geometry = new THREE.PlaneGeometry(this._standeeHeight * aspect, this._standeeHeight);
+    this._fxLayer?.body?.rebind?.(); // L0 着色链在立绘落地后建
+    this._skin = createStandeeSkin(this._standeeHeight * aspect, this._standeeHeight, this.bodyType, this._defId);
+    this._gpu.replace(this._body, 'geometry', this._skin.geometry, 'bodyGeo');
     this._groundRadius = this._standeeHeight * aspect * 0.5;
     this._hasArt = true;
   }
 
   get hasArt() { return this._hasArt; }
+  get bodyType() { return bodyType(this.side, this._defId); }
+
+  /** 立绘局部锚点，u 自左向右，v 自脚到头。 */
+  bodyAnchor(u, v) {
+    if (this._skin) return this._body.localToWorld(this._skin.point(u, v));
+    return this._standee.localToWorld(new THREE.Vector3(0, v * this._standeeHeight, 0));
+  }
+
+  // 挂件的父级是立绘网格。每帧在骨架变形后更新局部位置，换图时仍沿用原来的 UV 锚点。
+  bindSocket(object, u, v, depth = 0.25) {
+    const link = { object, u, v, depth };
+    this._sockets.add(link);
+    this._body.add(object);
+    this._placeSocket(link);
+    return () => {
+      this._sockets.delete(link);
+      this._body.remove(object);
+    };
+  }
+
+  _placeSocket({ object, u, v, depth }) {
+    if (this._skin) this._skin.point(u, v, object.position);
+    else object.position.set(0, this._standeeHeight * (v - 0.5), 0);
+    object.position.z += depth;
+  }
 
   /** 换形态（Boss 转阶段等）：记下变体并把立牌标成待重挂——取图与贴图由舞台做，
    *  美术没解码完就走缓存订阅回调补挂（与首挂同一条路）。返回是否真的换了。 */
@@ -328,21 +389,27 @@ export class UnitObject extends THREE.Group {
       sh: projection.shield, dead: projection.isDead, ef: projection.effects,
     });
     this._syncIntention(projection.intention, projection.isDead, projection.reviving);
+    this._syncGuard(projection);
+    // 从显示态读取，残血压低重心，破防时下沉更明显。恢复守势后自行起身。
+    const ratio = projection.maxHp > 0 ? Math.max(0, projection.hp / projection.maxHp) : 0;
+    this._stoopTarget = projection.guard?.broken ? 1 : projection.maxHp > 0 ? Math.max(0, (0.32 - ratio) * 1.9) : 0;
     if (sig === this._signature) return false;
     this._signature = sig;
     this._dead = projection.isDead;
+    if (this._dead) this.clearMotion();
 
-    // 数字文本：HP 比。效果有独立效果行（血条上方 fxRows），不再附文本后缀
+    // 数字文本：HP 比。效果有独立效果行（血条上方 fxRows）
     const text = `${projection.hp}/${projection.maxHp}`;
-    const { texture, width, height } = this._bakeLabel(text);
-    const old = this._labelMaterial.map;
-    this._labelMaterial.map = texture;
+    const { texture, width, height } = this._gpu.createWith(
+      () => this._bakeLabel(text),
+      (b) => b.texture,
+      'hpLabel',
+    );
+    this._gpu.replace(this._labelMaterial, 'map', texture);
     this._labelMaterial.needsUpdate = true;
-    deferDisposeTexture(old);
     const w = width / this._ppw;
     const h = height / this._ppw;
-    this._label.geometry.dispose();
-    this._label.geometry = new THREE.PlaneGeometry(w, h);
+    this._gpu.replace(this._label, 'geometry', new THREE.PlaneGeometry(w, h), 'hpLabelGeo');
     this._label.position.y = Math.max(
       -(HP_BAR_HEIGHT / 2 + h / 2 + 0.5),
       h / 2 - 3.1, // 钳住不沉进地板（hpBar 在脚底上方 3.4，标签底至少离地 0.3）
@@ -355,6 +422,17 @@ export class UnitObject extends THREE.Group {
     const sh = projection.shield ?? 0;
     this._shield = sh;
     this._shieldGroup.visible = sh > 0 && !projection.isDead;
+    if (projection.turnShield) {
+      // 盾耗光后仍可在血条上查到规则，下一回合的基础值与本拍剩余值分开显示。
+      const token = { type: 'item', payload: {
+        title: `护盾  ${sh}`,
+        body: `你的回合开始时，旧护盾清零，再获得 ${projection.turnShield} 点护盾。`,
+        tint: '#8be1e5',
+      } };
+      for (const mesh of [this._hpFill, this._hpBg, this._label, ...this._shieldChip.children]) {
+        mesh.userData.token = token;
+      }
+    }
     if (prev !== undefined && sh !== prev && sh > 0) this._shieldPopT = SHIELD_POP_DUR;
     if (sh > 0 && sh !== this._shieldBaked) {
       this._rebakeShieldLabel(sh);
@@ -383,7 +461,6 @@ export class UnitObject extends THREE.Group {
 
     // 填充条：左锚定按比例缩短。血量变动走先快后慢补间（时长随幅度）；死亡/首帧
     // 直接落位。中途再变（多段/连击）从当前显示值续追，感受起点不重置
-    const ratio = projection.maxHp > 0 ? Math.max(0, projection.hp / projection.maxHp) : 0;
     if (this._hpShown == null || projection.isDead) {
       this._hpShown = ratio;
       this._hpAnim = null;
@@ -406,11 +483,46 @@ export class UnitObject extends THREE.Group {
     return true;
   }
 
+  _syncGuard({ guard, hp, maxHp, isDead }) {
+    const mark = this._guardMark;
+    if (!mark) return;
+    // 同一回合掉血时，当前生命与剩余门槛等量减少，刻度保持不动。
+    // 治疗和回合切换会重定刻度。先致死的目标不画虚假的破防点，但仍能查到减伤。
+    const active = guard && !isDead && hp > 0 && maxHp > 0;
+    const remaining = active ? guard.threshold - guard.lost : 0;
+    const broken = !!(active && guard.broken);
+    mark.visible = !!active && hp > remaining;
+    if (mark.visible) {
+      const ratio = broken ? (this._hpShown ?? hp / maxHp) : (hp - remaining) / maxHp;
+      mark.position.x = HP_BAR_WIDTH * (ratio - 0.5);
+      const map = guardMarkTexture(broken);
+      if (mark.material.map !== map) {
+        mark.material.map = map;
+        mark.material.needsUpdate = true;
+      }
+    }
+    this._guardBroken = broken;
+    const sig = active ? `${guard.reduction}/${remaining}/${broken}/${mark.visible}` : null;
+    if (this._guardSig === sig) return;
+    this._guardSig = sig;
+    // 整条血条和生命数字共享一个热区，指针不必精确对准菱形。
+    const token = active ? { type: 'item', payload: {
+      title: broken ? '已破防' : '守势',
+      body: broken ? '本回合防护和荆棘失效，跳过下一次行动。'
+        : `每段普通攻击减伤 ${guard.reduction} 点。\n` + (mark.visible
+          ? `本回合再失去 ${remaining} 点生命就会破防，失去防护并跳过下一次行动。`
+          : `还需损失 ${remaining} 点生命才会破防，当前会先被击倒。`),
+      tint: broken ? BREAK_TINT : GUARD_TINT,
+    } } : null;
+    for (const mesh of [mark, this._hpBg, this._hpFill, this._label]) mesh.userData.token = token;
+  }
+
   /** 血条填充条落位：左锚定按比例缩短（补间与直接落位共用同一写点）。 */
   _applyHpBar(ratio) {
     const r = Math.max(ratio, 0.001);
     this._hpFill.scale.x = r;
     this._hpFill.position.x = -HP_BAR_WIDTH / 2 + (HP_BAR_WIDTH * r) / 2;
+    if (this._guardBroken) this._guardMark.position.x = HP_BAR_WIDTH * (r - 0.5);
   }
 
   /**
@@ -431,15 +543,16 @@ export class UnitObject extends THREE.Group {
       this._intention.visible = false;
       return;
     }
-    const { texture, width, height } = bakeIntentionStrip(intention, this._ppw, this._anisotropy);
-    const old = this._intentionMaterial.map;
-    this._intentionMaterial.map = texture;
+    const { texture, width, height } = this._gpu.createWith(
+      () => bakeIntentionStrip(intention, this._ppw, this._anisotropy),
+      (b) => b.texture,
+      'intention',
+    );
+    this._gpu.replace(this._intentionMaterial, 'map', texture);
     this._intentionMaterial.needsUpdate = true;
-    deferDisposeTexture(old);
     const w = width / this._ppw;
     const h = height / this._ppw;
-    this._intention.geometry.dispose();
-    this._intention.geometry = new THREE.PlaneGeometry(w, h);
+    this._gpu.replace(this._intention, 'geometry', new THREE.PlaneGeometry(w, h), 'intentionGeo');
     this._intention.visible = true;
     this._intention.userData.token = {
       type: 'intention',
@@ -455,22 +568,25 @@ export class UnitObject extends THREE.Group {
 
   /** 盾徽数值重烘：文本变才动（setUnit 签名已过滤）；左锚定接在盾徽右侧。 */
   _rebakeShieldLabel(sh) {
-    const { texture, width, height } = this._bakeLabel(`${sh}`);
-    const old = this._shieldLabelMaterial.map;
-    this._shieldLabelMaterial.map = texture;
+    const { texture, width, height } = this._gpu.createWith(
+      () => this._bakeLabel(`${sh}`),
+      (b) => b.texture,
+      'shieldLabel',
+    );
+    this._gpu.replace(this._shieldLabelMaterial, 'map', texture);
     this._shieldLabelMaterial.needsUpdate = true;
-    deferDisposeTexture(old);
     const w = width / this._ppw;
     const h = height / this._ppw;
-    this._shieldLabel.geometry.dispose();
-    this._shieldLabel.geometry = new THREE.PlaneGeometry(w, h);
-    this._shieldLabel.position.set(1.1 + 0.35 + w / 2, 0, 0); // 盾徽右缘 + 间隙 + 半宽（左锚定）
+    this._gpu.replace(this._shieldLabel, 'geometry', new THREE.PlaneGeometry(w, h), 'shieldLabelGeo');
+    // 敌人盾量排到盾徽外侧，避免盖住血条左段的破防点。
+    const dir = this.side === 'enemy' ? -1 : 1;
+    this._shieldLabel.position.set(dir * (1.1 + 0.35 + w / 2), 0, 0);
   }
 
   /**
    * 效果行重建（签名驱动）：血条上方左对齐纵列，每行 = 暗背板 + 矢量图标网格 +
    * 烘焙文本（特征色名称 + 层数，buff 层数绿 / debuff 层数红）。
-   * 图标不走文本烘焙——emoji 位图彩字经 mip 缩小采样发糊，改程序化矢量绘制
+   * 图标不走文本烘焙——emoji 位图彩字经 mip 缩小采样发糊，用程序化矢量绘制
    * （bakeEffectGlyph，与意图条同语言）。
    * 行网格带 userData.token（{ type:'effect', payload:{ effectId, name } }，与卡面
    * hitRegion 同构；effectId 供 tooltip 按 id 反查，name 为未注册效果的兜底显示）
@@ -481,7 +597,12 @@ export class UnitObject extends THREE.Group {
     if (sig === this._fxSig) return;
     this._fxSig = sig;
     this._clearEffectRows();
-    let y = HP_BAR_HEIGHT / 2 + FX_ROW_GAP; // 第一行背板底缘
+    // 矮小敌人的状态放在头顶与意图之间，避免一行「融合」就遮住整张脸。
+    // 仍挂 hpBar，沿用显隐、拾取和死亡回收。血条不向下挤到回合按钮。
+    const bottom = this._shortEnemy
+      ? this._standeeHeight + 0.72 - this._hpBar.position.y
+      : HP_BAR_HEIGHT / 2 + FX_ROW_GAP;
+    let y = bottom;
     for (const e of effects) {
       const label = this._bakeLabel(effectRowMarkup(e));
       const icon = bakeEffectGlyph(e, this._ppw, this._anisotropy);
@@ -491,50 +612,48 @@ export class UnitObject extends THREE.Group {
       const ih = icon.height / this._ppw;
       const bw = FX_ROW_PAD + iw + FX_ICON_GAP + tw + FX_ROW_PAD;
       const bh = Math.max(th, ih) + 0.5;
-      const row = new THREE.Group();
-      row.name = `fx:${e.effectId}`;
-      const pick = { type: 'effect', payload: { effectId: e.effectId, name: e.name } };
-      const bg = statusify(new THREE.Mesh(
-        new THREE.PlaneGeometry(bw, bh),
-        new THREE.MeshBasicMaterial({ color: FX_ROW_BG, transparent: true, opacity: 0.62, depthWrite: false, fog: false }),
-      ), 5);
-      bg.userData.token = pick;
-      const iconMesh = statusify(new THREE.Mesh(
-        new THREE.PlaneGeometry(iw, ih),
-        new THREE.MeshBasicMaterial({ map: icon.texture, transparent: true, fog: false }),
-      ), 6);
-      iconMesh.position.set(-bw / 2 + FX_ROW_PAD + iw / 2, 0, 0.02);
-      iconMesh.userData.token = pick;
-      const textMesh = statusify(new THREE.Mesh(
-        new THREE.PlaneGeometry(tw, th),
-        new THREE.MeshBasicMaterial({ map: label.texture, transparent: true, fog: false }), // 真 alpha 混合保 AA（同主标签）
-      ), 6);
-      textMesh.position.set(-bw / 2 + FX_ROW_PAD + iw + FX_ICON_GAP + tw / 2, 0, 0.02);
-      textMesh.userData.token = pick;
-      row.add(bg, iconMesh, textMesh);
+      const row = this._effectGpu.create(() => {
+        const r = new THREE.Group();
+        r.name = `fx:${e.effectId}`;
+        const pick = { type: 'effect', payload: { effectId: e.effectId, name: e.name } };
+        const bg = statusify(new THREE.Mesh(
+          new THREE.PlaneGeometry(bw, bh),
+          new THREE.MeshBasicMaterial({ color: FX_ROW_BG, transparent: true, opacity: 0.62, depthWrite: false, fog: false }),
+        ), 5);
+        bg.userData.token = pick;
+        const iconMesh = statusify(new THREE.Mesh(
+          new THREE.PlaneGeometry(iw, ih),
+          new THREE.MeshBasicMaterial({ map: icon.texture, transparent: true, fog: false }),
+        ), 6);
+        iconMesh.position.set(-bw / 2 + FX_ROW_PAD + iw / 2, 0, 0.02);
+        iconMesh.userData.token = pick;
+        const textMesh = statusify(new THREE.Mesh(
+          new THREE.PlaneGeometry(tw, th),
+          new THREE.MeshBasicMaterial({ map: label.texture, transparent: true, fog: false }), // 真 alpha 混合保 AA（同主标签）
+        ), 6);
+        textMesh.position.set(-bw / 2 + FX_ROW_PAD + iw + FX_ICON_GAP + tw / 2, 0, 0.02);
+        textMesh.userData.token = pick;
+        r.add(bg, iconMesh, textMesh);
+        return r;
+      }, `effectRow:${e.effectId}`);
       // 左对齐：背板左缘对齐血条左缘；行自下而上堆叠（第一个效果最贴近血条）
       row.position.set(-HP_BAR_WIDTH / 2 + bw / 2, y + bh / 2, 0.1);
       this._hpBar.add(row);
       this._fxRows.push(row);
       y += bh + FX_ROW_GAP;
     }
+    this._statusLift = this._shortEnemy ? y - bottom : 0;
   }
 
   _clearEffectRows() {
-    for (const row of this._fxRows) {
-      for (const mesh of row.children) {
-        mesh.geometry.dispose();
-        mesh.material.map?.dispose?.();
-        mesh.material.dispose();
-      }
-      this._hpBar.remove(row);
-    }
+    this._effectGpu?.clear();
+    for (const row of this._fxRows) this._hpBar.remove(row);
     this._fxRows = [];
   }
 
   /**
    * 立牌形（圆柱）billboard：只转 yaw 让牌面水平朝向相机，立面保持与地面垂直
-   * （球面 billboard 的 pitch 后仰视觉上像"纸片倒下"，已弃）。
+   * （不给 pitch：球面 billboard 的后仰视觉上像"纸片倒下"）。
    * 相机静止时每帧结果相同，代价可忽略；脚下水平假透视件（金环/地环）挂在
    * 组内随 yaw 对准（仍贴地——组只有 yaw 没有 pitch）。
    * @param {THREE.Vector3|{x,y,z}} camDir 相机方向向量
@@ -559,6 +678,10 @@ export class UnitObject extends THREE.Group {
       }
     }
     if (this._flashT > 0) this._flashT -= dt;
+    if (this._impactT > 0) {
+      this._impactT = Math.max(0, this._impactT - dt);
+      this._fxLayer.body.uHit.value = this._impactT / 0.16;
+    }
     // 血量补间推进：cubic-out（先快后慢），走完置空；死亡/新变动由 setUnit 重置
     if (this._hpAnim) {
       const a = this._hpAnim;
@@ -577,15 +700,54 @@ export class UnitObject extends THREE.Group {
     }
     if (this._intention.visible) {
       this._intentionT += dt * 2.0;
-      const base = this._standeeHeight + INTENTION_LIFT + INTENTION_STRIP_H / 2;
+      const base = this._standeeHeight + this._statusLift + INTENTION_LIFT + INTENTION_STRIP_H / 2;
       this._intention.position.y = base + 0.35 * Math.sin(this._intentionT);
     }
     if (this._dead) return;
-    this._breathT += dt * 2.2;
-    // 呼吸 × 姿态合成：squash/widen 是行动演出的压扁撑宽，lean 是绕脚前倾
-    this._standee.scale.y = (1 + 0.02 * Math.sin(this._breathT)) * this._pose.squash;
-    this._standee.scale.x = this._pose.widen;
-    this._standee.rotation.z = this._pose.lean;
+    const kind = this.bodyType;
+    this._breathT += dt * (kind === 'flight' ? 3.4 : 2.2);
+    this._stoop = THREE.MathUtils.damp(this._stoop, this._stoopTarget, 10, dt);
+    if (Math.abs(this._stoop - this._stoopTarget) < 0.001) this._stoop = this._stoopTarget;
+    const p = this.motion.read();
+    const breath = Math.sin(this._breathT);
+    const air = kind === 'flight';
+    const stiff = kind === 'shell' || this.side === 'player';
+    const h = this._standeeHeight;
+    // 行动、受力、呼吸最后一次性合成。往前冲与后仰只动立牌，血条、意图和槽位始终稳定。
+    const body = this._standee;
+    body.position.set(p.step * h, (p.lift + (air ? (1 + breath) * 0.022 : 0)) * h, 0);
+    body.rotation.set(p.pitch, p.yaw, this._pose.lean - p.roll, 'YXZ');
+    body.scale.set(
+      Math.max(0.55, 1 + p.width) * this._pose.widen,
+      Math.max(0.45, 1 + p.stretch + (stiff ? 0.009 : 0.021) * breath) * this._pose.squash, 1,
+    );
+    this._skin?.apply(p, this._stoop);
+    for (const link of this._sockets) this._placeSocket(link);
+    if (this._footShadow) {
+      const size = Math.max(0.45, 1 - Math.max(0, body.position.y) / (h * 0.65));
+      this._footShadow.position.x = body.position.x;
+      this._footShadow.scale.set(this._groundRadius * 1.2 * size, h * 0.29 * size, 1);
+    }
+  }
+
+  /** 先交还所有动作轨，再把倾倒轴留给死亡/复苏剧本。 */
+  clearMotion() {
+    this.motion.clear();
+    this._skin?.reset();
+    this._stoop = this._stoopTarget = 0;
+    this._standee.position.set(0, 0, 0);
+    this._standee.rotation.set(0, 0, 0);
+    this._standee.scale.set(1, 1, 1);
+    this._impactT = this._fxLayer.body.uHit.value = 0;
+  }
+
+  /** 短促的受光面扫亮，手绘的暗部和颜色仍然保留。dir 是冲量方向。 */
+  impactLight(hex, dir) {
+    const fx = this._fxLayer.body;
+    fx.uHitColor.value.set(hex);
+    fx.uHitDir.value = dir;
+    this._impactT = 0.16;
+    fx.uHit.value = 1;
   }
 
   /** 场景灯光染色（有立牌图才生效；闪红窗口内只记录不覆盖）。 */
@@ -601,7 +763,7 @@ export class UnitObject extends THREE.Group {
 
   /** 姿态通道写入（行动演出节拍驱动；缺省字段保持现值）。 */
   setPose(patch) { Object.assign(this._pose, patch); }
-  /** 姿态归零：节拍收尾/异常兜底——同步假 tween 路径 onUpdate 不放逐帧，靠它硬化终态。 */
+  /** 姿态归零：节拍收尾/异常兜底。 */
   resetPose() { this._pose.lean = 0; this._pose.squash = 1; this._pose.widen = 1; }
 
   restoreColor() {
@@ -617,13 +779,13 @@ export class UnitObject extends THREE.Group {
   setHighlight(on) {
     if (on === !!this._ring) return;
     if (on) {
-      this._ring = new THREE.Mesh(
+      this._ring = this._gpu.create(() => new THREE.Mesh(
         new THREE.CircleGeometry(1, 32),
         new THREE.MeshBasicMaterial({
           color: 0xffd34c, transparent: true, opacity: 0.55,
           blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
         }),
-      );
+      ), 'highlight');
       const rx = this._groundRadius;
       this._ring.rotation.x = -Math.PI / 2;
       this._ring.position.y = 0.25;
@@ -631,8 +793,8 @@ export class UnitObject extends THREE.Group {
       this._rig.add(this._ring);
     } else {
       this._ring.parent?.remove(this._ring);
-      this._ring.geometry.dispose();
-      this._ring.material.dispose();
+      this._gpu.release(this._ring.geometry);
+      this._gpu.release(this._ring.material);
       this._ring = null;
     }
   }
@@ -640,6 +802,9 @@ export class UnitObject extends THREE.Group {
   get highlighted() { return !!this._ring; }
 
   dispose() {
+    this.clearMotion();
+    this._skin = null;
+    this._sockets.clear();
     this._fxLayer.dispose(); // fx 宿主先收：overlay 件摘钩销材质，L0 随本体材质消亡
     // 部件自检：部件把收尾挂在 userData.dispose（orbs 等）——
     // 单位视图消亡（死亡移除/舞台销毁）时统一摘部件、停 tick、释放部件材质
@@ -648,42 +813,60 @@ export class UnitObject extends THREE.Group {
     this._tickFns.clear();
     this.setHighlight(false);
     this._clearEffectRows();
-    this._body.geometry.dispose();
-    this._body.material.map?.dispose?.();
-    this._body.material.dispose();
-    this._hpBg.geometry.dispose();
-    this._hpBg.material.dispose();
-    this._hpFill.geometry.dispose();
-    this._hpFill.material.dispose();
-    this._label.geometry.dispose();
-    this._labelMaterial.map?.dispose?.();
-    this._labelMaterial.dispose();
-    for (const piece of this._shieldFrame) {
-      piece.geometry.dispose();
-      piece.material.dispose();
-    }
-    this._shieldIconMaterial.dispose(); // 图标纹理全局共享，不销毁
-    this._shieldLabel.geometry.dispose();
-    this._shieldLabelMaterial.map?.dispose?.();
-    this._shieldLabelMaterial.dispose();
-    this._intention.geometry.dispose();
-    this._intentionMaterial.map?.dispose?.();
-    this._intentionMaterial.dispose();
+    this.removeFromParent();
+    this._gpu.dispose();
   }
 }
 
+// 守势刻度在常用机位只有十来个像素。用深色轮廓压住红色填充，破防后以斜裂口区分形状。
+const guardMarkMaps = new Map();
+function guardMarkTexture(broken) {
+  if (guardMarkMaps.has(broken)) return guardMarkMaps.get(broken);
+  const c = document.createElement('canvas');
+  c.width = 80;
+  c.height = 100;
+  const ctx = c.getContext('2d');
+  ctx.beginPath();
+  ctx.moveTo(40, 1);
+  ctx.lineTo(79, 50);
+  ctx.lineTo(40, 99);
+  ctx.lineTo(1, 50);
+  ctx.closePath();
+  ctx.fillStyle = '#091021';
+  ctx.fill();
+  ctx.clip();
+  ctx.beginPath();
+  ctx.moveTo(40, 14);
+  ctx.lineTo(68, 50);
+  ctx.lineTo(40, 86);
+  ctx.lineTo(12, 50);
+  ctx.closePath();
+  ctx.fillStyle = broken ? BREAK_TINT : GUARD_TINT;
+  ctx.fill();
+  ctx.clip();
+  ctx.fillStyle = 'rgba(255,255,255,0.44)';
+  ctx.fillRect(0, 0, 80, 46);
+  if (broken) {
+    ctx.beginPath();
+    ctx.moveTo(0, 72);
+    ctx.lineTo(80, 28);
+    ctx.lineWidth = 13;
+    ctx.strokeStyle = '#091021';
+    ctx.stroke();
+  }
+  const texture = new THREE.CanvasTexture(c);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  guardMarkMaps.set(broken, pinGpuResource(texture, 'unit:guardMark'));
+  return texture;
+}
+
 // 盾徽纹理：全局共享一份（多单位复用），canvas 程序化绘制——圆顶尖底盾形 +
-// 浅蓝描边 + 左上高光弧；非浏览器（单测）退化 1x1 占位。
-// 画布 2× 超采样（坐标语言保持旧基准）：盾徽挂血条左端，屏上仅 ~20px 高，
+// 浅蓝描边 + 左上高光弧。
+// 画布 2× 超采样（绘制坐标按 64×70 基准）：盾徽挂血条左端，屏上仅 ~20px 高，
 // 直接 64px 光栅在斜视角下抗不住缩小采样。
 let _shieldIconTexture = null;
 function shieldIconTexture() {
   if (_shieldIconTexture) return _shieldIconTexture;
-  if (typeof document === 'undefined') {
-    _shieldIconTexture = new THREE.Texture({ width: 1, height: 1 });
-    _shieldIconTexture.needsUpdate = true;
-    return _shieldIconTexture;
-  }
   const S = 2;
   const c = document.createElement('canvas');
   c.width = 64 * S;
@@ -714,6 +897,7 @@ function shieldIconTexture() {
   _shieldIconTexture = new THREE.Texture(c);
   _shieldIconTexture.needsUpdate = true;
   _shieldIconTexture.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(_shieldIconTexture, 'unit:shieldIcon');
   return _shieldIconTexture;
 }
 
@@ -723,15 +907,15 @@ function shieldIconTexture() {
 // 强大强化（升三箭）/削弱（降双箭头，紫）/强大削弱（降三箭）/召唤（四芒星）/
 // 晕眩（螺旋，不行动）/未知（?）。每段 = 图标 + 可选紧跟数字（攻击族与防御带值）。
 // 全程序化矢量绘制——emoji 位图字在缩小
-// 采样下发糊且跨平台风格不可控，弃用；数字与 bakeBoldText 同语言（白粗体深描边）。
-const INTENTION_STRIP_H = 6.8;   // 图标条世界高（wu）——放大一倍便于阅读
+// 采样下发糊且跨平台风格不可控；数字与 bakeBoldText 同语言（白粗体深描边）。
+const INTENTION_STRIP_H = 6.8;   // 图标条世界高（wu）
 const INTENTION_GAP = 0.55;      // 图标/数字间距（wu）
 const INTENTION_LIFT = 0.9;      // 图标条底缘离头顶间隙（wu）：中心位 = 头顶 + 间隙 + 半高
 
 // 各意图段的数字文本（attack 族按 hits×damage；defend 按 shield）与数字特征色
 function intentionSegText(intention, kind) {
   if (isAttackKind(kind) && intention.damage != null) {
-    return intention.hits > 1 ? `${intention.hits}×${intention.damage}` : `${intention.damage}`;
+    return attackNumbers(intention);
   }
   if (kind === 'defend' && intention.shield != null) return `${intention.shield}`;
   return null;
@@ -742,11 +926,10 @@ const INTENTION_NUM_TINT = {
 };
 
 function bakeIntentionStrip(intention, ppw, anisotropy = 0) {
-  if (typeof document === 'undefined') return defaultBakeLabel();
   const kinds = (intention?.kinds?.length ? intention.kinds : ['unknown']).slice(0, 2);
   const H = INTENTION_STRIP_H * ppw; // 逻辑像素高
   const gap = INTENTION_GAP * ppw;
-  const fontPx = H * 0.6; // 数字字号 = 图标高的 60%（图标不变）
+  const fontPx = H * 0.6; // 数字字号 = 图标高的 60%
   const segTexts = kinds.map(k => intentionSegText(intention, k));
   // 先量宽再开正式画布（canvas 定宽后改尺寸会重置绘制状态）
   const mctx = document.createElement('canvas').getContext('2d');
@@ -788,7 +971,7 @@ function bakeIntentionStrip(intention, ppw, anisotropy = 0) {
 function drawIntentionGlyph(ctx, kind, x, y, s) {
   switch (kind) {
     case 'attack': {
-      // 剑：浅钢刃 + 暖护手（尖朝上，与状态面板剑图标同语言）
+      // 剑：浅钢刃 + 暖护手（尖朝上）
       const cx = x + s / 2;
       const bw = s * 0.14;
       const bladeTop = y + s * 0.04;
@@ -908,7 +1091,7 @@ function drawIntentionGlyph(ctx, kind, x, y, s) {
       break;
     }
     case 'defend': {
-      // 盾（蓝渐变纹章盾，与盾徽/状态面板盾图标同语言）
+      // 盾（蓝渐变纹章盾，与盾徽同语言）
       const w = s * 0.78;
       const x0 = x + (s - w) / 2;
       const y0 = y + s * 0.06;
@@ -979,6 +1162,21 @@ function drawIntentionGlyph(ctx, kind, x, y, s) {
       ctx.arc(cx, cy, s * 0.09, 0, Math.PI * 2);
       ctx.fillStyle = '#eafffb';
       ctx.fill();
+      break;
+    }
+    case 'idle': {
+      // 主动停手和被晕分开。两笔短竖，不为条件满足再加一行文字。
+      ctx.lineCap = 'round';
+      for (const [stroke, width] of [['#101d26', 0.22], ['#98dfca', 0.13]]) {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = s * width;
+        ctx.beginPath();
+        for (const dx of [0.34, 0.66]) {
+          ctx.moveTo(x + dx * s, y + s * 0.24);
+          ctx.lineTo(x + dx * s, y + s * 0.76);
+        }
+        ctx.stroke();
+      }
       break;
     }
     case 'stun': {
@@ -1061,12 +1259,11 @@ function defaultBakeLabel() {
 
 // ---- 效果行矢量图标 ----
 // 意图条同语言：全程序化矢量绘制（深描边 + 特征色），emoji 位图彩字在
-// billboard 的 mip 缩小采样下发糊且跨平台风格不可控，弃用。
+// billboard 的 mip 缩小采样下发糊且跨平台风格不可控。
 // 24px 逻辑 × scale4 超采样烘焙，ppw 换算世界尺寸（2.4wu，行高 2.8wu 内）。
 const FX_ICON_SCALE = 4;
 
 function bakeEffectGlyph(effect, ppw, anisotropy = 0) {
-  if (typeof document === 'undefined') return defaultBakeLabel(); // node 测试退化
   const canvas = document.createElement('canvas');
   canvas.width = FX_ICON_PX * FX_ICON_SCALE;
   canvas.height = FX_ICON_PX * FX_ICON_SCALE;
@@ -1108,7 +1305,7 @@ const EFFECT_GLYPH_PAINTERS = {
   stall: drawHourglassGlyph,
   naqi: drawSpiralGlyph,
   thorns: drawThornRingGlyph,
-  focus: drawBoltGlyph,
+  charge: drawBoltGlyph,
   weaken: drawDowntrendGlyph,
   regen: drawHeartGlyph,
 };

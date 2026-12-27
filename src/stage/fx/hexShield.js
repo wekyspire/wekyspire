@@ -15,7 +15,7 @@ const DENS = 7.0; // 纵向格数
 const H_R = vec2(1.0, 1.7320508); // 平铺周期（pointy-top 近似）
 
 // 蜂窝度量：gv = 格内局部坐标；d ∈ [0, 0.5]，0.5 = 格界（pointy-top：竖直边 |x|=0.5，
-// 斜边 dot(|p|,(0.5,0.866))=0.5——方向写反会渲染成三角/菱形格，验收已栽）
+// 斜边 dot(|p|,(0.5,0.866))=0.5——方向写反会渲染成三角/菱形格）
 const hexDist = Fn(([gv]) =>
   max(abs(gv.x), dot(vec2(abs(gv.x), abs(gv.y)), vec2(0.5, 0.8660254))));
 
@@ -105,7 +105,7 @@ function buildHexColor(t, u) {
  * @param {UnitFxLayer} layer
  * @param {object} [o]
  * @param {number} [o.aspect] 立牌宽高比（涟漪正圆校正；缺省 0.62）
- * @returns 句柄 + { impact(nx,ny), shatter() }（headless → null）
+ * @returns 句柄 + { impact(nx,ny), shatter() }
  */
 export function makeHexShield(layer, { aspect = 0.62 } = {}) {
   let shattering = false;
@@ -126,7 +126,6 @@ export function makeHexShield(layer, { aspect = 0.62 } = {}) {
       if (hh.u.uShatter.value >= 1.25) hh.setLevel(0);
     },
   });
-  if (!h) return null;
   /** 受击涟漪：nx/ny = 命中点的立绘归一坐标（0..1）。 */
   h.impact = (nx = 0.5, ny = 0.55) => {
     h.u.uHitPos.value.set(Math.max(0, Math.min(1, nx)), Math.max(0, Math.min(1, ny)));

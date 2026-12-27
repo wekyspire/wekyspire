@@ -140,7 +140,7 @@ const perfectSeries = (id, name, tier, damage, { ap = 2, hits = 1, block = 1, pr
 perfectSeries('carefulStrikeC', '精准一击', 'C', 15, { ap: 2, block: 2, promotesTo: 'carefulStrikeB' }); // 15/2AP，对标快拳
 perfectSeries('doubleStrikeB', '精准二击', 'B', 10, { hits: 2, series: 'doubleStrike' }); // 延伸卡：2AP 2×10，命中两段各喂格挡
 perfectSeries('carefulStrikeB', '精准一击', 'B', 19, { block: 2, promotesTo: 'carefulStrikeA' });
-perfectSeries('carefulStrikeA', '精准一击', 'A', 23, { block: 2 }); // S 直出不作晋升目标（S 只走事件，D4-c）
+perfectSeries('carefulStrikeA', '精准一击', 'A', 23, { block: 2 }); // S 直出不作晋升目标（S 只走事件）
 perfectSeries('pluckStarS', '摘星手', 'S', 30, { block: 4, series: 'pluckStar' });
 
 // ==== 倾泻系列（格挡转资源）====================================================

@@ -8,8 +8,8 @@ import { isAttackKind } from '../intentKinds.js';
 // 行为定义由 resolveDef 注入（敌方回合传敌人注册表，友方行动传队友注册表）。
 // 行动序列推进 = actionIndex++；固定序列逻辑在 def.act 内按 actionIndex 分支。
 export default class AIActInstruction extends BattleInstruction {
-  constructor({ unit, resolveDef }, opts = {}) {
-    super(opts);
+  constructor({ unit, resolveDef }) {
+    super();
     this.unit = unit;             // AIUnit（Enemy | Ally）
     this.resolveDef = resolveDef; // (defId) => definition
   }
@@ -31,6 +31,8 @@ export default class AIActInstruction extends BattleInstruction {
           // 内容侧演出分支标记：kinds 相同但演出不同的拍由内容自报语义
           // （如腐败之源的力量/回血同为 strongBuff），剧本不解析预告文案。
           fx: it.fx ?? null,
+          // 联动演出按本拍目标寻址。只传 id，回放不需要访问真战场。
+          ...(it.targets?.length ? { targets: [...it.targets] } : {}),
         });
       }
       const def = this.resolveDef(this.unit.defId);
@@ -46,34 +48,40 @@ export default class AIActInstruction extends BattleInstruction {
 }
 
 // AI 单位意图：定义带 getIntention 用之，否则未知
-function intentionOf(def, unit, battleState) {
-  return def.getIntention ? def.getIntention(unit, battleState) : { kinds: ['unknown'] };
+function intentionOf(def, unit, { battleState, player }) {
+  return def.getIntention ? def.getIntention(unit, battleState, player) : { kinds: ['unknown'] };
 }
 
 // 意图数值口径要吃 PRE 修饰族里「结算前可预知」的部分：蓄势对该单位所有非固定伤害
 // +层数（effects.js PRE 订阅），getIntention 的 damage 不含它的话预告系统性偏低
 // （石茧预告 13 实打 17 一类）。攻击类数值统一加当前蓄势层数。
 // 注：蓄势受生命伤害会掉层，玩家打完后实打可能低于预告——预报口径与既有一致。
-export function withMomentumBonus(unit, intention) {
-  const stacks = unit.getEffectStacks?.('momentum') ?? 0;
+function withMomentumBonus(unit, intention) {
+  const stacks = unit.getEffectStacks('momentum');
   if (stacks > 0 && typeof intention?.damage === 'number' && intention.kinds?.some(isAttackKind)) {
-    return { ...intention, damage: intention.damage + stacks };
+    return {
+      ...intention, damage: intention.damage + stacks,
+      ...(intention.followUp == null ? {} : { followUp: intention.followUp + stacks }),
+    };
   }
   return intention;
 }
 
-// 全量刷新 AI 单位意图（含晕眩覆写：预告 = 实际，其下回合行动必被 veto 跳过）。
-// 调用点：敌方回合结束预算（turn.js）、每次 AI 行动结算后（本文件）、
-// 玩家每次出牌结算后（skill.js）——三者之外场面不变，意图不会陈旧。
+// 单位意图：晕眩 → 预告「跳过行动」（其下回合行动必被 PRE veto 跳过）；否则定义意图吃蓄势加成。
+function unitIntention(def, unit, ctx) {
+  if (unit.getEffectStacks('stun') > 0) return { kinds: ['stun'], note: '晕眩：跳过行动' };
+  return withMomentumBonus(unit, intentionOf(def, unit, ctx));
+}
+
+// 全量刷新 AI 单位意图。调用点：战前初始意图（battleRoot.js，战前子指令落地后）、
+// 敌方回合结束预算（turn.js）、每次 AI 行动结算后（本文件）、玩家每次出牌结算后
+// （skill.js）、被动伤害触发破防晕眩时（battleRoot.js）。
 export function refreshIntentions(ctx) {
-  for (const e of aliveEnemies(ctx.battleState)) {
-    e.intention = e.getEffectStacks('stun') > 0
-      ? { kinds: ['stun'], note: '晕眩：跳过行动' }
-      : withMomentumBonus(e, intentionOf(getEnemyDefinition(e.defId), e, ctx.battleState));
+  const { battleState } = ctx;
+  for (const e of aliveEnemies(battleState)) {
+    e.intention = unitIntention(getEnemyDefinition(e.defId), e, ctx);
   }
-  for (const a of aliveAllies(ctx.battleState)) {
-    a.intention = a.getEffectStacks('stun') > 0
-      ? { kinds: ['stun'], note: '晕眩：跳过行动' }
-      : withMomentumBonus(a, intentionOf(getAllyDefinition(a.defId), a, ctx.battleState));
+  for (const a of aliveAllies(battleState)) {
+    a.intention = unitIntention(getAllyDefinition(a.defId), a, ctx);
   }
 }

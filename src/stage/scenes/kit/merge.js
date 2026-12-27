@@ -1,7 +1,7 @@
 // propKit 静态合并（WORKFLOW §2.5）：BufferGeometryUtils 封装。
 // 按材质族分桶合并静态道具（世界变换烘进顶点）——同族一个 draw call。
 // 带 userData.interactive 标记的子树**整棵跳过**（挂 behaviors 的道具数量少，
-// 独立成 draw call 换可动性；P5 PropAgent 落地后由登记层打标记）。
+// 独立成 draw call 换可动性；标记由交互道具在 build 时自己挂）。
 // 几何统一规整为 position/normal/color（删 uv——无纹理管线），indexed 一律展平。
 
 import * as THREE from 'three';

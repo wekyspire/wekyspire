@@ -120,7 +120,7 @@ export const FLOOR_ASH = defineParticleType({
         api: {
           /** 逐帧驱动唯一发射源（残影立牌）。tex 为 null 等价关闸。 */
           drive({ tex = null, model = null, quadW = 1, quadH = 1, front = 0, seed = 0 } = {}) {
-            if (tex) uTex.value = tex;
+            uTex.value = tex ?? FALLBACK_TEX;
             if (model) uModel.value.copy(model);
             uQuad.value.set(quadW, quadH);
             uFront.value = front;

@@ -1,14 +1,9 @@
-// 体修施术模板（fist/punch 体系默认）：体修是近身拳师——不发投射物
-// （拳系列没必要做成投射物）。起手 = 主角拳面气劲蓄亮
-// （projectileShade 核原地膨胀），落点命中由伤害拍 punchImpact 承担（冲击环+速度线），
-// 一前一后无飞行体。四模式（params.mode）：
-//   strike  单发直拳（默认）：拳面气劲一闪 + 目标冲击环
-//   heavy   重拳（崩/轰/炮/真/虎/蓄满系）：拳面蓄力核收束膨胀 + 微震渐强 →
-//           目标大冲击环 + 灯 punch + 小震屏
-//   rapid   连击（雨拳/乱拳/千手/万手）：目标身上 N 记小冲击环错峰连闪（贴身快打读感）
-//   utility 无打击对象时自动退化（肘击咏唱/抽牌引擎/发现类）——flare + 主角周身气浪
+// 重拳延长蓄势，连击快速发力。拳面气劲和挤风跟着手甲走，唯一的受击印记在伤害拍。
 import { getSkillDefinition } from '../../../core/skills/registry.js';
-import { cardFlare, punchImpact, spellQuad, linearColor, SPELL_DEBUG } from './blocks.js';
+import { cardFlare, lampPulse, spellQuad, linearColor, SPELL_DEBUG } from './blocks.js';
+import { startPose } from '../../animator/PoseMixer.js';
+import { PUNCH } from '../../animator/castPoses.js';
+import { fistWake } from './gauntlet.js';
 import { qiGatherShade } from './shaders.js';
 import { uniform, uv } from 'three/tsl';
 
@@ -18,7 +13,6 @@ export const fistCast = {
     color: [1.0, 0.93, 0.78],     // 气劲晕色（暖象牙——体修气劲）
     hot: [1.35, 1.28, 1.10],      // 热核色（推过 bloom 阈）
     core: 0xf2e7d2,               // 卡面起手脉冲
-    shots: 3, staggerMs: 110,     // rapid 连闪参数
     gatherMs: 420,                // heavy 蓄力时长
     aoe: false,                   // 群伤拳（蓄满一击/全神一击）：全体敌人齐闪
   },
@@ -40,7 +34,12 @@ export const fistCast = {
           shade: qiGatherShade(uv(), uPhase, uGather, linearColor(prm.color), linearColor(prm.hot)),
           width: size, height: size, name: 'spellFx:fistGather',
         });
-        quad.position.set(origin.x, origin.y, (origin.z ?? 0) + 1);
+        const follow = () => {
+          const at = deps.playerAnchor?.() ?? origin;
+          quad.position.copy(at);
+          if (deps.renderCamera) quad.quaternion.copy(deps.renderCamera.quaternion);
+        };
+        follow();
         deps.scene.add(quad);
         c.onKill(release);
         if (holdOk && SPELL_DEBUG === 'hold') {
@@ -51,6 +50,7 @@ export const fistCast = {
           await c.tweenRaw(st, { t: 1 }, {
             durationMs: ms, ease: 'power2.in',
             onUpdate: () => {
+              follow();
               uPhase.value = st.t * 14; uGather.value = st.t;
               const s = 0.4 + 0.6 * st.t; quad.scale.set(s, s, 1);
             },
@@ -59,54 +59,37 @@ export const fistCast = {
         release();
       };
 
-      // 目标冲击环（贴身命中的「拳到」读感）——伤害拍还有一记 punchImpact，
-      // 这里用更小更短的一记做「起手→命中」的呼应（不打两次大灯）
-      const hitFlash = (c, u, { scale, ms, lamp = 0, delay = 0 }) =>
-        (async () => {
-          if (delay) await ctx.wait(delay);
-          const s = u._baseScale ?? 1;
-          await punchImpact(c, deps, {
-            at: { x: u.position.x, y: u.position.y + 4.9 * s, z: u.position.z },
-            dir: 1, scale, ms, lampIntensity: lamp, sparkCount: 8,
-          });
-        })();
-
-      if (mode === 'heavy') {
-        const flareJob = cardFlare(ctx, deps, { color: prm.core, ms: 260, scale: 1.5 });
-        deps.shake?.sustain?.(0.35);
-        ctx.onKill(() => deps.shake?.sustain?.(0));
-        await fistGlow(ctx, { size: 4.6, ms: prm.gatherMs, holdOk: true });
-        deps.shake?.sustain?.(0);
-        deps.shake?.impulse?.(0.8);
-        // 重拳：目标大冲击环 + 首目标灯 punch（走廊照亮）
-        await Promise.all([flareJob, ...targets.map((u, i) =>
-          hitFlash(ctx, u, { scale: 1.15, ms: 300, lamp: i === 0 ? 700 : 0 }))]);
+      const player = deps.playerUnit?.();
+      if (mode !== 'utility' && player) {
+        const heavy = mode === 'heavy', rapid = mode === 'rapid';
+        const gather = heavy ? prm.gatherMs : rapid ? 68 : 94;
+        const punchMs = heavy ? 114 : rapid ? 64 : 88;
+        const track = startPose(ctx, player, PUNCH, { power: heavy ? 1.11 : rapid ? 0.84 : 1 });
+        if (heavy) {
+          deps.shake?.sustain?.(0.3);
+          ctx.onKill(() => deps.shake?.sustain?.(0));
+        }
+        await Promise.all([
+          cardFlare(ctx, deps, { color: prm.core, ms: heavy ? 260 : 190, scale: heavy ? 1.5 : 1.3 }),
+          fistGlow(ctx, { size: heavy ? 7.2 : rapid ? 3.2 : 4.5, ms: gather, holdOk: heavy }),
+          track?.to(ctx, 'ready', gather),
+        ]);
+        if (heavy) {
+          deps.shake?.sustain?.(0);
+          ctx.spawn(c => lampPulse(c, deps, {
+            name: 'light:fx2', at: deps.playerAnchor?.() ?? origin,
+            color: [1, 0.72, 0.39], peak: 480, attackMs: 60, decayMs: 150,
+          }));
+        }
+        const aim = (prm.aoe && deps.enemyFormation?.()?.center) || deps.unitAnchor(targets[0]);
+        const wake = ctx.spawn(c => fistWake(c, deps, heavy ? 23 : rapid ? 13 : 17, punchMs, aim));
+        await track?.to(ctx, 'contact', punchMs);
         notify();
+        await Promise.all([wake.promise, track?.to(ctx, PUNCH.duration, rapid ? 133 : 189)]);
         return;
       }
 
-      if (mode === 'rapid') {
-        const flareJob = cardFlare(ctx, deps, { color: prm.core, ms: 200, scale: 1.3 });
-        await fistGlow(ctx, { size: 2.8, ms: 150 });
-        // 连击预告只打首记（伤害拍逐段 punchImpact 才是连击主体——起手侧逐 shot
-        // 再闪一轮 = 双闪频闪噪音）
-        const jobs = targets.slice(0, 1).map((u) =>
-          hitFlash(ctx, u, { scale: 0.55, ms: 140 }));
-        await Promise.all([flareJob, ...jobs]);
-        notify();
-        return;
-      }
-
-      if (mode === 'strike') {
-        const flareJob = cardFlare(ctx, deps, { color: prm.core, ms: 200, scale: 1.3 });
-        await fistGlow(ctx, { size: 3.4, ms: 180 });
-        await Promise.all([flareJob, ...targets.map((u, i) =>
-          hitFlash(ctx, u, { scale: 0.8, ms: 220, lamp: i === 0 ? 320 : 0 }))]);
-        notify();
-        return;
-      }
-
-      // utility：无打击对象——flare + 主角周身气浪微粒（上下浮动），快进快出
+      // 无目标时只收气，不打向敌阵。
       await cardFlare(ctx, deps, { color: prm.core, ms: 220, scale: 1.3 });
       if (origin) {
         deps.particles?.spawn?.(origin.x, origin.y - 1, {

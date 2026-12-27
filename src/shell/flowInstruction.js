@@ -1,5 +1,4 @@
-// 幕间/流程指令壳（P2 队列化单飞的通用形状；自 devour/training/event/ascension 四处
-// 同型收敛——rule of three 满额）。
+// 幕间/流程指令壳（队列化单飞的通用形状；devour/training/event/ascension 四处流程共用）。
 //
 // 流程 = 一条指令：
 //   · 退出 'all'（tagAll:false）——流程内部还要往同一队列排内容（cutscene 剧本步骤/

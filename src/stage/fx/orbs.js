@@ -1,4 +1,4 @@
-// 环绕火球挂接件（多部件敌人首件，fx Phase 5，；同日视觉大改）：
+// 环绕火球挂接件：
 // 敌人 def 声明 orbs: { count, color, radius, height, size, speed, bob }，
 // BattleStage 建视图时挂上。
 // 每团火 = 四层 sprite 叠出「火焰感」（纯程序化纹理，无美术素材）：
@@ -12,6 +12,7 @@
 // group.userData.consumeOrb()：消耗一颗（返回爆散点世界坐标；缩没→空轨→再生
 // 0.55s 后自己在轨道上长回来）——P2 重击「把火握回手里再甩出去」的落点。
 import * as THREE from 'three';
+import { pinGpuResource, releaseGpuResource } from '../gpuResources.js';
 
 const _texCache = new Map(); // `${kind}:${color}` → THREE.CanvasTexture
 const TEX_RES = 192; // 贴图布面实际边长（绘制坐标仍按 128 空间）
@@ -33,12 +34,13 @@ function cachedTex(key, color, draw) {
   draw(g, rgbOf(color));
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(tex, `orbs:${ck}`);
   _texCache.set(ck, tex);
   return tex;
 }
 
-// 柔光晕：中心主题色 65% → 透明（additive 下读出"热空气"）
-// （export：bodyFlames 贴体叠火共享同一纹理缓存——缓存不逐件销，见 attachOrbs dispose）
+// 柔光晕：中心主题色 70% → 透明（additive 下读出"热空气"）
+// （export：vaporPlumes、fuseGlow 等件共享同一纹理缓存——缓存不逐件销，见 attachOrbs dispose）
 export function glowTexture(color) {
   return cachedTex('glow', color, (g, rgb) => {
     const grad = g.createRadialGradient(64, 64, 4, 64, 64, 62);
@@ -52,8 +54,7 @@ export function glowTexture(color) {
 
 // 焰身：水滴火苗。底 1/3 白热芯 → 中段主题色 → 两缕上挑火舌渐隐成暗红。
 // 画在 128 方布的下半→顶部（贴图原点左上），sprite 中心即焰心偏下。
-// （export：bodyFlames 贴体叠火共享同一纹理缓存）
-export function flameTexture(color) {
+function flameTexture(color) {
   return cachedTex('flame', color, (g, rgb) => {
     // 主体泪滴：贝塞尔轮廓 + 纵向渐变
     const body = g.createLinearGradient(64, 118, 64, 18);
@@ -90,10 +91,9 @@ export function flameTexture(color) {
 
 /**
  * 给单位视图挂上环绕火球组（部件名 'orbs'）。
- * @returns {{ group, dispose } | null}（headless 无画布 → null，纯视觉附件跳过即安）
+ * @returns {{ group, dispose }}
  */
 export function attachOrbs(unit, def = {}) {
-  if (typeof document === 'undefined') return null;
   const { count = 3, color = 0xff8a3a, radius = 2.4, height = 3.2,
     size = 1.5, speed = 1.4, bob = 0.35 } = def;
   const group = new THREE.Group();
@@ -171,7 +171,7 @@ export function attachOrbs(unit, def = {}) {
       const z = Math.sin(a) * o.radius * 0.55; // 椭圆轨道（压扁纵深，绕体感）
       ob.pos.set(x, y + sc * 0.1, z);          // 消耗时的爆散锚点（局部坐标）
       ob.glow.position.set(x, y + sc * 0.1, z);
-      // 光晕收成"热空气"而不是主角（09-23 实拍：2.7 倍 + 0.4 不透明度下整颗读成
+      // 光晕收成"热空气"而不是主角（2.7 倍 + 0.4 不透明度下整颗读成
       // 红色气球，焰身的火苗轮廓全被洗掉）——焰身必须比光晕亮、比光晕高
       ob.glow.scale.set(sc * 2.0 * lf, sc * 2.0 * lf, 1);
       ob.glow.material.opacity = (0.26 + 0.16 * heat + 0.05 * fl) * lf;
@@ -207,7 +207,7 @@ export function attachOrbs(unit, def = {}) {
     unit.remove(group);
     unit.parts.delete('orbs');
     for (const ob of orbs) { // 每单位独立材质要销；纹理是 _texCache 共享，不销
-      for (const s of [ob.glow, ob.flame, ob.core, ...ob.trail]) s.material.dispose();
+      for (const s of [ob.glow, ob.flame, ob.core, ...ob.trail]) releaseGpuResource(s.material);
     }
   };
   group.userData.dispose = dispose; // UnitObject.dispose 经此收尾（部件自检约定）

@@ -15,7 +15,7 @@ export default {
   tags: ['machine', 'metal', 'container', 'lamp', 'casino', 'interactive'],
   // 灯池强度系数：机器灯池**推到了机身前方**（见 composeRoom 的 LAMP_FRONT_PUSH），
   // 离受光面比'埋机箱里'近得多，同 base 会把正面照爆成白光 —— 按 gain 压到 ~1/10（0.34→0.10：正红壳体在高光下会先丢色相变粉，
-  // 实测机壳像素 (249,143,137) 即过曝，压到 0.10 后由房间中央光主导 → 深红）。
+  // 机壳像素 (249,143,137) 即过曝，压到 0.10 后由房间中央光主导 → 深红）。
   lampGain: 0.10,
   lampColor: shade(P.glowCyan, 0.15),   // **冷色**：银行机连灯池都发冷光
   // **打光方案**：顶部暗、下方亮——用两盏池塑造体量：
@@ -48,8 +48,8 @@ export default {
     K.tilt(lid, -0.22, 0, 0);
     g.add(K.put(lid, 0, y0 + bodyH + 0.12, -0.06));
 
-    // 小屏：幽青自发光（比老虎机的转轮窗更小更冷）。**屏幕是嵌进面板的凹口**（：
-    // "正面来点起伏"）——外框厚出柜面、屏面退到框内，四周留出倒角阴影。
+    // 小屏：幽青自发光（比老虎机的转轮窗更小更冷）。**屏幕是嵌进面板的凹口**——
+    // 外框厚出柜面、屏面退到框内，四周留出倒角阴影。
     const sy = y0 + bodyH * 0.66;
     const bzW = 1.6, bzH = 1.06, bzZ = D / 2 + 0.20;      // 外框（厚，凸出柜面 0.32）
     g.add(K.put(K.box({ color: shade(P.iron, -0.16), size: [bzW, bzH, 0.44], family: 'metal' }),
@@ -58,11 +58,11 @@ export default {
       0, sy, bzZ + 0.02));                                // 凹腔底（屏就贴在它前面一点）
     // 屏幕与扫描线：kit 图元（unlit 顶点色）；**材质由 rig 换成独立实例**后逐帧驱动。
     // 扫描线必须整体浮在屏面之前（本地 z 间距 ≥ 屏厚一半 + 自身一半），否则两个盒子互相
-    // 穿插，重叠带会 z-fighting（"字体 z-fighting"的一半成因是它）。
+    // 穿插，重叠带会 z-fighting。
     const screen = K.put(K.box({ color: P.glowCyan, size: [1.25, 0.72, 0.05], family: 'unlit' }),
       0, sy, bzZ + 0.09);
     screen.userData.animRole = 'screen';
-    screen.userData.screenText = '存款 0';   // rig 用 bakeBoldText 烘上去 + 闪烁
+    screen.userData.screenText = '存款 0';   // rig 烘上去 + 闪烁
     g.add(screen);
     const scanline = K.put(K.box({ color: shade(P.glowCyan, -0.5), size: [1.25, 0.1, 0.05], family: 'unlit' }),
       0, sy - 0.32, bzZ + 0.17);
@@ -89,7 +89,7 @@ export default {
     g.add(K.put(K.box({ color: shade(P.iron, -0.2), size: [1.1, 0.1, 0.3], family: 'metal' }),
       -0.3, y0 + 0.31, D / 2 + 0.09));
 
-    // ================= 正面近景细节（继续补正面）=================
+    // ================= 正面近景细节 =================
     // ① 铭牌：顶冠下的凹槽 + 银牌 + 暗刻线（"机构资产编号"的读法）
     g.add(K.put(K.box({ color: shade(P.night, 0.22), size: [1.1, 0.34, 0.06], family: 'metal' }),
       0, y0 + bodyH - 0.28, D / 2 + 0.03));
@@ -100,7 +100,7 @@ export default {
       g.add(K.put(K.box({ color: shade(P.night, 0.3), size: [0.42, 0.05, 0.04], family: 'metal' }),
         0.72, sy + 0.2 - i * 0.14, D / 2 + 0.045));
     }
-    // ③ 出钞口唇边（原来只有暗槽，加一道外沿挡边 + 下方接钞托）
+    // ③ 出钞口唇边（外沿挡边 + 下方接钞托）
     g.add(K.put(K.box({ color: shade(P.iron, -0.14), size: [1.24, 0.08, 0.1], family: 'metal' }),
       -0.3, y0 + 0.7, D / 2 + 0.14));
     g.add(K.put(K.box({ color: shade(P.iron, -0.3), size: [1.1, 0.06, 0.5], family: 'metal' }),
@@ -114,23 +114,23 @@ export default {
       g.add(K.put(K.box({ color: shade(P.night, 0.26), size: [1.6, 0.07, 0.05], family: 'metal' }),
         0, y0 + 0.2 + i * 0.15, D / 2 + 0.04));
     }
-    // ⑥ 四角铆钉（壁柱上下端各一颗：近景的"五金感"）
+    // ⑥ 壁柱下端铆钉（两侧各一颗：近景的"五金感"）
     for (const sx of [-1, 1]) {
       g.add(K.put(K.cyl({ color: shade(P.silver, -0.2), r: 0.055, h: 0.06, seg: 6, family: 'metal' }),
         sx * (W / 2 - 0.22), y0 + 0.62, D / 2 + 0.22));
     }
 
-    // ================= 正面起伏（"至少正面来点起伏"）=================
-    // ① 两根竖向壁柱：从底座通到顶，凸出柜面 0.14 —— 把正面切成"左柱 / 屏 / 右柱"三段
+    // ================= 正面起伏 =================
+    // ① 两根竖向壁柱：从底座通到顶，凸出柜面 0.20 —— 把正面切成"左柱 / 屏 / 右柱"三段
     for (const sx of [-1, 1]) {
       const pil = K.box({ color: shade(P.stone, 0.04), size: [0.24, bodyH + 0.2, 0.28], family: 'stone' });
       K.gradeY(pil, shade(P.stone, -0.3), shade(P.stone, 0.12));
       g.add(K.put(pil, sx * (W / 2 - 0.22), y0 + bodyH / 2 + 0.1, D / 2 + 0.06));
     }
-    // ② 中缝凹槽（两柱之间一条暗竖缝 + 上下端头，读作钣金拼接）
+    // ② 中缝凹槽（两柱之间一条暗竖缝，读作钣金拼接）
     g.add(K.put(K.box({ color: shade(P.night, 0.18), size: [0.1, bodyH - 0.1, 0.1], family: 'metal' }),
       0, y0 + bodyH / 2, D / 2 + 0.02));
-    // ③ 操作台唇边：键盘斜台外沿的挡边（原来台面是平的，没有层次）
+    // ③ 操作台唇边：键盘斜台外沿的挡边
     g.add(K.put(K.box({ color: shade(P.iron, -0.24), size: [2.0, 0.14, 0.12], family: 'metal' }),
       0, y0 + bodyH * 0.34 - 0.02, D / 2 + 0.14));
     // ④ 顶冠：比柜身宽一档的檐板 + 一道凹线（机构感、也给顶部收边）
@@ -147,7 +147,7 @@ export default {
     // 顶部指示灯带（三个独立材质小灯：处理中逐灯闪）
     const bulbs = [];
     for (let i = 0; i < 3; i++) {
-      // 冷银指示灯（原来偏红，和"冷漠安静"的定调不符）：闪动只由 rig 在操作时驱动
+      // 冷银指示灯（贴合"冷漠安静"的定调）：闪动只由 rig 在操作时驱动
       const mesh = K.sphereLo({ color: shade(P.silver, -0.4), r: 0.13, family: 'unlit' });
       mesh.position.set(W / 2 - 0.75 + i * 0.4, y0 + bodyH + 0.42, 0);
       mesh.userData.animRole = 'bulb';
@@ -163,7 +163,7 @@ export default {
     // ② 屏下冷光灯带：unlit 冷青细条（自己会亮，配合 bloom 给屏幕一圈冷光）
     g.add(K.put(K.box({ color: P.glowCyan, size: [1.5, 0.05, 0.06], family: 'unlit' }),
       0, sy - 0.5, D / 2 + 0.2));
-    // ③ 插卡槽（右）+ 卡片微光：读作"要插卡才能用"的冷机器
+    // ③ 插卡槽（左）+ 卡片微光：读作"要插卡才能用"的冷机器
     g.add(K.put(K.box({ color: shade(P.iron, -0.34), size: [0.7, 0.12, 0.24], family: 'metal' }),
       -0.66, sy - 0.2, D / 2 + 0.08));
     g.add(K.put(K.box({ color: shade(P.silver, -0.15), size: [0.5, 0.05, 0.1], family: 'unlit' }),

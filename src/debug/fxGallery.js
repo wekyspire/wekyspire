@@ -6,13 +6,15 @@
 // 打开：npm run dev 后访问 /fxGallery.html
 
 import * as THREE from 'three';
+import { installMotionPreview } from './motionPreview.js';
+import { createGalleryFrame } from './galleryFrame.js';
 import { WebGPURenderer } from 'three/webgpu';
 import { composeRoom } from '../stage/scenes/rooms/composeRoom.js';
 import { createVolumetricMoonlight } from '../stage/scenes/volumetricMoon.js';
 import { applyToneMapping, DEFAULT_TONE_MODE } from '../stage/post/passes.js';
 import { getScene, slotTransform } from '../stage/scenes/index.js';
 import { UnitObject } from '../stage/objects/UnitObject.js';
-import { StageAnimator, gsapTween } from '../stage/animator/StageAnimator.js';
+import { StageAnimator } from '../stage/animator/StageAnimator.js';
 import { ScreenShake } from '../stage/objects/screenImpactFX.js';
 import { Cast } from '../stage/fx/cast.js';
 import { runScript } from '../stage/fx/script.js';
@@ -31,7 +33,7 @@ import { WORLD_HEIGHT, UI_CAMERA_LOOK_AT_Y, UI_CAMERA_Z } from '../stage/StageMa
 import '../core/content/index.js';
 import { allEnemies, getEnemyDefinition } from '../core/enemies/registry.js';
 import { isAttackKind } from '../core/intentKinds.js';
-import { DEFAULT_MAX_ENEMIES } from '../core/state/battleState.js';
+import { intentSamples } from './intentSamples.js';
 import { attachUnitParts } from '../stage/fx/unitParts.js';
 
 // ============ 渲染底座（roomGallery 同骨架） ============
@@ -41,6 +43,7 @@ document.body.appendChild(canvas);
 
 const renderer = new WebGPURenderer({ canvas, antialias: true });
 await renderer.init();
+const drawFrame = createGalleryFrame(renderer);
 renderer.setPixelRatio(window.devicePixelRatio);
 
 const scene = new THREE.Scene();
@@ -55,11 +58,11 @@ uiCamera.lookAt(0, UI_CAMERA_LOOK_AT_Y, 0);
 
 // 战场场景（章1 战斗房型 + 月光 composer——与 BattleStage 同渲染链）
 const SCENE_ID = 'fortress';
-const sceneDef = getScene(SCENE_ID, 'fxgallery');
-const room = composeRoom(SCENE_ID, 'fxgallery');
+const sceneDef = getScene(`pcg:${SCENE_ID}`, 'fxgallery');
+const room = composeRoom(SCENE_ID, 'fxgallery', { towerFloor: 1, towerSeed: 2712 });
 scene.add(room.group);
 let moonComposer = null;
-if (room.moonlight && typeof renderer.setRenderTarget === 'function') {
+if (room.moonlight) {
   moonComposer = createVolumetricMoonlight({ light: room.moonlight });
 }
 applyToneMapping(renderer, DEFAULT_TONE_MODE, room.grading?.exposure ?? 1);
@@ -86,7 +89,7 @@ const director = (() => {
 
 // ============ 舞台服务（BattleStage 同款能力面，缩到单场验收所需） ============
 const particles2World = createParticlePool(renderer, { space: 'world', name: 'fxGalleryPool' });
-if (particles2World) scene.add(particles2World.points);
+scene.add(particles2World.points);
 const particles = createBurstFacade(particles2World, () => camera);
 scene.add(particles.sprites);
 uiScene.add(particles.spritesUI);
@@ -100,13 +103,14 @@ for (let i = 0; i < 3; i++) {
   scene.add(l);
   cast.register(`light:fx${i}`, l);
 }
-const animator = new StageAnimator({ tween: gsapTween });
+const animator = new StageAnimator();
 const runFx = (fn) => runScript(fn, { animator });
 
 // unitBeats 的舞台桩：生死拍直接跑真实方法（零拷贝复用 BattleStage 代码）
 const stageStub = {
   animator, particles, cast, scene, uiScene, shake,
   _units: new Map(),
+  _scene3D: room,
   _cleaveSplit: new Set(),
   _enemyHitRecent: new Map(),
   _snapshot: null,
@@ -115,7 +119,7 @@ const stageStub = {
   _displayShieldOf: () => 0,           // 画廊无盾：护盾罩/破碎链静默跳过
   _shieldBreakFx: () => {},
   _vignette: { pulse() {} },           // 受击渐晕（真舞台的 DOM 渐晕层，画廊免）
-  notify: () => {},
+  notify(event, data) { room.interior?.interactions[event]?.respond(null, data); },
   _unitToUI: (unit, dx = 0, dy = 0) => {  // 伤害数字定位：世界→屏幕→ui 正交世界（z 近平面）
     const m = camera.matrixWorldInverse.elements, p = camera.projectionMatrix.elements;
     const wx = unit.position.x + dx, wy = unit.position.y + dy, wz = unit.position.z ?? 0;
@@ -136,11 +140,10 @@ const stageStub = {
 // ============ 单位（玩家 + 三敌槽；逻辑偶枚举真实意图拍） ============
 const bakeLabel = null; // UnitObject 缺省烘焙（验收不需要精确读数文本）
 const mkUnit = (uniqueID, side, standeeHeight = 22) => {
-  const u = new UnitObject({ uniqueID, side, standeeHeight, bakeLabel });
+  const u = new UnitObject({ uniqueID, side, standeeHeight, bakeLabel, moonRim: true });
   return u;
 };
 const playerView = mkUnit('p', 'player', 24);
-const logicPlayer = null;
 scene.add(playerView);
 animator.register('p', playerView); // 体态拍走 ctx.custom(id)——未注册 id 秒完成、onUpdate 永不触发
 cast.register('role:player', playerView);
@@ -149,12 +152,12 @@ const ENEMY_SLOTS = 3;
 const ENEMY_PREVIEW_SLOTS = [0, 2, 4]; // 初始编成 3 只的对称占槽（core ENEMY_INITIAL_SLOTS 同款）
 const enemyViews = [];
 const logicEnemies = [];
+let motionPreview = null;
 let focusIdx = 0; // 当前点播目标敌下标
 
-const CH1 = allEnemies()
-  .filter(d => d.getIntention && d.difficulty && (d.difficulty.floorMax ?? 0) <= 21)
-  .sort((a, b) => (a.difficulty.base ?? 0) - (b.difficulty.base ?? 0));
-const BOSSES = allEnemies().filter(d => d.orbs || /纵火|卡达斯|MEFM|穿山甲王|腐败之源/.test(d.name ?? ''));
+const CAST = allEnemies().filter(d => d.getIntention)
+  .sort((a, b) => (a.difficulty?.floorMin ?? 45) - (b.difficulty?.floorMin ?? 45)
+    || (a.difficulty?.base ?? 0) - (b.difficulty?.base ?? 0));
 
 function placeUnits() {
   const tr0 = slotTransform(sceneDef, 'player', 0, 1);
@@ -184,6 +187,7 @@ function setEnemySlot(i, defId) {
   const def = getEnemyDefinition(defId);
   if (!def) return;
   const v = enemyViews[i];
+  v.clearMotion();
   v._defId = defId;
   v._bossPhase = 0;   // 换敌清阶段标记（卡达斯 P2 点播会置位）
   v.visible = true;
@@ -202,6 +206,8 @@ function setEnemySlot(i, defId) {
   logicEnemies[i].actionIndex = 0;
 }
 function resetUnits() {
+  motionPreview?.stop();
+  playerView.clearMotion();
   playerView.visible = true;
   playerView._dead = false;
   playerView.restoreBody();
@@ -467,7 +473,7 @@ const enemySelect = document.getElementById('fx-enemy');
 function refreshEnemySelect() {
   const prev = enemySelect.value;
   enemySelect.innerHTML = '';
-  for (const d of [...CH1, ...BOSSES]) {
+  for (const d of CAST) {
     const opt = document.createElement('option');
     opt.value = d.id;
     opt.textContent = `${d.name ?? d.id}（${d.id}）`;
@@ -477,6 +483,7 @@ function refreshEnemySelect() {
 }
 refreshEnemySelect();
 enemySelect.addEventListener('change', () => {
+  motionPreview.stop();
   setEnemySlot(focusIdx, enemySelect.value);
   rebuildBeats();   // 逐敌逐拍组跟随下拉重建（换敌后拍的注册表分发也换人）
   // 同步回地址栏：刷新/热更新后仍停在当前敌
@@ -485,31 +492,6 @@ enemySelect.addEventListener('change', () => {
   history.replaceState(null, '', u);
 });
 
-/** 逐拍枚举：logic 偶走 actionIndex 0..7 读 getIntention 的 kinds（去重）。
- *  battleState 给最小桩——召唤判定类 getIntention（bigSlime/motherNymph）硬读
- *  turn.count/enemies，传 null 会 TypeError 中断重建、目录残留上一敌的旧按钮。 */
-const BEAT_BS = { turn: { count: 1 }, enemies: [], allies: [], config: { maxEnemies: DEFAULT_MAX_ENEMIES } };
-function beatsOf(defId) {
-  const def = getEnemyDefinition(defId);
-  if (!def?.getIntention) return [];
-  const seen = new Set();
-  const out = [];
-  for (let i = 0; i < 10; i++) {
-    const lu = def.createUnit();
-    lu.actionIndex = i;
-    lu.intention = {};
-    lu.getStat = () => 0;
-    lu.getEffectStacks = () => 0;
-    lu.lastSummonTurn = BEAT_BS.turn.count; // 召唤冷却中 → 目录显示战斗循环拍（召唤拍走通用兜底）
-    const it = def.getIntention(lu, BEAT_BS) ?? {};
-    const kinds = it.kinds ?? ['unknown'];
-    const key = kinds.join('+') + '|' + (it.note ?? '');
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push({ i, kinds, note: it.note ?? '', fx: it.fx ?? null });
-  }
-  return out;
-}
 /** 攻击节拍（真实 _damageHit 全链路：后拉→突进→命中→击退→回位 + 伤害数字）。 */
 function playDamageBeat(kinds, hits = 1) {
   const dmg = kinds.includes('heavy') ? 18 : 8;
@@ -532,25 +514,28 @@ function rebuildBeats() {
   beatsGroupEl.items.length = 0;
   const id = enemySelect.value;
   beatsGroup.title = `逐敌逐拍（${getEnemyDefinition(id)?.name ?? id}）`;
-  for (const b of beatsOf(id)) {
+  for (const b of intentSamples(id)) {
     beatsGroupEl.items.push({
-      label: `拍${b.i} ${b.kinds.join('+')}${b.note ? ' · ' + b.note : ''}`,
+      label: `拍${b.i} ${b.kinds.join('+')}${b.hits > 1 ? ' ×' + b.hits : ''}${b.note ? ' · ' + b.note : ''}`,
       run: () => {
         // 快照意图（resolveEnemyHitFx 与分发都读它）：手动置 _snapshot
         stageStub._snapshot = {
-          enemies: [{ uniqueID: focusView().uniqueID, intention: { kinds: b.kinds, hits: 1, damage: 8 } }],
+          enemies: [{ uniqueID: focusView().uniqueID, intention: { kinds: b.kinds, hits: b.hits, damage: 8 } }],
           player: { uniqueID: 'p' },
         };
         return runWith(async (ctx) => {
           await enemyActScript({
             ctx,
-            args: { unit: focusView().uniqueID, kinds: b.kinds, hits: 1, fx: b.fx },
-            cast, particles, shake, sceneDef,
+            args: { unit: focusView().uniqueID, kinds: b.kinds, hits: b.hits, fx: b.fx,
+              targets: b.targets.map(i => enemyViews[(focusIdx + i) % ENEMY_SLOTS]?.uniqueID).filter(Boolean) },
+            cast, particles, shake, sceneDef, renderCamera: camera,
             unitById: (x) => enemyViews.find((v) => v.uniqueID === x) ?? null,
             scene, uiScene,
           });
           // isAttackKind 是单 kind 谓词（intentKinds.js），数组判定要 some
-          if (b.kinds.some(isAttackKind)) await playDamageBeat(b.kinds, 1);
+          if (b.kinds.some(isAttackKind)) {
+            for (let n = 0; n < (b.hits || 1) && !ctx.killed; n++) await playDamageBeat(b.kinds, b.hits);
+          }
         });
       },
     });
@@ -682,6 +667,7 @@ function setVerdict(g, item, v) {
 }
 
 async function playItem(g, item) {
+  motionPreview.stop();
   const gen = ++playGen;
   let round = 0;
   try {
@@ -693,8 +679,9 @@ async function playItem(g, item) {
         enemySelect.value = item.enemy; // 下拉静默同步（不触发 beats 重建）
         await sleepMs(160);
       }
+      if (gen !== playGen) return;
       setStatus(loopOn ? `循环 ${round}：${item.label}` : `播放：${item.label}`);
-      // runWith 返回 {ctx,promise,kill}——等真 promise（曾直接 await 对象 = 状态标签瞬跳「完」）
+      // runWith 返回 {ctx,promise,kill}——等真 promise（直接 await 对象 = 状态标签瞬跳「完」）
       const r = item.run();
       await (r?.promise ?? sleepMs(900)); // 无 promise 的 fire-and-forget 项给固定窗
       if (gen !== playGen) return;
@@ -799,7 +786,7 @@ clearBtn.addEventListener('click', () => {
 
 // ---- 键盘验收流 ----
 window.addEventListener('keydown', (e) => {
-  if (e.target instanceof Element && e.target.closest('input, select, textarea')) return;
+  if (e.target instanceof Element && e.target.closest('input, select, textarea, #fx-motion')) return;
   const items = visibleItems();
   if (!items.length) return;
   const cur = items[Math.min(kbdIdx, items.length - 1)];
@@ -830,7 +817,7 @@ renderGroups();
 
 // ============ 主题战生成器（POST /forge-save → 跳真实战斗） ============
 const forgePicksEl = document.getElementById('fx-forge-picks');
-const FORGE_LIST = [...CH1, ...BOSSES];
+const FORGE_LIST = CAST;
 for (const d of FORGE_LIST) {
   const lab = document.createElement('label');
   lab.style.display = 'inline-block';
@@ -893,10 +880,13 @@ window.addEventListener('resize', resize);
 resize();
 
 const _shakeVec = new THREE.Vector3();
+const viewDirection = new THREE.Vector3(), tint = new THREE.Color();
+const actors = [playerView, ...enemyViews];
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
-  room?.update(dt, null, camera.position);
+  motionPreview?.tick(dt);
+  room.update(dt, particles, camera.position);
   // 相机 = 轨道基位 + Σ震屏偏移（迷你导演合成）
   const ce = Math.cos(orbit.el), se = Math.sin(orbit.el);
   camera.position.set(
@@ -907,17 +897,14 @@ renderer.setAnimationLoop(() => {
   director.sumInto(_shakeVec);
   camera.position.add(_shakeVec);
   camera.lookAt(orbit.target);
-  playerView.update(dt);
-  for (const v of enemyViews) v.update(dt);
+  camera.getWorldDirection(viewDirection).negate();
+  for (const actor of actors) {
+    actor.update(motionPreview.delta(actor, dt));
+    actor.faceCamera(viewDirection);
+    actor.applyLightTint(room.sampleStandeeTint(actor.position, tint));
+  }
   particles.update(dt);
-  particles2World?.update?.(dt);
-  if (moonComposer) moonComposer.render(renderer, scene, camera);
-  else renderer.render(scene, camera);
-  // UI 前景 pass（飘字/覆盖面）：清深度后正交渲染
-  renderer.autoClear = false;
-  renderer.clearDepth();
-  renderer.render(uiScene, uiCamera);
-  renderer.autoClear = true;
+  drawFrame({ scene, camera, world: moonComposer, particles: [particles2World], dt, uiScene, uiCamera });
   window.__ready = true;
 });
 
@@ -935,4 +922,22 @@ renderer.setAnimationLoop(() => {
   }
 }
 
+motionPreview = installMotionPreview({
+  player: playerView, enemy: focusView, actors,
+  prepare() {
+    playGen++;
+    if (playerView._dead || !playerView.visible) resetUnits();
+  },
+  async share(url) {
+    try { if (await copyText(url)) return toast('已复制当前帧链接'); } catch { /* 可手动复制 */ }
+    window.prompt('复制当前帧链接', url);
+  },
+  selectEnemy(id) {
+    if (focusView()._defId === id && !focusView()._dead) return;
+    setEnemySlot(focusIdx, id);
+    enemySelect.value = id;
+    rebuildBeats();
+  },
+  camera, orbit, cast, particles, shake, notify: stageStub.notify,
+});
 window.__fxGallery = { scene, uiScene, renderer, camera, enemyViews, playerView, stageStub };

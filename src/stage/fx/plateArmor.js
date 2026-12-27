@@ -99,7 +99,7 @@ const sign0 = (x) => max(step(0.0, x).mul(2.0).sub(1.0), 0.35);
 
 /**
  * 在宿主层建岩板甲。
- * @returns 句柄 + { setHeat(0..1), clank(), shatter() }（headless → null）
+ * @returns 句柄 + { setHeat(0..1), clank(), shatter() }
  */
 export function makePlateArmor(layer, { aspect = 0.66 } = {}) {
   let shattering = false;
@@ -123,7 +123,6 @@ export function makePlateArmor(layer, { aspect = 0.66 } = {}) {
       if (hh.u.uShatter.value > 1.25) hh.u.uShatter.value = 1.25;
     },
   });
-  if (!h) return null;
   /** 蓄势热缝强度（momentum 层数归一后由 director 直推）。 */
   h.setHeat = (k) => { h.u.uHeat.value = Math.max(0, Math.min(1, k)); };
   /** 受击震颤（打铁一拍）。 */

@@ -54,7 +54,7 @@ function addFirstDeckCandidate() { const [d] = deckCandidates.value; if (d) addD
 function addFirstBattleCandidate() { const [d] = battleCandidates.value; if (d) addBattleCandidate(d); }
 function drawFirstBattleCandidate() { const [d] = battleCandidates.value; if (d) drawBattleCandidate(d); }
 
-// ---- 拖拽移位：缺省顶部居中（旧缺省左上角会遮塔楼层按钮）——
+// ---- 拖拽移位：缺省顶部居中（左上角会遮塔楼层按钮）——
 // 抓住标题栏拖动换位置，坐标持久化到 localStorage；钳制防拖出屏外找不回
 const panelEl = ref(null);
 const POS_KEY = 'wekyspire:debugPanelPos';
@@ -95,7 +95,6 @@ const TABS = [
 ];
 
 // ---- 内容清单（一次算好；注册表是静态的）----
-const TIER_ORDER = ['D', 'C', 'B', 'A', 'S', 'X', 'Z'];
 const relicsByRarity = computed(() => {
   const out = {};
   for (const def of allRelics()) (out[def.rarity ?? 'C'] ??= []).push(def);
@@ -265,7 +264,7 @@ watch(tab, (t) => {
           <label>遗物槽 <input class="num" type="number" :value="p.relicSlots" @change="setNum('relicSlots', $event)"></label>
         </div>
 
-        <div class="row quick">
+        <div class="row">
           <span class="k">快捷</span>
           <button @click="bumpBase('maxHp', 50)">上限 +50</button>
           <button @click="bumpBase('maxHp', -50)">上限 -50</button>
@@ -340,7 +339,7 @@ watch(tab, (t) => {
           <button class="pri" @click="addPickedRelic()">加入</button>
           <button @click="addAllRelics()">一键全遗物</button>
         </div>
-        <div class="row quick">
+        <div class="row">
           <span class="k">随机</span>
           <button v-for="r in ['C', 'B', 'A', 'S']" :key="r" @click="dbg.addRandomRelic(r)">发 {{ r }} 级</button>
         </div>
@@ -362,8 +361,7 @@ watch(tab, (t) => {
         <div class="row">
           <span class="k">进房</span>
           <button @click="dbg.enterRoom('campTraining')">营地&训练场</button>
-          <button @click="dbg.enterRoom('slot')">老虎机</button>
-          <button @click="dbg.enterRoom('shop')">售货机</button>
+          <button @click="dbg.enterRoom('shop')">商店房</button>
           <button @click="dbg.enterRoom('gurpas')">古尔帕斯</button>
           <button @click="dbg.enterRoom('event')">事件房</button>
         </div>
@@ -393,7 +391,7 @@ watch(tab, (t) => {
       <div v-else-if="tab === 'battle'" class="pane">
         <div v-if="run.gameStage !== 'battle'" class="hint">当前不在战斗中（先「开始战斗」，或用流程页进房）。</div>
         <template v-else>
-          <div class="row quick">
+          <div class="row">
             <span class="k">玩家</span>
             <button @click="dbg.healFull()">回满血</button>
             <button @click="dbg.gainShieldInBattle(50)">护盾 +50</button>

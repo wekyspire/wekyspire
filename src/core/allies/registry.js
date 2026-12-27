@@ -6,6 +6,4 @@ const reg = createRegistry('队友');
 
 export const registerAlly = reg.register;
 export const getAllyDefinition = reg.get;
-export const hasAlly = reg.has;
-export const clearAllyRegistry = reg.clear;
 export const allAllies = reg.all;

@@ -4,19 +4,20 @@ import Enemy from '../../state/enemy.js';
 import { registerEnemy, getEnemyDefinition } from '../../enemies/registry.js';
 import { registerSkill } from '../../skills/registry.js';
 import { AddCardInstruction } from '../../instructions/cards.js';
-import { DealDamageInstruction, GainShieldInstruction } from '../../instructions/combat.js';
+import { DealDamageInstruction, GainShieldInstruction, ApplyHealInstruction } from '../../instructions/combat.js';
 import { AddEffectInstruction } from '../../instructions/effects.js';
 import { UnitSpawnInstruction } from '../../instructions/units.js';
 import { PlayerTurnEndInstruction } from '../../instructions/turn.js';
-import { aliveEnemies, zoneOf, DEFAULT_MAX_ENEMIES } from '../../state/battleState.js';
+import { aliveEnemies, zoneOf, enemySlotCap } from '../../state/battleState.js';
+import { shift, strike, guard } from './actionPlan.js';
 
 // ==== 精英怪：机制更强 / 基准数值更高 / 战力≈两个普通敌人 ====
 // 精英只经「精英怪房」模板出场（difficulty.elite: true 同时把它挡在普通通配池外）。
-// v2 起精英也是固定数值（createUnit() 授权面板，不缩放）——base 只是战力档位标签
+// 精英也是固定数值（createUnit() 授权面板，不缩放）——base 只是战力档位标签
 //（雪狼 base 10 ≈ 两个 d5 白板），见 ENEMY_GENERATION.md。
 
 // 震慑（雪狼衍生塞牌）：消耗，无效果，1AP——纯手牌淤积（占手牌位 + 打出收 AP 税），
-// 可换牌/弃牌处理。只经 AddCard 入场，不入奖励池（同碎铁口径）。
+// 可弃牌处理。只经 AddCard 入场，不入奖励池（同碎铁口径）。
 registerSkill({
   id: 'shockCard', name: '震慑', type: 'normal', tier: 'C', series: 'enemyJunk',
   cost: { mana: 0, actionPoint: 1 },
@@ -28,7 +29,7 @@ registerSkill({
   describe: () => '无效果',
 });
 
-// ⑨ 雪狼（第 1 章精英）：血牛 + 节奏骚扰——开局压制（虚弱2 + 攻9），随后三拍循环：
+// ⑨ 雪狼（第 1 章精英）：血牛 + 节奏骚扰——开局压制（虚弱4 + 攻9），随后三拍循环：
 // 塞 2 张「震慑」入玩家手牌 → 攻6+盾14 → 攻6×3
 //（塞牌挤占手牌上限与位置敏感卡；满手时震慑改落牌库，AddCard 的兜底语义）。
 registerEnemy({
@@ -39,7 +40,7 @@ registerEnemy({
     const atk = actx.unit.getStat('attack');
     if (actx.unit.actionIndex === 0) {
       actx.kernel.submitInstruction(new AddEffectInstruction({
-        target: actx.player, effectId: 'weaken', stacks: 2,
+        target: actx.player, effectId: 'weaken', stacks: 4,
       }));
       actx.kernel.submitInstruction(new DealDamageInstruction({
         source: actx.unit, target: actx.player, amount: 9 + atk,
@@ -69,7 +70,7 @@ registerEnemy({
   getIntention: (unit) => {
     const atk = unit.getStat('attack');
     if (unit.actionIndex === 0) {
-      return { kinds: ['debuff', 'attack'], hits: 1, damage: 9 + atk, note: '赋予玩家虚弱2（攻击-2）' };
+      return { kinds: ['debuff', 'attack'], hits: 1, damage: 9 + atk, note: '赋予玩家虚弱4（攻击-4）' };
     }
     const phase = (unit.actionIndex - 1) % 3;
     if (phase === 0) return { kinds: ['debuff'], note: '向你的手牌塞入2张「震慑」' };
@@ -195,57 +196,132 @@ registerEnemy({
   },
 });
 
-// ㉒ 庄园主（章3 精英·召唤主题：大史莱姆退役后接班）——四拍循环：
-// 攻9 → 召唤仆人（场上无仆人且有空位）→ 攻13 → 自身盾8。
-// 仆人护主（给它盾5）——先杀仆人还是抢主人，是每回合的账。
+// 腐败之主（章1 精英·召唤流；ENEMIES_1.md）：本体无输出，考验玩家清场与输出速度。
+// 友军**含本体**：场上敌方单位总数 ≤2 时召唤，补到场上 3 只腐败种子为止（优先补
+// A/B/C 中缺失的变体）——即只剩本体 + 至多 1 只种子时，一次补满 3 只；
+// 否则两拍循环：护盾15 → 所有友军（含自己）力量+1 并回复7。
+// 种子血量 15–22 在召唤时由战斗 rng 定档（同场多只各自独立）。
+const CORRUPT_SEED_IDS = ['corruptSeedA', 'corruptSeedB', 'corruptSeedC'];
 registerEnemy({
-  difficulty: { base: 7, floorMin: 23, floorMax: 32, elite: true },
-  id: 'manorLord', name: '庄园主',
-  createUnit: () => new Enemy({ defId: 'manorLord', name: '庄园主', maxHp: 60 }),
+  difficulty: { base: 10, floorMin: 4, floorMax: 10, elite: true },
+  id: 'corruptLord', name: '腐败之主',
+  createUnit: () => new Enemy({ defId: 'corruptLord', name: '腐败之主', maxHp: 83 }),
   act(actx) {
     const { unit, battleState: bs } = actx;
-    const phase = unit.actionIndex % 4;
-    if (phase === 1) {
-      const noServant = !aliveEnemies(bs).some(e => e.defId === 'footmanImp');
-      const hasSlot = aliveEnemies(bs).length < (bs.config?.maxEnemies ?? DEFAULT_MAX_ENEMIES);
-      if (noServant && hasSlot) {
-        actx.kernel.submitInstruction(new UnitSpawnInstruction({
-          unit: getEnemyDefinition('footmanImp').createUnit(),
-          source: unit,
-        }));
-        return;
+    const all = aliveEnemies(bs); // 友军含本体（玩家侧口径同理：ally + 自己）
+    if (all.length <= 2) {
+      const seeds = all.filter(e => e !== unit && CORRUPT_SEED_IDS.includes(e.defId));
+      const missing = CORRUPT_SEED_IDS.filter(id => !seeds.some(s => s.defId === id));
+      const cap = enemySlotCap(bs);
+      // 召唤指令异步结算（unit 到子节点才入列）：按当前余量一次数清，不重读现势
+      const n = Math.min(3 - seeds.length, missing.length, cap - aliveEnemies(bs).length);
+      for (let i = 0; i < n; i++) {
+        const seed = getEnemyDefinition(missing[i]).createUnit();
+        seed.maxHp = bs.rng.int(15, 22);
+        seed.hp = seed.maxHp;
+        actx.kernel.submitInstruction(new UnitSpawnInstruction({ unit: seed, source: unit }));
       }
-      // 仆从已就位：召唤拍退化为攻击拍
+      if (n > 0) return; // 召唤拍不推进循环节拍
     }
-    if (phase === 3) {
-      actx.kernel.submitInstruction(new GainShieldInstruction({ target: unit, amount: 8 }));
-      return;
+    // 非召唤拍两拍循环：护盾15 ↔ 全体友军力量+1、回复7（节拍只在真正出招时推进）
+    const beat = unit._corruptLordBeat ?? 0;
+    unit._corruptLordBeat = 1 - beat;
+    if (beat === 0) {
+      actx.kernel.submitInstruction(new GainShieldInstruction({ target: unit, amount: 15 }));
+    } else {
+      for (const e of aliveEnemies(bs)) {
+        actx.kernel.submitInstruction(new AddEffectInstruction({
+          target: e, effectId: 'strength', stacks: 1 }));
+        actx.kernel.submitInstruction(new ApplyHealInstruction({ target: e, amount: 7 }));
+      }
     }
-    actx.kernel.submitInstruction(new DealDamageInstruction({
-      source: unit, target: actx.player,
-      amount: (phase === 2 ? 13 : 9) + unit.getStat('attack'),
-    }));
   },
   getIntention: (unit, battleState) => {
-    const phase = unit.actionIndex % 4;
-    if (phase === 1) {
-      const noServant = !aliveEnemies(battleState).some(e => e.defId === 'footmanImp');
-      const hasSlot = aliveEnemies(battleState).length < (battleState.config?.maxEnemies ?? DEFAULT_MAX_ENEMIES);
-      if (noServant && hasSlot) return { kinds: ['summon'], note: '召唤仆人' };
-      return { kinds: ['attack'], hits: 1, damage: 9 + unit.getStat('attack') };
-    }
-    if (phase === 2) return { kinds: ['attack'], hits: 1, damage: 13 + unit.getStat('attack') };
-    return { kinds: ['defend'], shield: 8, note: '自身护盾+8' };
+    const allies = battleState ? aliveEnemies(battleState) : [unit];
+    if (allies.length <= 2) return { kinds: ['summon'], note: '召唤腐败种子（补到 3 只，优先缺失变体）' };
+    return (unit._corruptLordBeat ?? 0) === 0
+      ? { kinds: ['defend'], shield: 15, note: '自身护盾+15' }
+      : { kinds: ['strongBuff'], note: '所有友军力量+1、回复7' };
   },
 });
 
+// 腐败种子（腐败之主召唤物；无难度元数据 = 不进通配/精英池）。
+// 基础两拍：护盾7 ↔ 攻1×5。变体 A 首拍力量+1；变体 B 从第二拍起步且第二拍改为攻8
+//（循环 攻8 ↔ 护盾7）；变体 C 首拍改为攻7。
+function corruptSeedDef(id, { startBeat = 0, beat0 = 'shield', beat1 = 'volley' }) {
+  registerEnemy({
+    id, name: '腐败种子',
+    createUnit: () => new Enemy({ defId: id, name: '腐败种子', maxHp: 18, actionIndex: startBeat }),
+    act(actx) {
+      const { unit, player } = actx;
+      const atk = unit.getStat('attack');
+      if (unit.actionIndex % 2 === 0) {
+        if (beat0 === 'strength') {
+          actx.kernel.submitInstruction(new AddEffectInstruction({
+            target: unit, effectId: 'strength', stacks: 1 }));
+        } else if (beat0 === 'attack') {
+          actx.kernel.submitInstruction(new DealDamageInstruction({
+            source: unit, target: player, amount: 7 + atk }));
+        } else {
+          actx.kernel.submitInstruction(new GainShieldInstruction({ target: unit, amount: 7 }));
+        }
+      } else if (beat1 === 'attack8') {
+        actx.kernel.submitInstruction(new DealDamageInstruction({
+          source: unit, target: player, amount: 8 + atk }));
+      } else {
+        for (let i = 0; i < 5; i++) {
+          actx.kernel.submitInstruction(new DealDamageInstruction({
+            source: unit, target: player, amount: 1 + atk }));
+        }
+      }
+    },
+    getIntention: (unit) => {
+      const atk = unit.getStat('attack');
+      if (unit.actionIndex % 2 === 0) {
+        if (beat0 === 'strength') return { kinds: ['buff'], note: '力量+1' };
+        if (beat0 === 'attack') return { kinds: ['attack'], hits: 1, damage: 7 + atk };
+        return { kinds: ['defend'], shield: 7, note: '自身护盾+7' };
+      }
+      return beat1 === 'attack8'
+        ? { kinds: ['attack'], hits: 1, damage: 8 + atk }
+        : { kinds: ['attack'], hits: 5, damage: 1 + atk };
+    },
+  });
+}
+corruptSeedDef('corruptSeedA', { beat0: 'strength' });
+corruptSeedDef('corruptSeedB', { startBeat: 1, beat1: 'attack8' });
+corruptSeedDef('corruptSeedC', { beat0: 'attack' });
+
+// 庄园主第二拍叫人，仆人在场或没有空位时补一击。清掉仆人能改变本拍意图。
+shift({
+  id: 'manorLord', name: '庄园主', hp: 148,
+  difficulty: { base: 7, floorMin: 23, floorMax: 32, elite: true },
+  read(unit, bs) {
+    const phase = unit.actionIndex % 4;
+    if (phase === 3) return guard(8, '自身护盾+8', null, [unit]);
+    if (phase === 1) {
+      const allies = aliveEnemies(bs);
+      if (!allies.some(e => e.defId === 'footmanImp') && allies.length < enemySlotCap(bs)) {
+        return {
+          intent: { kinds: ['summon'], note: '召唤仆人' },
+          perform(ctx) {
+            ctx.kernel.submitInstruction(new UnitSpawnInstruction({
+              unit: getEnemyDefinition('footmanImp').createUnit(), source: unit,
+            }));
+          },
+        };
+      }
+    }
+    return strike(unit, phase === 2 ? 13 : 9);
+  },
+});
 // 庄园仆从（召唤物，不进生成池：无 difficulty 元数据 = 通配/精英池都取不到它——
 // 「difficulty 缺失视为不可生成」的生成器防御口径）。护主 ↔ 攻4 两拍。
-// 护主对象 = 庄园主或饕餮领主（后者 Boss 波 2 复用此件作「盛宴」资粮）。
+// 护主对象 = 庄园主或饕餮领主（后者复用此件作「盛宴」资粮）。
 const footmanMasterOf = (e) => e.defId === 'manorLord' || e.defId === 'gluttonLord';
 registerEnemy({
   id: 'footmanImp', name: '庄园仆从',
-  createUnit: () => new Enemy({ defId: 'footmanImp', name: '庄园仆从', maxHp: 12 }),
+  createUnit: () => new Enemy({ defId: 'footmanImp', name: '庄园仆从', maxHp: 28 }),
   act(actx) {
     if (actx.unit.actionIndex % 2 === 0) {
       const master = aliveEnemies(actx.battleState).find(footmanMasterOf);

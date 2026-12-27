@@ -1,11 +1,11 @@
-// CardObject（§4.2）：场景内的一张牌。
+// CardObject：场景内的一张牌。
 // 结构：Group
 //   ├─ face: PlaneGeometry(cardWidth, cardHeight)，材质 map = RichTextEngine 烘焙纹理
 //   │        （C0 牌面 shader 补丁常驻其上：焚毁吞蚀/禁用压暗/高亮提暖，见 fx/cardBodyFx.js）
 //   ├─ fx:   CardFxLayer（卡牌特效统一宿主：C0 补丁记录 + C1 盖纱 / C2 标记 / C3 发光）
 //   └─ (燃尽时) embers: 局部 Points 余烬粒子（前沿喷发，加色混合）
 // 牌面内容（名称/费用/描述文本）由注入的 bakeFace(cardData) 函数产出
-// { texture, hitRegions, width, height } —— 纹理与 hit map 永远成对替换（§4.6 铁律）。
+// { texture, hitRegions, width, height } —— 纹理与 hit map 永远成对替换。
 // 状态视觉（禁用/高亮）= setVisualState → fx 层 C0 uniform（shader 档，update 收敛过渡）。
 // 焚毁离场走 startBurn/updateBurn：C0 uBurn 自底向上吞蚀（噪声火线 + 辉光 + 炭化，
 // 补丁常驻只推 uniform 不重编译），由宿主逐帧驱动，燃尽回调 onBurnt
@@ -17,7 +17,7 @@ import { additiveLight } from '../post/passes.js';
 import { CardFxLayer } from './CardFxLayer.js';
 import { hitTestRegions } from '../richtext/layout.js';
 import { costBadgeUvs } from '../richtext/cardFace.js';
-import { deferDisposeTexture } from '../deferredDispose.js';
+import { GpuResourceScope } from '../gpuResources.js';
 
 // 余烬色板（加色混合，r/g/b 0~1）：火线喷出的火星从深橙到亮黄
 const EMBER_COLORS = [
@@ -35,7 +35,7 @@ const _liveCards = new Set();
 let _cardShiftDown = false;
 let _shiftListenerInstalled = false;
 function _installShiftListener() {
-  if (_shiftListenerInstalled || typeof window === 'undefined') return;
+  if (_shiftListenerInstalled) return;
   _shiftListenerInstalled = true;
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Shift' && !_cardShiftDown) { _cardShiftDown = true; _broadcastCardShift(); }
@@ -49,13 +49,6 @@ function _installShiftListener() {
 }
 function _broadcastCardShift() {
   for (const c of _liveCards) c._applyShiftFace();
-}
-/** 测试/宿主直调：全局 Shift 态入口（window 监听之外的可控通道）。 */
-export function setCardShiftDown(on) {
-  on = !!on;
-  if (on === _cardShiftDown) return;
-  _cardShiftDown = on;
-  _broadcastCardShift();
 }
 
 export class CardObject extends THREE.Group {
@@ -73,9 +66,13 @@ export class CardObject extends THREE.Group {
     this.cardHeight = cardHeight;
     this._bakeFace = bakeFace || defaultBakeFace;
 
-    this._material = new MeshBasicNodeMaterial({ transparent: true });
-    this._face = new THREE.Mesh(new THREE.PlaneGeometry(cardWidth, cardHeight), this._material);
-    this._face.name = 'face';
+    this._gpu = new GpuResourceScope('card');
+    this._material = this._gpu.create(() => new MeshBasicNodeMaterial({ transparent: true }));
+    this._face = this._gpu.create(() => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(cardWidth, cardHeight), this._material);
+      m.name = 'face';
+      return m;
+    });
     this.add(this._face);
 
     // 卡面特效层：C0 补丁 + C1~C3 叠加件统一在此（z 分层约定见 CardFxLayer 头注释）；
@@ -136,16 +133,17 @@ export class CardObject extends THREE.Group {
     this._setBakedFace(this._bakeFace(data));
   }
 
-  // 纹理与 hit map 成对替换的唯一落点（§4.6 铁律）
+  // 纹理与 hit map 成对替换的唯一落点
   _setBakedFace({ texture, hitRegions, width, height }) {
     const old = this._material.map;
+    this._gpu.own(texture, 'face');
     this._material.map = texture;
     this._material.needsUpdate = true;
     // 费用徽章位置随卡面数据刷新（C0 徽章辉光 mask 的唯一数据源——绘制规则的
     // 单一事实源在 cardFace.costBadgeUvs，换脸/晋升/变换全经此落点故不会漂移）
     if (this.fx?.body) this.fx.body.costBadges = costBadgeUvs(this._cardData?.cost);
     this.fx?.body?.rebind?.(); // C0 着色链随新脸重建（同构图命中 program 缓存，只换纹理绑定）
-    deferDisposeTexture(old);
+    if (old && old !== texture) this._gpu.release(old);
     this._hitRegions = hitRegions || [];
     // hit map 用烘焙布局坐标（与牌面世界尺寸无关），uv 反算时按此尺寸还原
     this._layoutSize = { width: width || this.cardWidth, height: height || this.cardHeight };
@@ -184,7 +182,7 @@ export class CardObject extends THREE.Group {
   /**
    * 牌面状态档：normal | disabled（暂不可发动：去饱和压暗） | highlighted（提暖呼吸）。
    * 实现 = C0 牌面 shader 档（fx/cardBodyFx.js 的 uDim/uHighlight，fx.update 收敛过渡）；
-   * 材质 color 恒白不染（颜色占位方案已于 Phase 3 废弃）。
+   * 材质 color 恒白不染。
    */
   setVisualState(state) {
     this._visualState = state;
@@ -201,7 +199,7 @@ export class CardObject extends THREE.Group {
 
   get hasCondGlow() { return this.fx.hasCondGlow; }
 
-  /** 「将弃」标记（P9 尾弃预告，Three 层特效：红色呼吸描边 + 暗化盖纱）。幂等。 */
+  /** 「将弃」标记（超载尾弃预告，Three 层特效：红色呼吸描边 + 暗化盖纱）。幂等。 */
   setDoomMark(on) { this.fx.setDoomed(on); }
 
   get hasDoomMark() { return this.fx.hasDoomMark; }
@@ -260,16 +258,18 @@ export class CardObject extends THREE.Group {
   _ensureEmbers() {
     if (this._embers) return;
     const n = 48;
-    const positions = new Float32Array(n * 3);
-    const colors = new Float32Array(n * 3);
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    const material = additiveLight(new THREE.PointsMaterial({
-      size: 1.5, vertexColors: true,
-      transparent: true, depthWrite: false, fog: false,
-    }));
-    this._embers = new THREE.Points(geometry, material);
+    this._embers = this._gpu.create(() => {
+      const positions = new Float32Array(n * 3);
+      const colors = new Float32Array(n * 3);
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      const material = additiveLight(new THREE.PointsMaterial({
+        size: 1.5, vertexColors: true,
+        transparent: true, depthWrite: false, fog: false,
+      }));
+      return new THREE.Points(geometry, material);
+    }, 'embers');
     this._embers.frustumCulled = false;
     this._embers.position.z = 1.2;   // 牌面前方
     this._embers.renderOrder = 5;
@@ -340,17 +340,14 @@ export class CardObject extends THREE.Group {
     this.fx.dispose();
     if (this._embers) {
       this.remove(this._embers);
-      this._embers.geometry.dispose();
-      this._embers.material.dispose();
       this._embers = null;
     }
-    this._material.map?.dispose?.();
-    this._material.dispose();
-    this._face.geometry.dispose();
+    this.removeFromParent();
+    this._gpu.dispose();
   }
 }
 
-// 占位烘焙：无 RichTextEngine 时的纯色 1x1 纹理（§8 风险条款允许的 placeholder 链路）
+// 占位烘焙：未注入 bakeFace 时的纯色 1x1 纹理
 function defaultBakeFace() {
   const canvas = { width: 1, height: 1 };
   const texture = new THREE.Texture(canvas);

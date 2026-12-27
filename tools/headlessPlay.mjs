@@ -92,7 +92,7 @@ if (argv[0] === 'load') {
 }
 if (!fs.existsSync(file)) { console.error(`会话不存在：${file}（先 new）`); process.exit(1); }
 // 会话文件读取带瞬态重试：Windows 下刚写入/被轮询（broadcast/杀软扫描）短暂占用的
-// 文件偶发 open 失败——r22 实报「紧接上一条命令的调用 exit 1 无 ✗」即此处裸抛。
+// 文件偶发 open 失败（不重试的话调用方拿到 exit 1 却无 ✗）。
 // 重试间隔给足 AV 扫描窗口；仍失败则由顶层 catch 统一 ✗。
 function readSessionJson(path, tries = 5) {
   let lastErr = null;
@@ -118,7 +118,7 @@ const noRecord = pureView || action.startsWith('preview');
 let S;
 try {
   S = data.save ? freshStateFromSave(data.save) : freshState(data.seed, { route: data.route ?? 'body' });
-  // 回放失败必须指出是第几个动作（第 7 轮 H：裸错误「当前不在战斗阶段」无从定位脱节动作）
+  // 回放失败必须指出是第几个动作（裸错误「当前不在战斗阶段」无从定位脱节动作）
   for (let i = 0; i < data.actions.length; i++) {
     try { exec(S, data.actions[i]); if (TRACE) traceLine(S, data.actions[i]); }
     catch (err) { throw new Error(`回放第 ${i + 1}/${data.actions.length} 个动作「${data.actions[i]}」失败：${err.message}`); }
@@ -129,18 +129,18 @@ try {
   console.error('（动作未入档，状态未变）当前状态：');
   try {
     console.log(render(S));
-    // 尾部复述（0929 试玩实报：✗ 在状态块顶部，读尾部的调用方整段错过、以为静默失败）
+    // 尾部复述（✗ 在状态块顶部，读尾部的调用方会整段错过、以为静默失败）
     console.error(`✗（重述）${err.message}`);
   } catch { /* 状态本身异常时保持纯报错 */ }
   process.exit(1);
 }
 if (!noRecord) {
-  // 乐观并发守卫（X3 巡检实报：多 agent 并行时两个进程读同一快照、各自追加后互相
+  // 乐观并发守卫（多 agent 并行时两个进程读同一快照、各自追加后会互相
   // 覆盖/动作错序——「未下发的动作入档」。写入前重读文件核对动作序列未变，
-  // 变了就拒绝写入；写盘走 tmp+rename 原子替换，读侧不再可能看到半个文件）。
+  // 变了就拒绝写入；写盘走 tmp+rename 原子替换，读侧不会看到半个文件）。
   // 整段包 try/catch：入档层的任何异常（重读/校验/写盘/改名）一律 ✗ + exit 1——
-  // r21 实报「动作静默丢失（无 ✗、重发即成功）」：执行成功但写盘抛错时旧版直接
-  // 崩栈退出，调用方的 ✗ 检测抓不到，动作无声蒸发。宁可吵不可哑。
+  // 执行成功但写盘抛错时若直接崩栈退出，调用方的 ✗ 检测抓不到，动作无声蒸发。
+  // 宁可吵不可哑。
   try {
     const before = readSessionJson(file);
     const beforeActions = Array.isArray(before.actions) ? before.actions : [];
@@ -153,10 +153,9 @@ if (!noRecord) {
       process.exit(1);
     }
     before.actions.push(action);
-    // 原子写走 files.mjs 的加固实现：rename 对 Windows 瞬态锁（杀毒/索引器）EPERM/EBUSY
-    // 退避重试。旧版在此内联 writeFileSync+renameSync 且无重试——命中瞬态锁即 rename 抛错，
-    // 表现为「动作执行成功但入档失败」静默丢失（tmp/playtests 里成堆的孤儿 .tmp-<pid>
-    // 就是这条无重试路径遗留的），锁窗口稍长时进程还会被拖住像卡死。统一走 writeSession。
+    // 原子写走 files.mjs 的 writeSession：rename 对 Windows 瞬态锁（杀毒/索引器）EPERM/EBUSY
+    // 退避重试——不重试的话命中瞬态锁即 rename 抛错，表现为「动作执行成功但入档失败」
+    // 静默丢失，锁窗口稍长时进程还会被拖住像卡死。
     writeSession(sessionName, before);
   } catch (writeErr) {
     console.error(`✗ 动作执行成功但入档失败：${writeErr.message}（本次动作未入档，请原样重发一次）`);

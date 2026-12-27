@@ -1,9 +1,10 @@
-// 敌演出形体件库（2026-10-16 质量批）：按 pyro 重击基准（shader 形体主体 +
+// 敌演出形体件库：按 pyro 重击基准（shader 形体主体 +
 // 双层粒子 + 借池灯 punch + 姿态语言）精工的签名形体件，供 families/chapter1
 // 编排调用。TSL 纪律同 shaders.js 头注：色参常量 vec3 烘进 Fn、Fn ≤4 参、
 // smoothstep 正向、差值平方一律 x.mul(x) 不写 pow（WGSL 负底 pow 未定义）、
 // 中间量禁二次引用、加色混合 alpha 恒 1、核心推过 bloom 阈。
 // 「跳变感」技巧：uTime 不做连续累计，由编排每拍离散重掷（电弧换折点读「电在跳」）。
+import { releaseGpuResource } from '../../../gpuResources.js';
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
@@ -13,9 +14,9 @@ import {
 } from 'three/tsl';
 import { spellQuad, lampPulse } from '../../spells/blocks.js';
 
-// ============ 单位高度锚（高度感知定位，1016 用户裁定）============
+// ============ 单位高度锚（高度感知定位）============
 // unit.position = 立牌脚下中心，不是身体中心；有效视觉高 = _standeeHeight ×
-// _baseScale。一切「身体高度」锚（胸/头/受击中弹位/口部）按 H 比例取——旧固定
+// _baseScale。一切「身体高度」锚（胸/头/受击中弹位/口部）按 H 比例取——固定偏移
 // 3.4/4.9×s 只对平均体型成立，大个子会锚到胫骨。
 export const unitH = (u) => (u._standeeHeight ?? 22) * (u._baseScale ?? 1);
 // 立牌可见宽（世界单位）：_groundRadius 随立绘纵横比（setArt 落），再乘舞台槽位缩放；
@@ -26,18 +27,17 @@ export const unitW = (u) => (
 );
 
 // ============ 电弧束（静电毛球 zapChain 主体）============
-// **世界 Y 截面 ribbon 沿 3D 航线**（四顶点直写世界坐标，quad 变换恒等）——
-// 旧版是 XY 平面 quad 按 atan2(dy,dx) 只转 z：那只对「同一 z 面上的两点」成立。
+// **世界 Y 截面 ribbon 沿 3D 航线**（四顶点直写世界坐标，quad 变换恒等）：
 // 真实战斗的敌我纵深差有 ~75 世界单位（dungeon slots: 敌 z=-60 / 玩家 z=15），
-// 平面 quad 既算短了（dist 只用 dx/dy，gallery 里 34.1 vs 真实 77.7）又只能停在
-// 中点 z 上——屏幕上读成「横在连线中点、两端都不接」（用户报的朝向 bug 实体是
-// 这个：任何相机角度都不贴连线）。改法同 scaleDust：顶点直写世界坐标，截面取
-// 与航线垂直的「尽量世界 Y」方向（近竖直航线回落世界 X）。
+// 只在 XY 平面按 atan2(dy,dx) 转 z 的 quad 只对「同一 z 面上的两点」成立——
+// dist 只用 dx/dy 会算短，且只能停在中点 z 上，屏幕上读成「横在连线中点、
+// 两端都不接」，任何相机角度都不贴连线。做法同 scaleDust：顶点直写世界坐标，
+// 截面取与航线垂直的「尽量世界 Y」方向（近竖直航线回落世界 X）。
 // fragment 主笔：中线偏移（双频 sin + uTime 离散跳变）+
 // 双层截面（窄热核白蓝 HDR + 宽电晕）+ 行进脉冲波（uProg 一道亮波烧向靶端）+
 // 分支细弧 + 端点亮斑。热核色烘常量（白蓝恒定），晕色走参数（主题色）。
 // uState = vec2(行进脉冲, 尾段熄灭)——Fn 4 参纪律，两标量打包。
-export const zapArcShade = Fn(([vUv, uTime, uState, uColor]) => {
+const zapArcShade = Fn(([vUv, uTime, uState, uColor]) => {
   const uProg = uState.x;
   const uFade = uState.y;
   const p = vUv.sub(vec2(0.5));
@@ -53,8 +53,8 @@ export const zapArcShade = Fn(([vUv, uTime, uState, uColor]) => {
   const core = exp(dxN.mul(dxN).mul(-1100.0));      // 核宽 ~0.03uv
   const dxH = p.x.sub(off);
   const halo = exp(dxH.mul(dxH).mul(-75.0));        // 晕宽 ~0.115uv
-  // 行进脉冲：一道亮波沿 v 烧过去 + 驻留基线（迭代#19：σ -90→-140 加锐、
-  // 基线 0.30→0.22——抵达后读「亮线」不「亮带」）
+  // 行进脉冲：一道亮波沿 v 烧过去 + 驻留基线（σ 140、基线 0.22——
+  // 抵达后读「亮线」不「亮带」）
   const dv = v.sub(uProg);
   const wave = exp(dv.mul(dv).mul(-140.0));
   // 分支细弧（第二中线异频低强）：电的「毛边」
@@ -65,13 +65,13 @@ export const zapArcShade = Fn(([vUv, uTime, uState, uColor]) => {
   const rS = length(vec2(p.x, p.y.add(float(0.5))));
   const rT = length(vec2(p.x, p.y.sub(float(0.5))));
   const tipS = exp(rS.mul(rS).mul(-60.0));
-  // （迭代#19：靶端亮斑 2.2→2.6 落点更响；起坡 0.85→0.70——105ms 行进窗里
-  // 亮斑提前挂亮，抵达拍不会被尾段熄灭吞掉（4.5v 复核 f02 靶端无闪的修法））
+  // （靶端亮斑 ×2.6 落点更响；起坡 0.70——105ms 行进窗里
+  // 亮斑提前挂亮，抵达拍不会被尾段熄灭吞掉）
   const tipT = exp(rT.mul(rT).mul(-60.0)).mul(smoothstep(float(0.70), float(1.0), uProg));
   // 边缘熄灭（quad 直边不切亮缝）
   const edge = oneMinus(smoothstep(float(0.36), float(0.50), abs(p.x)))
     .mul(oneMinus(smoothstep(float(0.40), float(0.50), abs(p.y))));
-  // 闪烁（uTime 离散跳变已带抖，再加细闪；迭代#19：47→69——短寿命里「电在跳」）
+  // 闪烁（uTime 离散跳变已带抖，再加细闪；频率 69——短寿命里「电在跳」）
   const flick = sin(uTime.mul(69.0)).mul(0.10).add(0.90);
   const body = wave.add(float(0.22));
   const energy = core.mul(body).mul(flick)
@@ -95,13 +95,13 @@ export function zapArc(ctx, deps, {
   if (!from || !to) return { promise: Promise.resolve(), jolt: () => {} };
   const uTime = uniform(Math.random() * 100);
   const uState = uniform(new THREE.Vector2(0.0, 1.0));
-  // 端点带 z（缺省 0）+ 统一 +1.2 前移（旧版 quad 的同一前移量：depthTest:false 下
+  // 端点带 z（缺省 0）+ 统一 +1.2 前移（depthTest:false 下
   // 只为让投影略靠镜头，不改变贴附读感）
   const a = { x: from.x, y: from.y, z: (from.z ?? 0) + 1.2 };
   const b = { x: to.x, y: to.y, z: (to.z ?? 0) + 1.2 };
   const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
   const dist = Math.hypot(dx, dy, dz) || 1;
-  // 轴向 7.5% 余量（旧版 height=dist*1.15 的同一余量）：shader 的 |p.y| 直边熄灭
+  // 轴向 7.5% 余量：shader 的 |p.y| 直边熄灭
   // 在 uv 端头归零，不留余量会让可见热核到不了角色胸口、两端各留一小段空。
   const ext = dist * 0.075;
   const ux = dx / dist, uy = dy / dist, uz = dz / dist;
@@ -144,20 +144,20 @@ export function zapArc(ctx, deps, {
       },
     });
     // tweenRaw 统一收账会覆盖本函数的 onComplete——自持释放必须在这里显式收尾
-    // （否则 mesh 要等父剧本结束才被 onKill 摘除，寿命预算失真，迭代#19）
+    // （否则 mesh 要等父剧本结束才被 onKill 摘除，寿命预算失真）
     release();
   })();
   return { promise, jolt };
 }
 
-// ============ 声波环族（wailFx 主体，迭代 #11 主题分家）============
+// ============ 声波环族（wailFx 主体）============
 // 竖直 billboard 三道错峰扩散环。**环 = 全向广播语义专用**（嚎叫/气压/威慑）；
 // 攻击性声波禁用环（无指向性像施法）——要走定向波前模板。三 mode 构图期分支
 // （色/相位/瓣形烘常量进节点图，运行时无控制流）：
 //   plain   气压谐波环（短嚎/蟾蜍峰压/通用）
 //   crystal 冰晶棱面（高频角向瓣幂次锐化 + 密纹波 + 冷白亮唇）
 //   wraith  阴波荡开（环缘角向行波 + 软缘宽裙 + 内芯扣暗）
-export function makeWailRingShade([cr, cg, cb], seed, mode = 'plain') {
+function makeWailRingShade([cr, cg, cb], seed, mode = 'plain') {
   const col = vec3(cr, cg, cb);
   const hot = mode === 'crystal' ? vec3(0.85, 0.95, 1.30)
     : mode === 'wraith' ? vec3(0.98, 0.90, 1.25)
@@ -166,9 +166,9 @@ export function makeWailRingShade([cr, cg, cb], seed, mode = 'plain') {
     const p = vUv.sub(vec2(0.5));
     const r = length(p).mul(2.0);
     const a = atan(p.y, p.x);
-    // 错峰相位（迭代 #12 淡入淡出）：各环带出生延迟 + 生命期钳制——首帧只有环 0
-    // 从零淡入，收尾所有环包络归零后才 release（旧版 fract 相位环绕 = 首帧两环
-    // 已满亮凭空出现、末帧回绕中心硬切消失）。驱动 uProg 0→1.22（= 末环走完）。
+    // 错峰相位（淡入淡出）：各环带出生延迟 + 生命期钳制——首帧只有环 0
+    // 从零淡入，收尾所有环包络归零后才 release（相位若用 fract 环绕，首帧会有两环
+    // 满亮凭空出现、末帧回绕中心硬切消失）。驱动 uProg 0→1.22（= 末环走完）。
     const ringOf = (delay) => {
       const life = uProg.sub(float(delay));              // <0 = 未出生
       const ph = clamp(life.mul(float(1 / 0.68)), 0.0, 1.0);
@@ -237,7 +237,7 @@ export async function wailRing(ctx, deps, { at, color = [0.65, 0.78, 1.10], size
 // 贴地平躺 quad：内向收束暗红环（半径随 uBeat 周期收缩 = 倒计时读感）+
 // 环内径向裂纹透光（「要炸开」预兆）。uBeat 由 JS 按双搏包络驱动（与胸口
 // fuseGlow 心跳同律——地面圈与体表光同拍搏动）。
-export const fuseRingShade = Fn(([vUv, uBeat, uColor, uSeed]) => {
+const fuseRingShade = Fn(([vUv, uBeat, uColor, uSeed]) => {
   const p = vUv.sub(vec2(0.5));
   const r = length(p).mul(2.0);
   const a = atan(p.y, p.x);
@@ -303,7 +303,7 @@ const MOSS_SPREAD_TENDRILS = [
   { baseY: 0.5, endY: 7.6, endFrac: 0.60, w0: 0.95, amp: 3.0, freq: 2.7, ph: 5.05, delay: 0.14, dur: 0.50, leafAng: -0.62, leafFracs: [0.42, 0.74] },
 ];
 
-export function makeMossCreepShade([cr, cg, cb]) {
+function makeMossCreepShade([cr, cg, cb]) {
   const col = vec3(cr, cg, cb);
   const leafCol = vec3(cr * 1.7 + 0.08, cg * 1.55 + 0.13, cb * 1.30 + 0.02);
   const wet = vec3(0.45, 0.62, 0.30);
@@ -471,8 +471,7 @@ export function mossCreep(ctx, deps, {
 // 玩家脚下一竖一平两件：竖 billboard = 3 根粗壮异向藤蔓从地面爬起、在踝高处交叉
 // 收紧（梢端叶片 + 节点叶片 + 两道斜向缠绳 + 基部苔团）；平铺圆环 = 落地苔环。
 // 画布刻意放大（内容限制在 p.x ±0.40 / p.y ≤0.82），边缘熄灭只贴真画布边
-// （±0.46~0.50 / 顶 0.94~1.0），不在内容区做横向截断——旧版在 p.x 0.42 / p.y 0.44
-// 就压暗，细须被切成直边。
+// （±0.46~0.50 / 顶 0.94~1.0），不在内容区做横向截断（内容区内压暗会把细须切成直边）。
 const MOSS_GRIP_VINES = [
   { x0: -0.26, x1: 0.08, h: 0.64, amp: 0.070, freq: 1.35, ph: 0.40, w: 0.048, delay: 0.00, dur: 0.42, ang: 0.62, nodes: [0.40, 0.82] },
   { x0: 0.04, x1: -0.20, h: 0.70, amp: 0.075, freq: 1.85, ph: 1.90, w: 0.044, delay: 0.04, dur: 0.46, ang: -0.66, nodes: [0.80] },
@@ -480,7 +479,7 @@ const MOSS_GRIP_VINES = [
 ];
 
 /** 竖件：缠踝藤束（uProg 0 起长，0.45~0.70 收紧一记，0.82 后退场）。 */
-export function makeMossGripShade([cr, cg, cb]) {
+function makeMossGripShade([cr, cg, cb]) {
   const col = vec3(cr, cg, cb);
   const leafCol = vec3(cr * 1.7 + 0.08, cg * 1.55 + 0.13, cb * 1.30 + 0.02);
   const wet = vec3(0.45, 0.62, 0.30);
@@ -583,7 +582,7 @@ export function makeMossGripShade([cr, cg, cb]) {
 }
 
 /** 平件：脚底落地苔环（0 起由脚底向外铺开，与竖件同 uProg 退场）。 */
-export function makeMossGripCollarShade([cr, cg, cb]) {
+function makeMossGripCollarShade([cr, cg, cb]) {
   const col = vec3(cr, cg, cb);
   const wet = vec3(0.45, 0.62, 0.30);
   return Fn(([vUv, uProg, uSeed]) => {
@@ -653,14 +652,14 @@ export async function mossGrip(ctx, deps, {
   });
 }
 
-// ============ 喉囊充气（pufferInflate 鼓气主体，迭代 #16 蓄力语言重做）============
-// 材料真相 = **充气**：喉囊一层层鼓起、气压积聚到膜面绷紧。旧 chargeOrb 的径向光球
-// 无材料（用户终审「有点抽象」）——本件三圈错相位泡膜：每圈 = 膜亮边 + 半透明泡体 +
+// ============ 喉囊充气（pufferInflate 鼓气主体）============
+// 材料真相 = **充气**：喉囊一层层鼓起、气压积聚到膜面绷紧（径向光球无材料感，
+// 读作抽象）。本件三圈错相位泡膜：每圈 = 膜亮边 + 半透明泡体 +
 // 左上高光弧（球面立体感），圈间胀速/极限/相位各异，从小逐层胀大；末圈到极限时
 // 膜面绷紧（窄亮膜线增亮 = 临界读感）→ 最外泡膜崩为小半径快环脉冲一记（约 260ms
 // 窗口，尺寸远小于 wailRing 全向广播环），随后编排接既有峰压声波环。
 // 色/相位烘常量，Fn 2 参（vUv/uProg）；峰值保色缩放收口 ≤0.85（泡体哑光更低）。
-export function makeThroatPuffShade([cr, cg, cb], seed) {
+function makeThroatPuffShade([cr, cg, cb], seed) {
   const col = vec3(cr, cg, cb);
   // 膜色保持材质色相（绿档偏绿，不洗成中性白）
   const mem = vec3(
@@ -775,10 +774,10 @@ export async function throatPuff(ctx, deps, {
       });
     }
   });
-  lampPulse(ctx, deps, {
+  ctx.spawn(c => lampPulse(c, deps, {
     name: 'light:fx0', at: { x: at.x, y: at.y, z: (at.z ?? 0) + 1.5 }, color,
     peak: Math.min(300, lampIntensity), attackMs: Math.round(ms * 0.35), decayMs: Math.round(ms * 0.5),
-  });
+  }));
   const st = { t: 0 };
   await ctx.tweenRaw(st, { t: 1 }, {
     durationMs: ms, ease: 'linear',   // 进度即时间（破圈/绷紧窗口按真实时刻落位）
@@ -787,14 +786,14 @@ export async function throatPuff(ctx, deps, {
   });
 }
 
-// ============ 坠尘旋进（通用蓄力档，迭代 #16 蓄力语言重做）============
+// ============ 坠尘旋进（通用蓄力档）============
 // 材料真相 = **重量与角动量**：重心压进地面、尘被卷起绕体旋进。与 gatherFocus
 // （径向内汇光带）、rageSwell（搏动边光）三分——本档读「越转越快的重」：
 // 两条不同倾角的椭圆轨道光尘带（带内粗尘粒 hash 亮斑沿轨跑，环面纹理随相位转），
 // 角速度随进程上升（JS 积分相位——频率 ramp，不写 sin(k·t) 假加速）；脚下贴地
 // 暗尘环向内收拢（重量把尘压吸向身体）。色金土（0.8/0.68/0.45 派生），峰值保色
 // 收口 ≤0.85；地面环压得更低（暗尘）。
-export function makeWeightSwirlShade([cr, cg, cb], seed) {
+function makeWeightSwirlShade([cr, cg, cb], seed) {
   const col = vec3(cr, cg, cb);
   const hot = vec3(
     Math.min(0.98, cr * 1.20 + 0.10),
@@ -864,7 +863,7 @@ export function makeWeightSwirlShade([cr, cg, cb], seed) {
 
 // 贴地坠尘环：暗尘圈从占地外缘缓慢向内收拢（uProg 二次 = 越收越快），角向尘团
 // （整数频率）+ 向内卷的螺旋纹；中心压暗（尘被身体压吸走）。峰值压 ≤0.5（暗尘）。
-export function makeWeightDustRingShade([cr, cg, cb], seed) {
+function makeWeightDustRingShade([cr, cg, cb], seed) {
   const col = vec3(cr, cg, cb);
   return Fn(([vUv, uProg]) => {
     const p = vUv.sub(vec2(0.5));
@@ -928,10 +927,10 @@ export function weightSwirl(ctx, deps, {
       z: at.z ?? 0, vx: -side * 2.2, vy: 0.5,
     });
   }
-  lampPulse(ctx, deps, {
+  ctx.spawn(c => lampPulse(c, deps, {
     name: 'light:fx0', at: { x: at.x, y: at.y + h * 0.45, z: (at.z ?? 0) + 1.5 }, color,
     peak: Math.min(320, lampIntensity), attackMs: 160, decayMs: 480,
-  });
+  }));
   const st = { t: 0 };
   let last = performance.now();
   return ctx.tweenRaw(st, { t: 1 }, {
@@ -952,8 +951,7 @@ export function weightSwirl(ctx, deps, {
 }
 
 // ============ 落地尘（hunker / crouch heavy / 卷甲落定的地面反馈）============
-// 迭代 #16 全域化：尘分布宽 = 身体占地（迭代 #10 病根）——旧版中心 radial 两层 =
-// 单位中心一个小点冒烟（用户终审「离谱」）。现按 unit._groundRadius 撒 5 点全域
+// 尘分布宽 = 身体占地（只在单位中心冒烟读作小点）——按 unit._groundRadius 撒 5 点全域
 // 错峰（48ms 步进）：两侧 ±0.78R 主股横向挤出、头侧 1 股偏重、尾侧 1 股、身下 1
 // 小股；每点的快层迸射与慢层浮尘都带**该点位的向外水平初速**（vx 沿占地外推，
 // 不是全向 radial）。
@@ -990,27 +988,27 @@ export function dustLanding(ctx, deps, {
     }
   });
   if (lampIntensity > 0) {
-    lampPulse(ctx, deps, {
+    ctx.spawn(c => lampPulse(c, deps, {
       name: 'light:fx1', at: { x: at.x, y: y + 1, z: z + 1 }, color: [0.85, 0.75, 0.6],
       peak: lampIntensity, attackMs: 60, decayMs: 240,
-    });
+    }));
   }
   return job.promise;
 }
 
-// ============ 竖刺（bristleFx 主体，迭代 #13）============
+// ============ 竖刺（bristleFx 主体）============
 // 受惊的刺猬把刺啪地竖起——轮廓从圆滑变锯齿、光在刺尖上走。角域畸变造不均距
 // 刺列，每刺长度双频抖动；竖起带角域相位差（一排排弹起）；刺 = 体缘椭圆外推的
 // 细锥射线（弧宽随进度收紧 = 尖端细）；tip 热斑随起立闪烁。色/相位烘常量，
-// Fn 2 参（vUv/uRise）。包络纪律（#12）：淡入起 / 尾 1/4 退。
-export function makeQuillRiseShade([cr, cg, cb], seed) {
+// Fn 2 参（vUv/uRise）。包络纪律：淡入起 / 尾 1/4 退。
+function makeQuillRiseShade([cr, cg, cb], seed) {
   const col = vec3(cr, cg, cb);
   return Fn(([vUv, uRise]) => {
     const p = vUv.sub(vec2(0.5));
     const r = length(p).mul(2.0);                    // 0 中心 → 1 画布缘
     const a = atan(p.y, p.x);
     // 角域畸变（不均距）+ 长度抖动（双频烘常量）
-    // 角频率全整数（切口连续纪律，#15）：畸变 3/5、长度 3×8 组合——不规则靠相位
+    // 角频率全整数（切口连续纪律）：畸变 3/5、长度 3×8 组合——不规则靠相位
     const aw = a.add(sin(a.mul(3.0).add(float(seed))).mul(0.32))
       .add(sin(a.mul(5.0).sub(float(seed * 2.0))).mul(0.18));
     const lenJ = sin(aw.mul(3.0).add(float(seed * 3.0))).mul(0.5).add(0.5)
@@ -1064,11 +1062,11 @@ export function quillRise(ctx, deps, { at, h = 22, color = 0xd8c060, ms = 880 })
   return { promise };
 }
 
-// ============ 甲片合缝（hardenFx 主体，迭代 #14）============
+// ============ 甲片合缝（hardenFx 主体）============
 // 甲虫硬化 = 背甲甲片逐层锁合：剪影椭圆域内径向×角域分带成梯形甲片（角域畸变
 // 去均格），uSeal 自底缘向上扫——每层锁合瞬间缝线热闪 + 片面整亮一拍；合完短窗
 // 保持各片 hash 微差亮度（甲片 specular 差异）后淡出。色/相位烘常量，Fn 2 参。
-export function makePlateSealShade([cr, cg, cb], seed) {
+function makePlateSealShade([cr, cg, cb], seed) {
   const col = vec3(cr, cg, cb);
   return Fn(([vUv, uSeal]) => {
     const p = vUv.sub(vec2(0.5));
@@ -1077,7 +1075,7 @@ export function makePlateSealShade([cr, cg, cb], seed) {
     const inside = oneMinus(smoothstep(0.90, 1.0, r2));
     // 分带：径向 3 层 × 角域 7 区（畸变去均格）
     const a = atan(p.y, p.x);
-    const aw = a.add(sin(a.mul(3.0).add(float(seed))).mul(0.35));   // 整数频率（切口连续，#15）
+    const aw = a.add(sin(a.mul(3.0).add(float(seed))).mul(0.35));   // 整数频率（切口连续）
     const band = clamp(floor(r2.mul(2.6)), 0.0, 2.0);
     const sec = aw.mul(float(7.0 / (Math.PI * 2))).add(float(4.0)); // 整数扇区数
     const sector = floor(sec);
@@ -1129,14 +1127,14 @@ export function plateSeal(ctx, deps, { at, h = 22, color = 0xb0a890, ms = 620 })
 }
 
 
-// ============ 汇流纹（聚能 gatherFocus 主体，ENEMY_FX.md 迭代#3）============
+// ============ 汇流纹（聚能 gatherFocus 主体，见 ENEMY_FX.md）============
 // 以胸口焦点为中心的螺旋内流光带：极角随半径偏转（内圈偏转多 = 吸积感）；
 // 双频 sin 复合幂次锐化出不等宽亮带（随机相位/频率每实例烘焙——构造期字面量
 // 进节点图，严禁等距均布）；亮带只存在于收束头部以内，头部亮唇 + 内向渐亮；
 // 焦点小亮核随 uCharge 阶梯增亮。Fn 3 参（vUv/uProg/uCharge），色与相位烘常量。
 export function makeDrainVeinsShade([cr, cg, cb], seed, f1, f2, swirlK) {
   // 角频率一律取整（atan ±π 切口连续纪律）：非整数 k 的 sin(k·a) 在分支切割
-  // 线上相位跳变 = 一条径向裂缝（gatherFocus「四象限裂纹」根因，#15）。
+  // 线上相位跳变 = 一条径向裂缝（gatherFocus「四象限裂纹」的根因）。
   // 不规则感由整数频率组合 + seed 相位 + 乘法锐化承担。
   const F1 = Math.max(2, Math.round(f1));
   const F2 = Math.max(2, Math.round(f2));
@@ -1203,7 +1201,7 @@ export async function drainVeins(ctx, deps, {
   });
 }
 
-// ============ 怒压爆环（爆怒 rageSwell 末拍主体，ENEMY_FX.md 迭代#3）============
+// ============ 怒压爆环（爆怒 rageSwell 末拍主体，见 ENEMY_FX.md）============
 // 胸口横向椭圆单环急速外扩（单拍）：角向 12 尖毛刺调制环宽（爆开的不稳定边）+
 // 环脊白热 HDR，随 uProg 扩张同步熄灭。横向压扁由 quad 高宽比给（横向气压）。
 export const pressureBurstShade = Fn(([vUv, uProg, uColor, uSeed]) => {
@@ -1247,7 +1245,7 @@ export async function pressureBurst(ctx, deps, {
 // ============ 胶冠溅（史莱姆命中主体）============
 // 竖直 billboard：6 瓣异速外抛液滴（拉长泪滴、头亮尾细）+ 底部溅幕椭圆 + 首 30%
 // 白绿热核闪。uProg 走 power2.out（液滴减速外抛）。
-export const gooCrownShade = Fn(([vUv, uProg, uColor, uSeed]) => {
+const gooCrownShade = Fn(([vUv, uProg, uColor, uSeed]) => {
   const p = vUv.sub(vec2(0.5));
   const r = length(p).mul(2.0);
   const lobe = (i) => {
@@ -1295,7 +1293,7 @@ export async function gooCrown(ctx, deps, { at, color = [0.20, 0.50, 0.16], size
   });
 }
 
-// ============ 湿苔迸裂（苔球命中主体，ENEMY_FX.md 迭代#17）============
+// ============ 湿苔迸裂（苔球命中主体，见 ENEMY_FX.md）============
 // 材料真相：湿重的植物团被砸中**碎开**——不是「中心一撮圆点只换色」。
 // 竖直 billboard（rz=0）：
 //   ① 5 瓣异径湿苔块：双高斯并集 + 整数角频率径向调制（3/5/7/2 次）出凹凸有机边，
@@ -1305,9 +1303,9 @@ export async function gooCrown(ctx, deps, { at, color = [0.20, 0.50, 0.16], size
 //      随碎屑甩出后垂到碎块下沿，湿亮芯线窄用。
 //   ③ 底部湿渍溅幕：贴命中下缘的小溅幕，中心随 uProg 下移（下坠主导）。
 //   ④ 首 25% 深绿汁液湿核一闪即收（汁液色 [0.3,0.45,0.2]，不亮）。
-// 色系与 mossCreep v2 同源：深湿绿 [0.16,0.24,0.11] 派生 + 湿亮边 [0.45,0.62,0.30]
+// 色系与 mossCreep 同源：深湿绿 [0.16,0.24,0.11] 派生 + 湿亮边 [0.45,0.62,0.30]
 // 窄用。峰值保色缩放收口按 G>200=0 口径取 ≤0.5（0.85 HDR 经 neutral tone 后
-// G≈230 会越线；0.5 与 mossCreep v2 的实测口径一致）。包络：born 淡入 + 尾段
+// G≈230 会越线；0.5 与 mossCreep 同口径）。包络：born 淡入 + 尾段
 // （0.78→1）退场，uProg=1 前全零才 release；单次脉冲无循环。
 export function makeMossBurstShade([cr, cg, cb], seed) {
   const col = vec3(cr, cg, cb);
@@ -1401,7 +1399,7 @@ export function makeMossBurstShade([cr, cg, cb], seed) {
   const tendrilOf = (T, p, uProg) => {
     // 断须 = 采样 S 弯 + 胶囊链。**不能写 x=f(y) 窄条**：S 中段近水平时逐行采样
     // 会断成虚点；胶囊链在任意走向都连续。**不能只用 3 段直线**：折角读成碎块轮廓
-    // （三审教训）——10 点采样 + 段宽重叠出平滑弯条。
+    // ——10 点采样 + 段宽重叠出平滑弯条。
     const grow = smoothstep(0.06, 0.34, uProg);
     const rootX = float(T.rootX);
     // 断须整体：甩出（x 随 grow 展开）→ 下垂（y 随 droop 伸到固定终点后驻留）
@@ -1478,7 +1476,7 @@ export async function mossBurst(ctx, deps, {
   if (!at) return;
   const uProg = uniform(0.0);
   // 种子量化到 8 档：瓣参数/相位是构造期常量（烘进 WGSL），连续随机种子会让
-  // 每次命中都编译一条新管线（实测首帧 stall 130ms+）。8 档覆盖视觉变化，
+  // 每次命中都编译一条新管线（首帧 stall 130ms+）。8 档覆盖视觉变化，
   // 管线在首轮内复用；调试可传固定 seed。
   const sd = seed ?? 0.01 + Math.floor(Math.random() * 8) * 0.7854;
   const { quad, release } = spellQuad({
@@ -1544,13 +1542,13 @@ export function playEdgeSurge(unit, colorHex = 0xd8a860, { durMs = 560 } = {}) {
     if (p >= 1 || unit._dead) {
       untick();
       mesh.parent?.remove(mesh);
-      mat.dispose();
+      releaseGpuResource(mat);
     }
   });
   return true;
 }
 
-// ============ 怒意搏动边光（爆怒 rageSwell 主体①，ENEMY_FX.md 迭代#3）============
+// ============ 怒意搏动边光（爆怒 rageSwell 主体①，见 ENEMY_FX.md）============
 // playEdgeSurge 的搏动版：不是双波上爬，而是全轮廓亮度按搏动驱动、频率加速
 // （JS 侧相位积分，2→5.5Hz ramp——怒在积攒），末段 sin 脉冲过曝（血往头上涌）。
 export function pulseEdgeSurge(unit, colorHex = 0xe0705a, { ms = 520 } = {}) {
@@ -1597,16 +1595,16 @@ export function pulseEdgeSurge(unit, colorHex = 0xe0705a, { ms = 520 } = {}) {
     if (p >= 1 || unit._dead) {
       untick();
       mesh.parent?.remove(mesh);
-      mat.dispose();
+      releaseGpuResource(mat);
     }
   });
   return true;
 }
 
-// ============ 纸屑迸裂（甲虫啃牌咬碎主体，ENEMY_FX.md 迭代#2）============
+// ============ 纸屑迸裂（甲虫啃牌咬碎主体，见 ENEMY_FX.md）============
 // 竖直 billboard：8 瓣旋转局部系里的带锥度矩形纸片（两瓣暗金点缀）随 uProg
 // 异速外抛 + 各自转，单次迸裂单调淡出——无循环项、无呼吸，一次性力度件。
-export const shredBurstShade = Fn(([vUv, uProg, uColor, uSeed]) => {
+const shredBurstShade = Fn(([vUv, uProg, uColor, uSeed]) => {
   const p = vUv.sub(vec2(0.5));
   const shard = (i, tone) => {
     const dirA = float((i - 3.5) * 0.38).add(sin(uSeed.add(float(i * 2.3))).mul(0.12));
@@ -1654,16 +1652,16 @@ export async function shredBurst(ctx, deps, { at, size = 9.5, ms = 340, color = 
   });
 }
 
-// ============ 鳞粉锋（妖蝶振翅甩粉主体，章2 迭代#1）============
+// ============ 鳞粉锋（妖蝶振翅甩粉主体）============
 // 世界 Y 截面 ribbon 沿 3D 航线（13 行顶点直写世界坐标——战场敌我纵深 dz 可达 70，
 // 平面旋转 quad 只按 dx/dy 算长会在屏幕上悬空中断）。粉体**源端全程连贯**
-//（翅源源拖粉，首版 tail 随锋头把源端抹掉 = 蝶端断路）；锋头**线性匀速**推进
+//（翅源源拖粉，源端若随锋头抹掉 = 蝶端断路）；锋头**线性匀速**推进
 //（粉是慢介质，前冲+驻留会让白核压在玩家身上）；**星点走独立 cell hash 通道**
 //（乘在粉体亮度上会被中带削顶吞掉——星只在带缘暗部显）。色/热烘常量，Fn 2 参。
 // 前缘轮廓由 5 团椭圆瓣形**直接调制轮廓**（不是亮度叠加）：团心越过 head、团尖
 // 探出，团间留真缝 = 指状粉团。星点网格按 ribbon 世界长宽比给 v 向密度，屏上
-// 近方形（六审：竖针根因 = u/v 高斯系数不对称）。
-export function makeScaleDustShade([cr, cg, cb], seed, [hr, hg, hb], aspect = 14.0) {
+// 近方形（u/v 高斯系数不对称会读成竖针）。
+function makeScaleDustShade([cr, cg, cb], seed, [hr, hg, hb], aspect = 14.0) {
   const col = vec3(cr, cg, cb);
   const hot = vec3(hr, hg, hb);
   const asp = Math.min(40, Math.max(4, aspect));
@@ -1686,8 +1684,7 @@ export function makeScaleDustShade([cr, cg, cb], seed, [hr, hg, hb], aspect = 14
     // 粉体主体：锋后连贯（源端不断），锋前短过渡归零（轮廓交给瓣团）
     const body = smoothstep(float(-0.024), float(0.014), rel);
     // 前缘瓣团（5 团异位异径）：椭圆掩码**直接进轮廓**——团心越过 head、
-    // 团尖探出约 0.10v，max 联合团间留真缝。六审核心根因 = 旧版高斯指数符号
-    // 写反（exp(+d²) 在团外指数爆炸）→ 保色钳制被撑爆，整条束体削成恒色平顶。
+    // 团尖探出约 0.10v，max 联合团间留真缝。
     const lumpMask = (i) => {
       const uc = float(-0.36 + i * 0.18).add(sin(float(seed + i * 2.7)).mul(0.045));
       const ru = float(0.060 + 0.026 * Math.abs(Math.sin(seed + i * 1.9)));
@@ -1709,7 +1706,7 @@ export function makeScaleDustShade([cr, cg, cb], seed, [hr, hg, hb], aspect = 14
     const flow = sin(vOff.mul(13.0).sub(uProg.mul(26.0))).mul(0.5).add(0.5).mul(0.45).add(0.55);
     const mottle = bl.mul(0.85).add(0.30);             // 0.30..1.15：亮度峰值压在钳制帽下
     // 鳞闪（独立通道）：cell hash 星点——网格按 ribbon 世界长宽比（aspect≈14.5）
-    // 给 v 向密度（单元屏上近方形），高斯两轴同系数 → 星斑近方形（六审：5:1 竖针）
+    // 给 v 向密度（单元屏上近方形），高斯两轴同系数 → 星斑近方形（系数不对称会读成 5:1 竖针）
     const gu = floor(u.mul(8.0));
     const gvN = 8.0 * asp;
     const gv = floor(v.mul(gvN));
@@ -1724,7 +1721,7 @@ export function makeScaleDustShade([cr, cg, cb], seed, [hr, hg, hb], aspect = 14
     const tw = sin(uProg.mul(38.0).add(hA.mul(6.283))).mul(0.5).add(0.5);
     // 包络：born 淡入 + **尾随分层消散**（蝶端先散、玩家端后散：v 越大退场窗
     // 越晚）。整窗 uProg 0.55→1.0，uProg=1 时全带归零 = scaleDust 的 release 时刻
-    // 与真正归零对齐（旧版 0.78→0.94 齐淡 + 0.94 提前 release = 整带齐灭）。
+    // 与真正归零对齐。
     const k0 = float(0.55).add(v.mul(0.30));           // 0.55..0.85
     const k1 = float(0.80).add(v.mul(0.20));           // 0.80..1.00
     const fadeLocal = oneMinus(smoothstep(k0, k1, uProg));
@@ -1734,10 +1731,10 @@ export function makeScaleDustShade([cr, cg, cb], seed, [hr, hg, hb], aspect = 14
     const edge = oneMinus(smoothstep(float(0.42), float(0.50), abs(u)))
       .mul(oneMinus(smoothstep(float(0.40), float(0.50), abs(p.y))));
     const dust = shape.mul(band).mul(mottle).mul(flow);
-    // 瓣团略实一点（前缘的粉更密），但不再有整线亮唇
+    // 瓣团略实一点（前缘的粉更密），但不做整线亮唇
     const frontGlow = lumps.mul(band).mul(mottle.mul(0.5).add(0.5));
-    // 输出纪律（五审教训：逐通道 min 钳在 0.85 = 三通道同超时输出中性灰白，
-    // ACES 后 233 白墙换皮且洗掉粉紫色）——**保色缩放**：按峰值通道等比缩到帽内，
+    // 输出纪律（逐通道 min 钳在 0.85 时三通道同超会输出中性灰白，
+    // ACES 后成白墙且洗掉粉紫色）——**保色缩放**：按峰值通道等比缩到帽内，
     // 色相保留；只有星点保留 HDR 过 bloom 阈（鳞片反光起晕）
     const bodySum = col.mul(dust.mul(0.96)).add(col.mul(frontGlow.mul(0.18)));
     const peak = max(max(bodySum.x, bodySum.y), bodySum.z).add(1e-4);
@@ -1751,7 +1748,7 @@ export function makeScaleDustShade([cr, cg, cb], seed, [hr, hg, hb], aspect = 14
 /**
  * 振翅鳞粉锋（粉从蝶翅飘向玩家）。**世界 Y 截面 ribbon 沿 3D 航线**（顶点直写
  * 世界坐标，两端各带真实 z——战场敌我纵深 dz 可达 70，平面旋转 quad 只按
- * dx/dy 算长会在屏幕上悬空中断、两端不接蝶与玩家）。带体升级为 1×12 段：
+ * dx/dy 算长会在屏幕上悬空中断、两端不接蝶与玩家）。带体为 1×12 段：
  * 沿航线的每列顶点叠加**水平蜿蜒 wob(t)**（源端锚定归零、离开蝶后渐起），
  * 相位随行进积分（ω≈2.2 rad/s）——粉带在飞行途中持续飘摆，不是静态弯。
  * linear 匀速（粉是慢介质，ease 曲线会让 arriveU 时刻换算失真）。返回
@@ -1829,14 +1826,13 @@ export function scaleDust(ctx, deps, {
   return { promise, arriveU };
 }
 
-// ============ 抵达粉晕（妖蝶洗虚无的沾染拍，章2 迭代#1）============
+// ============ 抵达粉晕（妖蝶洗虚无的沾染拍）============
 // 玩家身周一蓬粉晕：径向软扩散团（内部弥散填充 + 环缘碎粉）+ cell hash 星点 +
-// 抵达一闪。四审判定：r=2 归一下 R 只到 0.45 → 直径 0.45×size，半身高都不到——
-// 环径按「直径 ≈ 玩家身高」反推（R 0.35→0.80 + 外缘熄灭放宽到 1.0-1.3）；
-// 可见窗按目标反推（fadeIn 8% + 满程 67% + 退场 25% × 460ms）。
-// 六审：fill 旧版乘高对比 bl（均值 0.25）且权重低于 rim → 中心只剩环缘的
-// 0.3-0.6，读成护盾环。改为**低频连续径向填充**（不乘 bl）且 fill 权重 > rim。
-export function makeArriveDustShade([cr, cg, cb], seed, [hr, hg, hb]) {
+// 抵达一闪。环径按「直径 ≈ 玩家身高」定（R 0.35→0.80 + 外缘熄灭放宽到 1.0-1.3；
+// R 只到 0.45 时直径 0.45×size，半身高都不到）；可见窗 = fadeIn 8% + 满程 67% +
+// 退场 25% × 460ms。填充 = **低频连续径向填充**（不乘高对比 bl，且 fill 权重 > rim
+// ——fill 若乘 bl 且权重低于 rim，中心只剩环缘亮度，读成护盾环）。
+function makeArriveDustShade([cr, cg, cb], seed, [hr, hg, hb]) {
   const col = vec3(cr, cg, cb);
   const hot = vec3(hr, hg, hb);
   return Fn(([vUv, uProg]) => {
@@ -1873,7 +1869,7 @@ export function makeArriveDustShade([cr, cg, cb], seed, [hr, hg, hb]) {
     // 涨落窗：快进（8%）→ 满程保持（67%）→ 退场（25%）
     const env = smoothstep(0.0, 0.08, uProg).mul(oneMinus(smoothstep(0.75, 1.0, uProg)));
     const edge = oneMinus(smoothstep(float(0.44), float(0.50), length(p)));
-    // 输出：填充权重 0.90 > 环缘 0.46（中心亮于环缘，不再读成空心护盾环）
+    // 输出：填充权重 0.90 > 环缘 0.46（中心亮于环缘，不读成空心护盾环）
     const sum = col.mul(fill.mul(0.90)).add(col.mul(rim.mul(0.46)));
     const pk = max(max(sum.x, sum.y), sum.z).add(1e-4);
     const rgb = sum.mul(min(float(1.0), float(0.85).div(pk)))

@@ -30,7 +30,6 @@ export const ART_MANIFEST = Object.freeze(
  */
 async function probeSizes() {
   const sizes = new Map();
-  if (typeof fetch !== 'function') return sizes;
   await Promise.all(ART_MANIFEST.map(async ({ url }) => {
     try {
       const res = await fetch(url, { method: 'HEAD' });
@@ -47,19 +46,16 @@ async function probeSizes() {
  * 由加载门决定"卡住不放行"，见 App.vue 的 assetsReady 判定），
  * onProgress(loaded, total) 驱动进度条；onStats 给出体积/网速/ETA 的原始量。
  * @param {object} options
- *   onProgress: (loaded, total) => void             进度回调（每张落定一次；签名保持不变）
+ *   onProgress: (loaded, total) => void             进度回调（每张落定一次）
  *   onStats: (stats) => void                        统计回调（每次进度 + 探测完成时）
  *          stats = { done, total, loadedBytes, totalBytes, elapsedMs, failed }
  *          （loadedBytes/totalBytes 只有在 HEAD 探测拿到 Content-Length 时才有意义）
  *   onPackSettled: (ok) => void                     artpack 下载落定即回调（成功 true/
  *          回退 false，解码 warm 之前）——App 用它门控 audiopack 串行下载
- *   imageFactory: 类                                测试注入的 Image 桩（缺省全局 Image）
- *   caches: { stage, card, ui, relic }              测试注入位（缺省共享单例）
  * @returns {Promise<{ total: number, failed: number }>}
  */
-export function preloadAllArt({ onProgress, onStats = null, onPackSettled = null, imageFactory = null, caches = null } = {}) {
-  const Img = imageFactory ?? (typeof Image !== 'undefined' ? Image : null);
-  const targets = caches ?? {
+export function preloadAllArt({ onProgress, onStats = null, onPackSettled = null }) {
+  const targets = {
     stage: sharedUnitArtCache, card: sharedCardArtCache, ui: sharedUiArtCache, relic: sharedRelicArtCache,
     tower: sharedTowerArtCache,
   };
@@ -73,8 +69,8 @@ export function preloadAllArt({ onProgress, onStats = null, onPackSettled = null
             : path.includes('/assets/tower/') ? targets.tower : null;
     t?.warm?.(url, img);
   };
-  if (!Img || !total) {
-    onProgress?.(0, 0); // node/headless 无图可载：立即放行（不挡测试与 SSR 式路径）
+  if (!total) {
+    onProgress?.(0, 0); // 无图可载：立即放行
     onStats?.({ done: 0, total, loadedBytes: 0, totalBytes: 0, elapsedMs: 0, failed: 0 });
     onPackSettled?.(false);   // 无下载段也要放行串行门（audio 的 gate 不悬空）
     return Promise.resolve({ total, failed: 0 });
@@ -91,7 +87,7 @@ export function preloadAllArt({ onProgress, onStats = null, onPackSettled = null
   // 单张 Image 加载落定计数（pack/逐张两条路径共用）：成功 warm 进分区缓存
   const loadAll = (resolveUrl) => new Promise((resolve) => {
     for (const { path, url } of ART_MANIFEST) {
-      const img = new Img();
+      const img = new Image();
       const settle = (ok) => {
         done += 1;
         settled.add(url);
@@ -109,36 +105,31 @@ export function preloadAllArt({ onProgress, onStats = null, onPackSettled = null
     }
   });
   return (async () => {
-    // 打包路径（quest_prompts/ASSET_PACK.md）：单个 artpack-*.bin 流式拉取——
-    // 进度是**精确字节**（取代 HEAD 逐张探测）；成功后 blob 逐张解码 warm，
-    // 全程零美术网络请求。无包/失败/长度不符整段回退下面的逐张旧路径。
-    if (!imageFactory && typeof document !== 'undefined') {
-      totalBytes = 0; loadedBytes = 0;
-      const packed = await loadArtPack({
-        onProgress: (got, tot, elapsed) => {
-          loadedBytes = got; totalBytes = tot;
-          onStats?.({ done: 0, total, loadedBytes: got, totalBytes: tot, elapsedMs: elapsed, failed: 0 });
-        },
-      }).catch(() => false);
-      onPackSettled?.(!!packed);   // 下载落定即放行音频包（串行编排见 App.vue）
-      if (packed) {
-        t0 = Date.now();
-        await loadAll((url) => resolveArtUrl(url));
-        return { total, failed };
-      }
+    // 打包路径：单个 artpack-*.bin 流式拉取——
+    // 进度是**精确字节**（不是 HEAD 逐张探测）；成功后 blob 逐张解码 warm，
+    // 全程零美术网络请求。无包/失败/长度不符整段回退下面的逐张路径。
+    totalBytes = 0; loadedBytes = 0;
+    const packed = await loadArtPack({
+      onProgress: (got, tot, elapsed) => {
+        loadedBytes = got; totalBytes = tot;
+        onStats?.({ done: 0, total, loadedBytes: got, totalBytes: tot, elapsedMs: elapsed, failed: 0 });
+      },
+    }).catch(() => false);
+    onPackSettled?.(!!packed);   // 下载落定即放行音频包（串行编排见 App.vue）
+    if (packed) {
+      t0 = Date.now();
+      await loadAll((url) => resolveArtUrl(url));
+      return { total, failed };
     }
     // 逐张回退：先探测体积（并行 HEAD）——拿到总大小，进度条才能给出真实
-    // 百分比/速度/ETA。探测本身也把资源预热进缓存；失败/无 fetch/无 document
-    // （node 测试）则整段跳过。
+    // 百分比/速度/ETA。探测本身也把资源预热进缓存。
     onPackSettled?.(false);   // 回退路径同样放行串行门（resolve 幂等，重复调用无害）
-    if (!imageFactory && typeof document !== 'undefined') {
-      for (const [url, n] of await probeSizes()) {
-        sizes.set(url, n);
-        totalBytes += n;
-        if (settled.has(url)) loadedBytes += n;   // 已加载完的条目立刻补记
-      }
-      report();
+    for (const [url, n] of await probeSizes()) {
+      sizes.set(url, n);
+      totalBytes += n;
+      if (settled.has(url)) loadedBytes += n;   // 已加载完的条目立刻补记
     }
+    report();
     // 下载计时从**探测之后**起算（探测阶段只有小 HEAD 响应，算进均速会把 ETA 抬得很难看）
     t0 = Date.now();
     await loadAll((url) => url);

@@ -1,16 +1,17 @@
-// 静止态断言器（P0 防回归基建，handoffs/RUN_FLOW_REFACTOR_RESEARCH §五）：
+// 静止态断言器（防回归基建，handoffs/RUN_FLOW_REFACTOR_RESEARCH）：
 // 「静止时刻」（队列排空 + cutscene 空闲 + 无全屏模态）里周期断言编排层的手工
-// 状态位全部回到稳态——泄漏的单飞锁、残留的保险丝、悬空的回执在发生当晚可见，
-// 而不是等玩家撞上（粉碎双入口类 bug 的第一绊线）。
+// 状态位全部回到稳态——泄漏的单飞锁、残留的保险丝、悬空的回执在发生时即可见，
+// 而不是等玩家撞上。
 //
 // 只断言不修复：检查项由各域以闭包注册（runController 装配），返回失败描述数组
 // （空 = 通过）。违例 console.warn 一集一次（不刷屏），计数暴露给工具
 // （window.__quiescence，runFuzzBrowser 读它作强断言）。
 //
-// battleQuiescent = 战斗卡死语义谓词（span 闸门保险丝的本体，P1 前先用在这里）：
-// battle 存活 ∧ 无 pendingInput ∧ 队列排空——内核同步结算、等待必经 pendingInput，
-// 三者同时成立只剩「真卡死」一个稳态。后台标签/玩家长考天然免疫（谓词读内核
-// 状态，与渲染帧无关）。
+// battleQuiescent = 战斗卡死语义谓词（span 闸门保险丝的本体）：
+// battle 存活 ∧ 无 pendingInput ∧ 队列排空——**仅用于非玩家回合**。普通玩家回合在
+// PlayerTurnInstruction 里 WAIT、不挂 pendingInput（pendingInput 只覆盖结算期选牌/
+// 确认），玩家自由操作期是合法长寿命态，调用方必须先排除 turn.side === 'player'。
+// 后台标签/玩家长考天然免疫（谓词读内核状态，与渲染帧无关）。
 
 /** 战斗卡死谓词（连续 persist 拍成立才算，拍间毫秒级瞬态是微任务接力）。 */
 export function battleQuiescent({ alive, pendingInput, queueCount }) {

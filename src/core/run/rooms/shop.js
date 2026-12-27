@@ -1,33 +1,40 @@
 // 瑞米维护的自动售货机（SHOP.md §一）：常规补给。
 //
 // 定位：给金币一个稳定的日常出口，用确定性平衡卡包三选一的随机性——想买什么，这里能直接买到。
-// 出没：固定 4/8、15/19、25/29、36/40 层——这些楼层**整层就是商店房**（`roomOfFloor` 直接给
-// `'shop'`，房间场景是一间比战斗房空旷的货房，售货机摆在固定位置）。
-// 每次遇到刷新货架，买光不补。
+// 商店房 = 售货机 + 老虎机 + 银行机**三机同房**（楼层表 kind 'shop'，
+// 进房副作用见 runFlow.enterRoomEffects）；每次遇到刷新货架，买光不补。
 //
 // 与瑞米的联动**仅故事模式**（肉鸽模式：货架恒定满、无折扣、无对话、遗物随机刷新）：
 //   · 瑞米被打跑 → 下次遇到时货架不完整（少一件）+ 一句道歉
 //   · 瑞米等级越高 → 货架位更多、偶有折扣
 //
-// 古尔帕斯之店（第 35 层，SHOP.md §二）是**另一条渠道**，不在本文件：它要改造战斗层、卖 S 遗物、
-// 回收遗物与删卡服务，留待下一批。
+// 古尔帕斯之店（SHOP.md §二）是**另一条渠道**，在 rooms/gurpas.js：卖 S 遗物、
+// 回收遗物与删卡服务。
 
-import { draftRelics } from '../../relics/draft.js';
+import { draftRelics, RARITIES } from '../../relics/draft.js';
 import { grantRelic } from '../prep.js';
 import {
   availablePacks, PACKS, rollSkillChoices,
   packCardPool, rewardTierTable, rewardTierCap,
 } from '../rewards.js';
 import { createSkillRuntime } from '../../state/skillRuntime.js';
+import { weightedPick } from '../../state/rng.js';
 
-// 商店房楼层（每章两次；已避开训练层 4N-2、Boss 层 11N 与 Boss 前营地层）
-export const SHOP_FLOORS = Object.freeze([4, 8, 15, 19, 25, 29, 36, 40]);
-export const isShopFloor = (floor) => SHOP_FLOORS.includes(floor);
+/**
+ * 进商店房时确保当层货架已掷好（**按楼层缓存**：同一次遇到不重掷，下次遇到换新货）。
+ * 非商店房 → 清空（货架只在商店房存在）。
+ */
+export function ensureShopStock(run) {
+  if (run.currentRoom !== 'shop') { run.shop = null; return run; }
+  if (run.shop?.floor === run.floor) return run; // 同层已掷：不重掷（买光不补）
+  run.shop = rollStock(run);
+  return run;
+}
 
 // 价格（SHOP.md 表；区间内由 rng 定值 → 同种子同价格）
 // 遗物货位是「稀有度遗物包」（买到开三选一；只卖随机一件选择面太窄，
-// 玩家选不到真正有用的遗物）——三选一严格优于随机一件，价位较旧单件上浮约 25%。
-export const SHOP_PRICE = Object.freeze({
+// 玩家选不到真正有用的遗物）——三选一严格优于随机一件，价位较单件上浮约 25%。
+const SHOP_PRICE = Object.freeze({
   potion: 20,
   apple: 199,
   relicC: [32, 42],
@@ -35,13 +42,11 @@ export const SHOP_PRICE = Object.freeze({
   packBase: 20,
 });
 
-const RELIC_TIER_RANK = Object.freeze({ C: 0, B: 1, A: 2, S: 3 });
-
 /** 瑞米等级（故事模式）：局内累积的果实数即等级口径（4 果 = 4 级）。 */
-export const remiLevel = (run) => run.remi?.fruits ?? 0;
+const remiLevel = (run) => run.remi?.fruits ?? 0;
 
 /** 货架件数：肉鸽恒定 3；故事模式随瑞米等级 3→5。 */
-export function shelfSize(run) {
+function shelfSize(run) {
   if (!run.storyMode) return 3;
   const lv = remiLevel(run);
   return 3 + (lv >= 2 ? 1 : 0) + (lv >= 4 ? 1 : 0);
@@ -54,11 +59,9 @@ function rollDiscount(run) {
   return run.rng.next() < 0.25 ? 0.8 : 1;
 }
 
-const priceIn = (range, rng) => range[0] + Math.floor(rng.next() * (range[1] - range[0] + 1));
-
 /** 卡包价格（20–25 区间随机）：开包分布与体系等级脱钩（来源制），
- * 价格不再随门禁上浮。 */
-function packPrice(run, packId, rng) {
+ * 价格不随门禁上浮。 */
+function packPrice(rng) {
   return SHOP_PRICE.packBase + Math.floor(rng.next() * 6);
 }
 
@@ -97,10 +100,7 @@ function rollStock(run) {
   ];
 
   while (items.length < slots && kinds.length) {
-    const total = kinds.reduce((s, [, w]) => s + w, 0);
-    let roll = rng.next() * total;
-    let kind = kinds[0][0];
-    for (const [k, w] of kinds) { roll -= w; if (roll < 0) { kind = k; break; } }
+    const kind = weightedPick(kinds, rng)[0];
 
     if (kind === 'pack') {
       // 一柜只放一个卡包：中过就从候选里摘掉（⚠ 必须是摘除而不是 continue——
@@ -114,7 +114,7 @@ function rollStock(run) {
         id: `pack:${packId}`, packId,
         name: `${packName}卡包`, label: `${packName}卡包`,
         sub: '买到即开', effect: '买到即开',
-        price: packPrice(run, packId, rng),
+        price: packPrice(rng),
       }));
     } else if (kind === 'apple') {
       items.push(makeItem('apple', {
@@ -131,7 +131,7 @@ function rollStock(run) {
         id: `relicPack:${rarity}`, rarity,
         name: `${rarity} 级遗物包`, label: `${rarity} 级遗物包`,   // 标签不加「三选一」后缀——定宽文本面超宽即硬裁，选择方式开包即知
         sub: '买到即开', effect: '买到即开',
-        price: priceIn(rarity === 'C' ? SHOP_PRICE.relicC : SHOP_PRICE.relicB, rng),
+        price: rng.int(...(rarity === 'C' ? SHOP_PRICE.relicC : SHOP_PRICE.relicB)),
       }));
       kinds.splice(kinds.findIndex(([k]) => k === kind), 1); // 同一档一柜只放一个
     }
@@ -143,25 +143,11 @@ function rollStock(run) {
   return { floor: run.floor, discount, items, broken };
 }
 
-/**
- * 进入休息阶段时确保当层货架已掷好（**按楼层缓存**：同一次遇到不重掷，下次遇到换新货）。
- * 非商店层 → 清空（货架只在商店层存在）。
- */
-export function ensureShopStock(run) {
-  if (!isShopFloor(run.floor)) { run.shop = null; return run; }
-  if (run.shop?.floor === run.floor) return run; // 同层已掷：不重掷（买光不补）
-  run.shop = rollStock(run);
-  return run;
-}
-
 /** 该件是否买得起（已售出的不能再买）。 */
 export const canBuy = (run, index) => {
   const it = run.shop?.items?.[index];
   return !!it && !it.sold && run.player.money >= it.price;
 };
-
-// 等阶显示序（概率分布行用）
-const TIER_ORDER = ['C', 'B', 'A', 'S'];
 
 /**
  * 货品的 hover 说明（纯文本 tooltip 载荷 { title, body }）。
@@ -174,7 +160,7 @@ export function shopItemTip(run, it) {
   if (it.kind === 'pack' && it.packId) {
     const pool = packCardPool(run, it.packId, rewardTierCap('normal'));
     const table = rewardTierTable('normal');
-    const tiers = TIER_ORDER.filter(t => pool.some(d => d.tier === t) && (table[t] ?? 0) > 0);
+    const tiers = RARITIES.filter(t => pool.some(d => d.tier === t) && (table[t] ?? 0) > 0);
     const total = tiers.reduce((s, t) => s + table[t], 0);
     const dist = tiers
       .map(t => `${t} 级 ${Math.round((table[t] / total) * 100)}%`)

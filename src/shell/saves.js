@@ -11,22 +11,25 @@ const KEYS = Object.freeze({
   story: 'wekyspire:save:story',
   debug: 'wekyspire:save:debug',
 });
-const VERSION = 1;
+// v3 = 楼层编排调整：章 1-3 新顺序（休息/商店前移、休息事件入表）+ 章 4
+// 13 层表，旧 run 档整体作废（局外晋升 profile 不在 run 档内，不受影响）。
+// 版本不符即视为无档（readSave 返回 null），无迁移代码。
+const VERSION = 3;
 
 const memory = new Map(); // 无 localStorage 环境（vitest node）的回退存储
 
 /** run → 槽位名（调试局优先：debugMode 一旦置位就只认 debug 槽）。 */
 export const modeOf = (run) => (run?.debugMode ? 'debug' : (run?.storyMode ? 'story' : 'infinite'));
 
-// 槽位名归一（mode 可为 'infinite'|'story'|'debug'；旧的布尔 storyMode 写法仍兼容）
+// 槽位名归一（mode 可为 'infinite'|'story'|'debug'；布尔 storyMode 写法仍兼容）
 const keyOf = (mode) => {
   const m = (mode === true || mode === 'story') ? 'story' : (mode === 'debug' ? 'debug' : 'infinite');
   return KEYS[m];
 };
 
-function readRaw(key) {
+function readRaw(key, persistentOnly = false) {
   try { return localStorage.getItem(key); }
-  catch { return memory.get(key) ?? null; }
+  catch { return persistentOnly ? null : (memory.get(key) ?? null); }
 }
 function writeRaw(key, raw) {
   try { localStorage.setItem(key, raw); }
@@ -49,11 +52,11 @@ export function snapshotRun(run) {
     debugMode: run.debugMode ?? false, // 调试局标记：读档走 debug 槽语义（恢复房/阶段，见 runController）
     floor: run.floor,
     totalFloors: run.totalFloors,
-    route: run.route ?? 'body',   // 开局路线（D2）；旧档无此字段 → 体修口径
+    route: run.route ?? 'body',   // 开局路线；旧档无此字段 → 体修口径
     gameStage: run.gameStage,
     result: run.result,
     // 房型房间的现场（只有调试局会读它：真实档语义 = 检查点，恒在 prep 恢复；
-    // 见 runController.restoreFromSave 的 debugMode 分支）
+    // 见 core/run/saveRestore.js 的 restoreRunFromSave debugMode 分支）
     currentRoom: run.currentRoom ?? null,
     roomData: run.roomData ? JSON.parse(JSON.stringify(run.roomData)) : null,
     // 塔楼房间表（开局定死的种子事实）：旧档无此字段 → 读档按种子重导（saveRestore）
@@ -83,6 +86,7 @@ export function snapshotRun(run) {
         ? { ...run.bank.pendingRoll, options: [...(run.bank.pendingRoll.options ?? [])] } : null,
     } : null,
     pendingDebuffs: (run.pendingDebuffs ?? []).map(d => ({ ...d })),
+    pendingManaBonus: run.pendingManaBonus ?? 0,
     // 战绩统计（结算屏数据源）：旧档无此字段 → 读档侧 ensureStats 惰性补零
     stats: { kills: { ...(run.stats?.kills ?? {}) }, goldEarned: run.stats?.goldEarned ?? 0 },
     player: {
@@ -111,18 +115,14 @@ export function recordSave(run) {
   writeRaw(keyOf(modeOf(run)), JSON.stringify(snapshotRun(run)));
 }
 
-/** 读存档。mode 可为 'infinite' | 'story' | 'debug'（旧的布尔 storyMode 写法仍兼容）。 */
-export function readSave(mode = 'infinite') {
-  const raw = readRaw(keyOf(mode));
+/** 读存档。mode 可为 'infinite' | 'story' | 'debug'（布尔 storyMode 写法仍兼容）。 */
+export function readSave(mode = 'infinite', { persistentOnly = false } = {}) {
+  const raw = readRaw(keyOf(mode), persistentOnly);
   if (!raw) return null;
   try {
     const save = JSON.parse(raw);
     return save.version === VERSION ? save : null; // 版本不符：视为无档
   } catch { return null; }
-}
-
-export function clearSave(mode = 'infinite') {
-  removeRaw(keyOf(mode));
 }
 
 // ---------- 玩家存档库（调试工作流）：命名快照，与三个槽位互不相干 ----------

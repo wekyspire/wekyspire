@@ -23,14 +23,13 @@ const ART_URLS = indexArtUrls(
 );
 
 // defId → 立牌文件名；玩家（side==='player'）无 defId，固定 unit_player.png
-// slimeB 复用史莱姆立绘：防攻变体，同种个体（史莱姆爆发压场位）
 const UNIT_ART_FILES = Object.freeze({
   remi: 'unit_remi.png',
   slime: 'unit_slime.png',
   // slimeB 同理复用：防攻变体，同种个体（史莱姆爆发压场位）
   slimeB: 'unit_slime.png',
   slimelet: 'unit_slimelet.png',
-  // A/B 行为变体（章1重写）复用基底立绘：同种个体，只是行动顺序不同
+  // A/B 行为变体复用基底立绘：同种个体，只是行动顺序不同
   slimeletA: 'unit_slimelet.png',
   slimeletB: 'unit_slimelet.png',
   hedgehog: 'unit_hedgehog.png',
@@ -64,6 +63,11 @@ const UNIT_ART_FILES = Object.freeze({
   snowwolf: 'unit_snowwolf.png',
   rockPangolin: 'unit_rockPangolin.png',
   youngRakshasa: 'unit_youngRakshasa.png',
+  corruptLord: 'unit_corruptLord.webp',
+  // 腐败种子（腐败之主召唤物；暂借腐苔球立绘）
+  corruptSeedA: 'unit_mossBall.png',
+  corruptSeedB: 'unit_mossBall.png',
+  corruptSeedC: 'unit_mossBall.png',
   pyro: 'unit_pyro.png',
   kardas: 'unit_kardas.png',
   pangolinKing: 'unit_pangolinKing.png',
@@ -108,11 +112,65 @@ const UNIT_ART_FILES = Object.freeze({
   motherNymph: 'unit_motherNymph.png',
   demolitions: 'unit_demolitions.png',
   hunter: 'unit_hunter.png',
-  // 22 层南孚宫 Boss 池（BOSSES 设计 P1 立绘要点）
+  // 22 层南孚宫 Boss 池
   knightCommander: 'unit_knightCommander.png',
   courtSquire: 'unit_courtSquire.png',
   candleWarden: 'unit_candleWarden.png',
   bishopMarchand: 'unit_bishopMarchand.png',
+  // 庄园、图书馆与终塔，素材按敌人编号命名。
+  gargoyle: 'unit_gargoyle.webp',
+  rockshell: 'unit_rockshell.webp',
+  tippler: 'unit_tippler.webp',
+  tallySpirit: 'unit_tallySpirit.webp',
+  windRaccoon: 'unit_windRaccoon.webp',
+  manorLord: 'unit_manorLord.webp',
+  footmanImp: 'unit_footmanImp.webp',
+  gluttonLord: 'unit_gluttonLord.webp',
+  butterflyLarva: 'unit_butterflyLarva.webp',
+  tomeWarden: 'unit_tomeWarden.webp',
+  bookWorm: 'unit_bookWorm.webp',
+  dustkeeper: 'unit_dustkeeper.webp',
+  wardStatue: 'unit_wardStatue.webp',
+  tuningFork: 'unit_tuningFork.webp',
+  candleSpirit: 'unit_candleSpirit.webp',
+  archiveColossus: 'unit_archiveColossus.webp',
+  bookDevourer: 'unit_bookDevourer.webp',
+  inkTideCore: 'unit_inkTideCore.webp',
+  oracleOrb: 'unit_oracleOrb.webp',
+  censorScribe: 'unit_censorScribe.webp',
+  ledgerImp: 'unit_ledgerImp.webp',
+  acadMonitor: 'unit_acadMonitor.webp',
+  shieldBearer: 'unit_shieldBearer.webp',
+  riteAltar: 'unit_riteAltar.webp',
+  galeGolem: 'unit_galeGolem.webp',
+  repeaterBallista: 'unit_repeaterBallista.webp',
+  binderPython: 'unit_binderPython.webp',
+  intactDrone: 'unit_intactDrone.webp',
+  greenhouseQueen: 'unit_greenhouseQueen.webp',
+  essenceEater: 'unit_essenceEater.webp',
+  divineShell: 'unit_divineShell.webp',
+  weirdRemi: 'unit_weirdRemi.webp',
+  redGeneral: 'unit_redGeneral.webp',
+  jadeGeneral: 'unit_jadeGeneral.webp',
+  frostGeneral: 'unit_frostGeneral.webp',
+  masterEcho: 'unit_masterEcho.webp',
+  // 点名、渡口、观测台和两组守关者。双生确认使的圆环和交叉木牌要能一眼区分。
+  wireGuard: 'unit_wireGuard.webp',
+  lateBugler: 'unit_lateBugler.webp',
+  lampClerk: 'unit_lampClerk.webp',
+  echoShade: 'unit_echoShade.webp',
+  wellBell: 'unit_wellBell.webp',
+  tabletMender: 'unit_tabletMender.webp',
+  bridgeStatue: 'unit_bridgeStatue.webp',
+  ferryKeeper: 'unit_ferryKeeper.webp',
+  meridianEye: 'unit_meridianEye.webp',
+  starReader: 'unit_starReader.webp',
+  pageBinder: 'unit_pageBinder.webp',
+  nightPress: 'unit_nightPress.webp',
+  oracleYes: 'unit_oracleYes.webp',
+  oracleNo: 'unit_oracleNo.webp',
+  lastSentinel: 'unit_lastSentinel.webp',
+  understudy: 'unit_understudy.webp',
 });
 
 // 形态变体（`${defId}:${variant}` → 立牌文件）：Boss 转阶段换立绘（剧本 setArtVariant 触发）。
@@ -169,6 +227,10 @@ const UNIT_HEIGHT_FACTOR = Object.freeze({
   snowwolf: 0.95,
   rockPangolin: 1.0,
   youngRakshasa: 0.95,
+  corruptLord: 1.0,
+  corruptSeedA: 0.45,
+  corruptSeedB: 0.45,
+  corruptSeedC: 0.45,
   pyro: 1.02,
   // 章1 Boss 池（F11）与腐败家族
   kardas: 1.2,
@@ -203,6 +265,58 @@ const UNIT_HEIGHT_FACTOR = Object.freeze({
   courtSquire: 0.65,
   candleWarden: 1.2,
   bishopMarchand: 1.2,
+  gargoyle: 0.92,
+  rockshell: 0.68,
+  tippler: 0.88,
+  tallySpirit: 0.85,
+  windRaccoon: 0.62,
+  manorLord: 1.08,
+  footmanImp: 0.52,
+  gluttonLord: 1.23,
+  butterflyLarva: 0.52,
+  tomeWarden: 0.98,
+  bookWorm: 0.46,
+  dustkeeper: 0.84,
+  wardStatue: 0.79,
+  tuningFork: 0.69,
+  candleSpirit: 0.57,
+  archiveColossus: 1.15,
+  bookDevourer: 1.04,
+  inkTideCore: 1.06,
+  oracleOrb: 0.68,
+  censorScribe: 0.9,
+  ledgerImp: 0.64,
+  acadMonitor: 0.85,
+  shieldBearer: 0.92,
+  riteAltar: 0.76,
+  galeGolem: 0.9,
+  repeaterBallista: 0.76,
+  binderPython: 0.98,
+  intactDrone: 1.08,
+  greenhouseQueen: 1.24,
+  essenceEater: 1.2,
+  divineShell: 1.36,
+  weirdRemi: 0.96,
+  redGeneral: 1.02,
+  jadeGeneral: 1.01,
+  frostGeneral: 0.94,
+  masterEcho: 1.34,
+  wireGuard: 1.03,
+  lateBugler: 0.88,
+  lampClerk: 0.81,
+  echoShade: 0.93,
+  wellBell: 0.75,
+  tabletMender: 0.63,
+  bridgeStatue: 0.98,
+  ferryKeeper: 1.1,
+  meridianEye: 0.95,
+  starReader: 0.93,
+  pageBinder: 0.67,
+  nightPress: 0.89,
+  oracleYes: 1.03,
+  oracleNo: 0.97,
+  lastSentinel: 1.2,
+  understudy: 1.2,
 });
 
 export const STANDEE_BASE_HEIGHT = 26; // 世界单位（scale=1 时）
@@ -234,12 +348,12 @@ export class UnitArtCache extends ArtImageCache {
     return url ? this.getByUrl(url) : null;
   }
 
-  /** 按文件名直接取图（如 'unit_player_front.png' 头像正视图），加载语义同 get()。 */
+  /** 按文件名直接取图（如 'unit_player_front.png' 正视立牌），加载语义同 get()。 */
   getFile(file) {
     const url = ART_URLS[file.replace(IMG_EXT_RE, '')] ?? null;
     return url ? this.getByUrl(url) : null;
   }
 }
 
-// 应用级共享单例：BattleStage/MapStage 直接复用（node 单测无 document 不会触达）
+// 应用级共享单例：BattleStage/MapStage/RoomStage 直接复用
 export const sharedUnitArtCache = new UnitArtCache();

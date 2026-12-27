@@ -3,7 +3,7 @@ import { createBattle, startBattle, isBattleFinished } from '../core/flow/battle
 import AnimationSequencer from '../core/anim/sequencer.js';
 import { createBridgePresenter } from './presenter.js';
 import { createStateSync } from './stateSync.js';
-import { projectBattle, projectCardFull } from './projection.js';
+import { projectBattle, projectCardFull, projectHandCard } from './projection.js';
 import { createIntents } from './intents.js';
 import { createInteractionHandler } from './interactionHandler.js';
 import { EventNames } from './events.js';
@@ -15,8 +15,7 @@ import { EventNames } from './events.js';
 //   bridge.start();
 // 组成：两条总线 + 动画队列 + presenter 翻译层 + 状态投影（标脏+拉取）
 //      + 意图层 + 结算期输入仲裁。
-// frontendBus/sequencer 可注入（S2）：Shell 传入 run 级共享实例后，战斗指令与
-// cutscene/房间/塔楼指令在同一队列定序（跨层演出链）；缺省自建（headless/测试）。
+// frontendBus/sequencer 可注入：Shell 传入战斗专用的实例；缺省自建（headless/测试）。
 export function createBridge({
   runState, enemies = [], allies = [], seed = 1, config = {},
   frontendBus: injectedFrontendBus = null, sequencer: injectedSequencer = null,
@@ -42,8 +41,6 @@ export function createBridge({
     },
   });
   const { markDirty, syncIfIdle } = stateSync;
-  // 队列每完成一条指令都检查一次：排空即追上显示状态
-  frontendBus.on(EventNames.ANIMATION_INSTRUCTION_FINISHED, () => syncIfIdle());
 
   // 状态投影：标脏后重算，否则走缓存（前端按需拉取，不订阅 Core）。
   // seq = 显示时刻序号：投影每次重算都是一个新时刻（单调递增）。消费端
@@ -65,7 +62,7 @@ export function createBridge({
   const interactionRef = { current: null };
   presenter = createBridgePresenter({
     sequencer, frontendBus, backendBus, markDirty,
-    getSnapshot: () => { // sync 节拍 start 时拉取最新投影作快照；一次快照覆盖此前全部变更
+    getSnapshot: () => { // sync 节拍入队时拉取最新投影作快照；一次快照覆盖此前全部变更
       stateSync.clearDirty();
       return getProjection();
     },
@@ -76,7 +73,7 @@ export function createBridge({
   });
 
   const battle = createBattle({ runState, enemies, allies, seed, config, presenter });
-  const interaction = createInteractionHandler({ battle, backendBus });
+  const interaction = createInteractionHandler({ battle });
   interactionRef.current = interaction;
   const intents = createIntents(battle);
 
@@ -108,6 +105,8 @@ export function createBridge({
     return r;
   };
 
+  // 注入的总线会跨战斗复用。只退订本桥的排空检查，调度器的回执仍归宿主管理。
+  frontendBus.on(EventNames.ANIMATION_INSTRUCTION_FINISHED, syncIfIdle);
   return {
     battle,
     backendBus,
@@ -119,6 +118,10 @@ export function createBridge({
     // 一次显式补同步——run 级 notify 触不到战斗侧的脏标记链）
     markDirty,
     syncIfIdle,
+    dispose() {
+      frontendBus.off(EventNames.ANIMATION_INSTRUCTION_FINISHED, syncIfIdle);
+      stateSync.dispose();
+    },
 
     start() {
       startBattle(battle);
@@ -128,6 +131,17 @@ export function createBridge({
     isFinished: () => isBattleFinished(battle),
 
     getProjection,
+
+    // 单张手牌按指定目标重投影（瞄准/拖牌掠过敌人时的卡面预览）：只读干跑，
+    // 不改战斗状态、不标脏。卡不在手牌或目标不在场 → null
+    previewCard: (uniqueID, targetUniqueID = null) => {
+      const { zones, enemies, allies } = battle.battleState;
+      const rt = zones.hand.find(c => c.uniqueID === uniqueID);
+      if (!rt) return null;
+      const target = targetUniqueID == null ? null
+        : [...enemies, ...allies].find(u => u.uniqueID === targetUniqueID) ?? null;
+      return projectHandCard(battle, rt, target);
+    },
   };
 }
 

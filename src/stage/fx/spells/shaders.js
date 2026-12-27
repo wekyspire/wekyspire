@@ -1,4 +1,4 @@
-// 施术演出 shader 库（TSL——WebGPU 迁移后内嵌 shader 的唯一写法，范式抄
+// 施术演出 shader 库（TSL——内嵌 shader 的唯一写法，范式抄
 // CardFxLayer 的 veil/edgeGlow：MeshBasicNodeMaterial + colorNode 全量接管输出）。
 // TA 纪律：好看的特效大部分靠 shader 写，geometry transform
 // 只做辅助——面片只是画布，形状/扫掠/拖尾/渐隐全在 fragment 里算。
@@ -9,11 +9,11 @@
 // （白核项活、色缘项死、跨会话非确定；同文件未改动的 Fn 也会被连带重编退化），
 // 与 darkSlashShade 的「Fn 末参不绑定」同族的管线缓存坑。颜色无需运行时变更，
 // uniform 纯属白给绑定风险。只有**逐帧动画的标量**（uProgress/uArc/uDir/uSeed）用
-// float uniform（实测稳定）。
+// float uniform（稳定）。
 import {
-  Fn, uniform, uv, select,
+  Fn, select,
   vec2, vec3, vec4, float, pow, abs, sin, length, exp, smoothstep, oneMinus,
-  floor, fract, mix, dot, max, normalView, atan,
+  floor, fract, mix, dot, max, atan,
 } from 'three/tsl';
 
 /**
@@ -24,7 +24,7 @@ import {
  *    （头前缘 smoothstep 正向截断：未扫过区域严格为 0）；
  *  · 细条纹调制（刀锋流光的方向感）+ 全局尾段渐隐。
  *  · 画布横向加宽 SLASH_QUAD_SPAN 倍 + x 坐标补偿（世界形状不变）——扫掠头热区
- *    原本直接冲出 quad 直边，横向读出两道断层；真边缘由 edge mask 软收。
+ *    若不加宽会直接冲出 quad 直边，横向读出两道断层；真边缘由 edge mask 软收。
  * @param vUv       quad uv
  * @param uProgress 0..1 扫掠进度（block 侧 tween 推 uniform）
  * @param uColor    vec3 核心色（线性；峰值 ~2.4×HDR）
@@ -64,9 +64,9 @@ export const slashShade = Fn(([vUv, uProgress, uColor, uFringe, uArc, uDir, uDbg
   // 细条纹（刀锋流光）
   const stri = sin(y.mul(36.0).add(x.mul(7.0))).mul(0.5).add(0.5).mul(0.45).add(0.7);
   const energy = tail.add(spike.mul(5.0)).mul(fade);   // 头部尖峰系数即「最热」担当
-  // ⚠ TSL 实测坑：中间量（const 节点）被最终表达式**二次引用**会输出全黑
-  // （spike 曾同时进 energy 与 rgb 第三项，画面即黑；d 的双引用子树反而无事）。
-  // 头部热度已由包络里的 spike 系数承担，rgb 不再单独引用 spike。
+  // ⚠ TSL 坑：中间量（const 节点）被最终表达式**二次引用**会输出全黑
+  // （spike 同时进 energy 与 rgb 第三项时画面即黑；d 的双引用子树反而无事）。
+  // 头部热度由包络里的 spike 系数承担，rgb 不单独引用 spike。
   const rgb = uFringe.mul(fringe.mul(1.6)).add(uColor.mul(core.mul(stri).mul(6.5)));
   const out = vec4(rgb.mul(energy).mul(edge), float(1.0));
   // 排障可视化（spelldebug=shape/energy）：分段输出中间量定位黑屏项
@@ -78,7 +78,7 @@ export const slashShade = Fn(([vUv, uProgress, uColor, uFringe, uArc, uDir, uDbg
 /**
  * 暗切口层（刀光的暗伴层）：亮敌人（浅灰立绘）上纯加色读不出对比——贴核的
  * 窄软阴影垫一层对比（α 低幅、宽 ~1.2×核）。独立 Fn 独立 uniforms，不与亮层
- * 共享节点（TSL 中间量跨表达式复用有实测黑屏坑）。
+ * 共享节点（TSL 中间量跨表达式复用有黑屏坑）。
  */
 export const darkSlashShade = Fn(([vUv, uProgress, uArc, uDir]) => {
   const p = vUv.sub(vec2(0.5));
@@ -94,16 +94,15 @@ export const darkSlashShade = Fn(([vUv, uProgress, uArc, uDir]) => {
   const tail = exp(rel.mul(-4.5)).mul(front);
   const fade = oneMinus(smoothstep(float(0.70), float(1.0), uProgress))
     .mul(smoothstep(float(0.0), float(0.10), uProgress));
-  // ⚠ 强度硬编码（0.45）：TSL Fn 末参（第 5 参）实测不绑定（alpha 无视该 arg 恒按
+  // ⚠ 强度硬编码（0.45）：TSL Fn 末参（第 5 参）不绑定（alpha 无视该 arg 恒按
   // 1 计）——查明前强度作为 shader 字面量旋钮，调暗层浓淡改这一个数
   return vec4(vec3(0.005, 0.008, 0.018), body.mul(tail).mul(fade).mul(float(0.45)));
 });
 
 /**
  * 投射物能量核：径向双层（宽晕 + 热核 HDR 闪烁）。
- * （Fn ≤4 参纪律：第 5 参是绑定雷区——第 5 参为 0 时整个 colorNode 输出全灭
- * （投射物从未真正渲染，「火球」一直是尾迹粒子+灯在撑场）；故拆成投射物/闪光
- * 两个 4 参版本。）
+ * （Fn ≤4 参纪律：第 5 参是绑定雷区——第 5 参为 0 时整个 colorNode 输出全灭；
+ * 故拆成投射物/闪光两个 4 参版本。）
  * @param vUv quad uv
  * @param uProgress 任意单调时间量（供闪烁）
  * @param uColor vec3 晕色（线性）
@@ -131,7 +130,7 @@ export const projectileShade = Fn(([vUv, uProgress, uColor, uHot]) => {
  * @param uHot      vec3 热核色（HDR）
  */
 export const tracerShade = Fn(([vUv, uPhase, uColor, uHot]) => {
-  // 中间量纪律：py/head 会进多个项式，按叶子拓扑逐项展开（共享节点有全黑实测坑）
+  // 中间量纪律：py/head 会进多个项式，按叶子拓扑逐项展开（共享节点有全黑坑）
   const edge = smoothstep(float(0.0), float(0.08), vUv.x)
     .mul(oneMinus(smoothstep(float(0.90), float(1.0), vUv.x)))
     .mul(oneMinus(smoothstep(float(0.36), float(0.5), abs(vUv.y.sub(float(0.5))))));
@@ -182,7 +181,7 @@ export const crystalShade = Fn(([vUv, uProgress, uColor, uHot]) => {
 });
 
 /**
- * 液弹彗星（吐弹族形状，ENEMY_FX.md 迭代#4）：+x = 前向（quad 按速度方向拉伸）。
+ * 液弹彗星（吐弹族形状，见 ENEMY_FX.md）：+x = 前向（quad 按速度方向拉伸）。
  *  · 主体 = 前圆后收的液滴（椭圆距离场；角向六瓣慢转 = 液面蠕动边界）；
  *  · 表面张力亮膜环（贴边一圈亮）+ 内部双频漩涡（液体流动感）+ 前核热斑（过阈）；
  *  · 尾部拖尖（后向窄条渐熄）——飞行方向语言；边缘熄灭 mask。
@@ -219,7 +218,7 @@ export const globShade = Fn(([vUv, uProgress, uColor, uHot]) => {
 });
 
 /**
- * 咒印双环（咒弹形状，ENEMY_FX.md 迭代#4）：外环三瓣折线正转（六角咒印轮廓）、
+ * 咒印双环（咒弹形状，见 ENEMY_FX.md）：外环三瓣折线正转（六角咒印轮廓）、
  * 内环五瓣反转（双环扭）；环脊白热过 bloom、环间暗域 + 核心热斑；整体色走 uColor。
  * 4 参纪律同 projectileShade。
  */
@@ -309,7 +308,7 @@ export const punchShade = Fn(([vUv, uProgress, uColor, uHot, uRim]) => {
   // 前向偏置（来向侧线密）+ 全局尾段渐隐
   const fw = smoothstep(float(-0.6), float(0.7), x).mul(0.5).add(0.6);
   const fade = oneMinus(smoothstep(float(0.55), float(1.0), uProgress));
-  // ⚠ 项式一律**平铺 add**（mul 参数里嵌 add 的项实测整项归零——v1 冲击环全灭的病根）；
+  // ⚠ 项式一律**平铺 add**（mul 参数里嵌 add 的项整项归零）；
   // 层分离：冷白环缘（最亮、读「冲击波」）｜暖线（内部）｜窄白核（命中一瞬）
   const rgb = uRim.mul(ring.mul(2.8))
     .add(uColor.mul(lines.mul(fw).mul(2.2)))
@@ -387,8 +386,8 @@ export const beamShade = Fn(([vUv, uProgress, uColor, uHot]) => {
 
 /**
  * 贴身火帘（selfFlame 的 veil 形态——熔岩铠甲/火墙/血焰的「甲与墙」语言）：
- * **双柱火帘**——立绘是明亮钢灰甲，加色面片直接叠甲上会被洗成不可见（实测
- * 只在剑身间隙的暗背景露出细柱）；火柱改立在身侧 ±0.30（随高度内收），
+ * **双柱火帘**——立绘是明亮钢灰甲，加色面片直接叠甲上会被洗成不可见；
+ * 火柱立在身侧 ±0.44（随高度内收），
  * 暗背景上成型读「火裹身」，中央留弱填充。竖直缓燃：火根宽亮、向上收尖，
  * 低频摆动（帘的呼吸）。进度三段：点燃前锋自底升顶（0~0.5）→ 全幅缓燃
  * （0.5~0.78）→ 自底向上熄灭收场（0.78~1）。
@@ -402,7 +401,7 @@ export const veilShade = Fn(([vUv, uProgress, uColor, uHot, uSeed]) => {
   const p = vUv.sub(vec2(0.5));
   const y = p.y.add(0.5);                                   // 0 底 1 顶
   // 柱位：±0.44 立在立牌轮廓**外**（半宽 ~0.41——柱落在明亮的钢灰甲上会被
-  // 加色洗掉，实测只在暗背景成型），随高度内收（帘在顶上合拢）
+  // 加色洗掉，只在暗背景成型），随高度内收（帘在顶上合拢）
   const cx = float(0.44).mul(oneMinus(y.mul(0.34)));
   const narrow = oneMinus(y).mul(0.16).add(0.07);
   const colL = exp(pow(abs(p.x.add(cx).sub(sin(y.mul(5.0).add(uSeed).add(uProgress.mul(2.5))).mul(0.05)))
@@ -424,7 +423,7 @@ export const veilShade = Fn(([vUv, uProgress, uColor, uHot, uSeed]) => {
 });
 
 // 色参约定：调用侧 `vec3(r, g, b)` 常量节点（线性分量，HDR 值直接写 >1），由
-// blocks.js 的 linearColor 帮手统一装配。勿改回 Color 型 uniform——管线缓存坑，
+// blocks.js 的 linearColor 帮手统一装配。勿用 Color 型 uniform——管线缓存坑，
 // 见文件头注。
 
 // ---- 火系投射物 / 体修聚气 / 贴地环 ------------------
@@ -539,7 +538,7 @@ export const groundRingShade = Fn(([vUv, uPhase, uProgress, uColor, uHot, uSeed]
   return vec4(rgb.mul(fade).mul(mask), float(1.0));
 });
 // 值噪声 hash（2D → 0..1）：经典 sin 散列
-// ---- 湍流场基元（whirl/fireOrb/groundRing 共用；纯算术无控制流）----
+// ---- 湍流场基元（fireOrb/groundRing 等共用；纯算术无控制流）----
 const hash21 = Fn(([p]) => fract(sin(dot(p, vec2(127.1, 311.7))).mul(43758.5453)));
 // 值噪声（网格四角 hermite 插值）
 const vnoise2 = Fn(([p]) => {
@@ -552,63 +551,5 @@ const vnoise2 = Fn(([p]) => {
   const d = hash21(i.add(vec2(1.0, 1.0)));
   return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 });
-// 双倍频 fbm（两 octave 够用——whirl 的域扭曲会再贡献细节）
+// 双倍频 fbm（两 octave 够用）
 const fbm2 = Fn(([p]) => vnoise2(p).mul(0.62).add(vnoise2(p.mul(2.13).add(19.7)).mul(0.38)));
-
-/**
- * 旋涡火幕（fireWhirl 火焰旋风的主体）：**圆柱面**上一场
- * 真正的湍流火旋——不是条纹管。四层手艺：
- *   · **涡剪旋转采样**：噪声场坐标随时间旋转，角速度底部大顶部小（涡的剪切
- *     感——火根甩得快、火梢拖着走），叠加竖直上卷（火上飘）；
- *   · **域扭曲 fbm**：两层值噪声，第二层被第一层扭曲采样（domain warp）——
- *     火焰的卷曲/撕开感来自这里，不是 sin 条纹；
- *   · **视向假厚度**：掠射增亮（边缘法线侧视 → 亮且浓，正对面 → 薄而透）——
- *     单层壳读出体积感，背面火臂（DoubleSide）透叠加厚涡壁；
- *   · **高度破碎 + 色温分层**：覆盖率随高度收窄（顶上碎成孤舌），白热核/橙体/
- *     深红缘由**同一个噪声场不同阈值**切出（层次天然咬合，不是三层打架）。
- * @param vUv       圆柱 uv（x = 角向 0..1 环向，y = 高度 0 底..1 顶）
- * @param uPhase    单调时间量（涡旋转 + 上卷相位，block 侧逐帧推进）
- * @param uProgress 0..1 全周期进度（0 起涡 → 0.75 全幅 → 1 熄灭）
- * @param uColor    vec3 火体主色（线性）
- * @param uHot      vec3 热核色（HDR——过 bloom 阈）
- * @param uSeed     float 场相位种子（内外双圆柱不同步）
- */
-export const whirlShade = Fn(([vUv, uPhase, uProgress, uColor, uHot, uSeed]) => {
-  const ang = vUv.x;
-  const h = vUv.y;
-  // 螺旋剪切主轴：角坐标随高度大幅偏移（等值线被剪成**对角螺旋条带**——火舌
-  // 沿盘旋方向拉长，不是水平横环）+ 涡剪旋转（角速度底快顶慢）
-  const sa = ang.mul(6.2832).add(h.mul(5.6)).sub(uPhase.mul(oneMinus(h.mul(0.5)).mul(0.9).add(0.55)));
-  // 上升流：高度坐标向下滚动（火上飘）；**竖向各向异性**（y 频率压低 = 火舌
-  // 竖直拉长，x 保持细密 = 撕开的锯齿缘）
-  const q = vec2(sa.mul(0.85), h.mul(1.35).sub(uPhase.mul(0.42)).add(uSeed));
-  const w1 = fbm2(q);
-  const w2 = fbm2(q.mul(1.9).add(vec2(w1.mul(2.6).add(4.7), w1.mul(1.4))));   // 域扭曲：第二场被第一场弯折
-  const f = w1.mul(0.35).add(w2.mul(0.65));
-  // **撕裂场**（沿剪切方向缓变的第三场）：把连续螺旋带撕成数条独立火舌——
-  // 「几条火互相追赶」而不是「一条绸带绕圈」
-  const tear = smoothstep(float(0.22), float(0.52),
-    fbm2(q.add(vec2(uPhase.mul(0.35).add(9.3), uSeed.mul(0.7)))));
-  // 覆盖率：阈值随高度平方抬升（顶上碎成孤舌）×撕裂；接缝渐隐
-  const seam = oneMinus(smoothstep(float(0.955), float(1.0), abs(ang.mul(2.0).sub(1.0))));
-  const th = float(0.30).add(h.mul(h).mul(0.52));
-  const cov = smoothstep(th, th.add(0.30), f).mul(tear).mul(seam);
-  // 色温分层（同场异阈）：白热核 = 场的高位切片（火舌芯线）；深红缘 = 覆盖边缘带
-  const core = smoothstep(float(0.64), float(0.82), f);
-  const rim = cov.mul(oneMinus(smoothstep(float(0.40), float(0.58), f)));
-  // 视向假厚度：掠射（法线侧视）→ 亮且浓；正对 → 薄透——单壳读体积
-  const graze = abs(normalView.x).mul(0.75).add(0.45);
-  // 竖直火势：慢衰减（火裹全身到肩）+ **顶部破圆**（灭点高度随角向噪声起伏——
-  // 顶缘不是闭合甜甜圈）+ 火根贴地
-  const hTop = float(0.68).add(w1.mul(0.20));
-  const venv = exp(h.mul(-1.35)).mul(oneMinus(smoothstep(hTop, hTop.add(0.14), h)))
-    .mul(smoothstep(float(-0.03), float(0.10), h));
-  // 周期包络：起涡（0~0.3 拔起）→ 全幅 → 收涡（0.75~1 整体上飘熄灭）
-  const life = smoothstep(float(0.0), float(0.30), uProgress)
-    .mul(oneMinus(smoothstep(float(0.75), float(1.0), uProgress)));
-  const body = max(cov.sub(core.mul(0.4)), float(0.0));
-  const rgb = uColor.mul(body.mul(1.7))
-    .add(uColor.mul(rim.mul(1.35)).mul(vec3(0.55, 0.20, 0.10)).div(0.55))   // 深红缘加重（三层咬合）
-    .add(uHot.mul(core.mul(2.9)));
-  return vec4(rgb.mul(venv).mul(graze).mul(life), float(1.0));
-});

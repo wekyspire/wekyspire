@@ -1,6 +1,5 @@
 // 战斗调试页：单场战斗前端冒烟（非正式 Shell）。
 // 组成：全屏 canvas（Stage）+ 简易 DOM 覆盖层（tooltip / 日志 / 计数 / 终局提示）。
-// 正式 Shell（Vue 薄壳）开工前，本页是 BattleStage 的验收工具。
 
 import '../core/content/index.js';
 import Player, { PLAYER_BASE_AP } from '../core/state/player.js';
@@ -36,7 +35,7 @@ document.body.appendChild(canvas);
 
 const stageManager = new StageManager();
 await stageManager.attach(canvas); // async：WebGPURenderer.init 异步
-const stage = new BattleStage({ bridge, stageManager });
+const stage = new BattleStage({ bridge, stageManager, scene: 'pcg:fortress', sceneSeed: 'debug' });
 stageManager.setStage(stage);
 
 function resize() {
@@ -94,9 +93,8 @@ bridge.backendBus.on(EventNames.BATTLE_END, ({ result }) => {
 // （tooltipModel；正式页渲染在 App.vue 的 TooltipOverlay，本页自组 HTML）
 const renderTooltip = ({ kind, payload, x, y }) => {
   const m = tooltipModel(kind, payload);
-  const delta = m.delta != null ? `（威力 ${m.delta > 0 ? '+' : ''}${m.delta}）` : '';
   const body = m.body ? `<br><span style="color:${m.tint ?? '#dde'}">${m.body}</span>` : '';
-  tooltipEl.innerHTML = `<b>${m.title}</b>${delta}${body}`;
+  tooltipEl.innerHTML = `<b>${m.title}</b>${body}`;
   tooltipEl.style.display = 'block';
   tooltipEl.style.left = `${x + 12}px`;
   tooltipEl.style.top = `${y + 12}px`;

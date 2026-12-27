@@ -1,4 +1,4 @@
-// wire 流录制 fuzz（P0 防回归基建）：node 侧真 bridge + 自动收拍 sequencer，
+// wire 流录制 fuzz：node 侧真 bridge + 自动收拍 sequencer，
 // 把战斗指令流按 wire 描述符原样录制——重构等价性的 A/B 判定器。
 //
 // 用法：
@@ -9,18 +9,16 @@
 //   · 真 createBridge（presenter 翻译/投影像真战斗一样跑），注入 tap sequencer：
 //     enqueue 时 instructionRecord() 录描述符（与观战推流同一形状），durationMs 改
 //     Infinity + 自排 manual 收拍——0 等待跑完时间轴，timeoutCount 恒 0（不造假账）。
-//   · 断言：① 指令 100% 带 wire 描述符（裸指令 = 观战盲区）② 每局终局合法
-//     ③ 同 seed 双跑记录逐字节一致（确定性自检——A/B 的前提）。
+//   · 断言：① 指令 100% 带 wire 描述符（裸指令 = 观战盲区）② 每局终局合法。
 //   · 录制内容 = (event, payload) 入队序；payload 经 toWire 清洗（与线上一致）。
 //
 // 退出码：全绿 0；任一断言炸 1。
 
 import '../../src/core/content/index.js'; // 触发登记
-import { createRun, enterBattle, assembleBattle, finishBattle } from '../../src/core/run/runFlow.js';
+import { createRun, enterBattle, assembleBattle } from '../../src/core/run/runFlow.js';
 import Player, { PLAYER_BASE_HP, PLAYER_BASE_AP } from '../../src/core/state/player.js';
 import { createSkillRuntime } from '../../src/core/state/skillRuntime.js';
 import { allSkills } from '../../src/core/skills/registry.js';
-import { canUseSkill } from '../../src/core/skills/helpers.js';
 import { createBridge } from '../../src/bridge/index.js';
 import AnimationSequencer from '../../src/core/anim/sequencer.js';
 import { instructionRecord } from '../../src/bridge/wire.js';
@@ -133,7 +131,7 @@ async function playGame(seed) {
 }
 
 const runBatch = async () => {
-  // uniqueID 等核心字段带 Math.random 后缀（skillRuntime.js:9）——工具进程内定播，
+  // uniqueID 等核心字段带 Math.random 后缀（skillRuntime.js 的 newSkillId）——工具进程内定播，
   // 同 seed 双批才逐字节一致（A/B 前提）。只影响本工具进程，不碰产品代码。
   Math.random = rng32(SEED_BASE ^ 0x5EED);
   const games = [];

@@ -1,7 +1,7 @@
 import { reactive } from 'vue';
 
 // 设置（菜单级）：localStorage 持久化，无浏览器存储时退化为内存（可测试）。
-// 音效开关目前仅为开关位；声音管线接入时在此订阅即可。
+// 音效开关与音量由 audio.js 订阅（控制 master 增益）。
 
 const KEY = 'wekyspire:settings';
 
@@ -43,22 +43,24 @@ export const settings = reactive({
   // 以帽值渲染、浏览器双线性放大到物理分辨率——4K/高倍屏的填充率救命档。
   maxRenderRes: ['native', 'qhd', 'fhd'].includes(saved.maxRenderRes) ? saved.maxRenderRes : 'native',
   menuStoryMode: IS_DEV && saved.menuStoryMode === true, // 开始界面模式选择（默认肉鸽：故事模式未开放），回主菜单后保持
-  // 调试模式（仅调试用）：开 = 新开局进调试会话（F9 面板 / 存档写 debug 槽 / 开局发一拳）。
+  // 开始界面开局路线（body/fire）：回主菜单后保持上次选择，取值合法性由开始界面按 ROUTE_IDS 核对
+  menuRoute: typeof saved.menuRoute === 'string' ? saved.menuRoute : 'body',
+  // 调试模式（仅调试用）：开 = 新开局进调试会话（F9 面板 / 存档写 debug 槽）。
   // 持久化只是开发期省事（每次手勾很烦）；调试会话**永不写真实存档槽**，
-  // 所以「忘关」也不会污染正常局——与旧「无敌模式」不持久化的取舍一致。
+  // 所以「忘关」也不会污染正常局。
   debugMode: IS_DEV && saved.debugMode === true,
   // 一次性教学：生涯首次把老虎机喂到张嘴（吞噬就绪）时弹过指引对话。
   // 与上面的开关不同，这是"看过就不再弹"的记录位，全构建有效（非 dev 专属）。
   slotDevourTutored: saved.slotDevourTutored === true,
   // 恶魔 roll 解说（同上）：生涯首次挂起恶魔 roll 时讲完整规则，之后每次只一句
-  // 「你知道该干什么。」——面板不再摆指引文本。
+  // 「你知道该干什么。」——面板不摆指引文本。
   demonRollTutored: saved.demonRollTutored === true,
 });
 
 export function persistSettings() {
   writeJson(KEY, {
     soundOn: settings.soundOn, volume: settings.volume, fxPost: settings.fxPost, renderQuality: settings.renderQuality, maxRenderRes: settings.maxRenderRes,
-    menuStoryMode: settings.menuStoryMode, debugMode: settings.debugMode,
+    menuStoryMode: settings.menuStoryMode, menuRoute: settings.menuRoute, debugMode: settings.debugMode,
     slotDevourTutored: settings.slotDevourTutored,
     demonRollTutored: settings.demonRollTutored,
   });

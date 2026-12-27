@@ -11,7 +11,7 @@ export function buildShopPanel(snap, { standalone = false, buttons = standalone 
   const shop = snap.shop ?? { items: [], pending: null };
   const w = [];
 
-  // 卡包/遗物包三选一（买到即开，金币已扣）：**走全屏选择 overlay**（// "不要塞在操纵条里"），操纵条只留一个兜底入口（overlay 已自动打开，这里是安全阀）。
+  // 卡包/遗物包三选一（买到即开，金币已扣）：**走全屏选择 overlay**（不要塞在操纵条里），操纵条只留一个兜底入口（overlay 已自动打开，这里是安全阀）。
   // 三选一**可放弃**：overlay 的「返回」= 放弃这个包（钱已花，选择权在你）。
   if (shop.pending) {
     if (shop.pending.kind === 'relic') {
@@ -38,7 +38,7 @@ export function buildShopPanel(snap, { standalone = false, buttons = standalone 
       (shop.discount < 1 ? `大甩卖，全场 ${Math.round(shop.discount * 10)} 折！` : ''),
   });
   // 购买有两条路：**直接点货架上的商品**（场景里的 billboard，买不起价格标红）或这里的按钮。
-  // 场景版（dock 停靠面板）**不再放按钮**：货架就在眼前的 3D 里，重复一排按钮只会把面板顶高、
+  // 场景版（dock 停靠面板）**不放按钮**：货架就在眼前的 3D 里，重复一排按钮只会把面板顶高、
   // 把货架挤到操纵条下面去；占位版（standalone）没有 3D 货架，才需要按钮。
   w.push({
     kind: 'sub', align: 'center', tint: '#77809a',
@@ -50,8 +50,8 @@ export function buildShopPanel(snap, { standalone = false, buttons = standalone 
       text: '瑞米：“上次逃得太狼狈了，嘿嘿……忘记补货了……”',
     });
   }
-  // 商品**已经在 3D 货柜里**（billboard + 价签，可直接点买）——场景版（dock 操纵条）不再把
-  // 货柜内容复述一遍列表（复述 = 同屏两份商品描述）。
+  // 商品**已经在 3D 货柜里**（billboard + 价签，可直接点买）——场景版（dock 操纵条）不复述
+  // 货柜内容列表（复述 = 同屏两份商品描述）。
   // 只有无场景的占位版（standalone，眼前没有 3D 货架）才需要列表 + 购买按钮作为唯一入口。
   if (buttons) {
     for (const it of shop.items) {

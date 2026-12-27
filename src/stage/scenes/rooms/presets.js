@@ -1,36 +1,32 @@
 // 房型配方层 命名配方：爬塔四阶段风格流 + Boss 房 + 隔层特殊房。
-//   阶段1（1-10 层，boss1 前）fortress：现状风格加强版——年久失修的杂乱要塞，地面起伏更大，
-//     倾斜柱/大块坍塌岩（breaker）多。
-//   阶段2（12-21 层）palace：空间缩小 15%（room.scale 0.85），左墙多扇高长窗，
+//   第一章 fortress 与 boss 的厅堂、陈列和留白由 fortressPlan 排定。楼层映射见 rooms/index.js。
+//   第二章 palace：空间缩小 15%（room.scale 0.85），左墙多扇高长窗，
 //     墙上精致立柱与横梁（wallStructure 高概率）+ 大量画作旗帜（chapel/cloth 权重），宫殿大厅。
-//   阶段3（23-32 层）ruins 过往遗迹：塔主还没装修到这儿——楼层保持着被发掘的古代遗迹
+//   第三章 ruins 过往遗迹：塔主还没装修到这儿——楼层保持着被发掘的古代遗迹
 //     原貌（塌方断柱/古浮雕/爬藤苔藓），拿「不需要装修」的废墟主题糊弄；时间消磨的层段，
 //     与自律机械/无人战体（古军事遗留）同调。窗只残存一扇，维护度全场最差。
-//   阶段4（34-43 层）library：窗户全消，空间再缩 15%（0.7225），大图书馆主题——
+//   第四章 library：窗户全消，空间再缩 15%（0.7225），大图书馆主题——
 //     通顶书柜排架（bookcaseTall）+ 满地书籍碎石，地面再次起伏（维护差），拥挤。
-//   隔层 mezzanine（boss4 与研究层之间，不计层数）：左墙一整排中世纪高窄窗透月光释压，
+//   隔层 mezzanine（不在楼层表里，不计层数）：左墙一整排中世纪高窄窗透月光释压，
 //     地面平整，小花园（fountain/plants/moss）。SDK：getRoomScene('mezzanine', seed)。
 // 处方只声明"要什么"（tag 权重/密度/布光），选品与摆位全部在 composeRoom 按红线法执行。
 // 视觉调参改这里。
 
-// ---- 阶段 1 · 杂乱要塞（1-10 层）：现行基调 + 大起伏 + 多打断体 ----
+// 第一章只留画外左侧一道斜月光，光口不建窗框和窗台。上缘抬高，使光仍能照到近景。
+// 基础配方的散件及火源坐标供独立调用兜底，第一章的摆位与台阶使用同一张平面图。
+const FORTRESS_LIGHT = Object.freeze({ z0: 19, z1: 29, sill: 16, top: 69, lightOnly: true });
 const FORTRESS = {
   id: 'fortress',
   theme: 'dungeon',
   lighting: 'torch',
   room: { scale: 1 },
   wall: {
-    // 窄高窗（dungeon 处方：短但高——月光大量透入且不破坏纵深感），窗洞几何自动进体积光
-    windows: [{ z0: 12, z1: 22, sill: 16, top: 64 }],
-    slits: [{ x: -8, y: 54 }],
+    windows: [FORTRESS_LIGHT],
+    slits: [],
     brickChance: 0.4,
   },
-  // 墙体皮肤 PCG：同色平整墙面 + 少量真特征（剥落/龟裂/透穿洞/坍塌咬口）
-  wallSkin: {
-    spalls: 3,
-    holes: 1, holeChance: 0.8, backHoleChance: 0.25,
-    bites: 1, biteChance: 0.6, backBiteChance: 0.2,
-  },
+  // 表面只做剥落和龟裂。透穿洞会额外投下一束光，保留左侧唯一的斜月光。
+  wallSkin: { spalls: 3, holeChance: 0, backHoleChance: 0, biteChance: 0, backBiteChance: 0 },
   // 要塞年久失修：起伏加大（amp 16），低谷/高台各 2
   floor: { slabCount: 11, mossChance: 0.2, patches: 6, terrain: { amp: 16, basins: 2, platforms: 2, fissures: 1, slopes: 1 } },
   facade: {
@@ -41,7 +37,7 @@ const FORTRESS = {
   },
   scatter: {
     tags: { generic: 3, barrack: 2, crypt: 1.5, container: 1.2, rubble: 2.4, lightSource: 1, stone: 0.8 },
-    scale: 2.2, // 落地件整体放大（：所有物体至少 2~3 倍；相机机位不动）
+    scale: 2.2, // 落地件整体放大（所有物体至少 2~3 倍；相机机位不动）
     bands: {
       back: { cell: 15, density: 0.72 },
       left: { cell: 15, density: 0.66 },
@@ -57,9 +53,9 @@ const FORTRESS = {
   ceiling: { chandeliers: 1 },
   bigSilhouettes: ['catapultBroken', 'ballistaRemnant', 'rubblePile', 'columnBasalt'],
   clusters: 3,
-  breakers: 9, // 要塞：断柱/坍塌岩/斜板多（：倾斜的柱子、大块坍塌的岩石等比较多）
+  breakers: 9, // 要塞：断柱/坍塌岩/斜板多（倾斜的柱子、大块坍塌的岩石等比较多）
   maintenance: 0.35, // 维护度：低=歪挂/蛛网少量
-  // 火源向场景中央集中（对照 dungeon：视觉中心在中部，不在墙边）
+  // 火源向场景中央集中（视觉中心在中部，不在墙边）
   fires: [
     { id: 'torchStanding', x: -58, z: 20 },
     { id: 'brazierFire', x: 28, z: 28 },
@@ -67,7 +63,7 @@ const FORTRESS = {
   ],
   compositionDecal: null,
   // 雾处方：远墙距相机 ~315，smoothstep  Ramp 压到 ≤0.1 因子；雾色提向环境霾色——
-  // 远物融向月夜蓝霭而非纯黑（反馈：远视角过暗、拉近才亮，雾吃亮度是主因）
+  // 远物融向月夜蓝霭而非纯黑（雾吃亮度会让远视角过暗、拉近才亮）
   fog: { color: 0x101318, near: 250, far: 640 },
 };
 
@@ -245,16 +241,11 @@ const BOSS = {
   lighting: 'boss-rim',
   room: { scale: 1 },
   wall: {
-    windows: [{ z0: -16, z1: -6, sill: 26, top: 72 }], // 高窄窗一线（rim 之外的微月）
-    slits: [{ x: -30, y: 58 }, { x: 66, y: 52 }],
+    windows: [FORTRESS_LIGHT],
+    slits: [],
     brickChance: 0.3,
   },
-  // Boss 房：洞少（夜空透穿会泄血色浓度），龟裂/剥落加重（受创的古老砌体）
-  wallSkin: {
-    spalls: 5,
-    holes: 1, holeChance: 0.35, backHoleChance: 0.15,
-    bites: 1, biteChance: 0.5, backBiteChance: 0.15,
-  },
+  wallSkin: { spalls: 5, holeChance: 0, backHoleChance: 0, biteChance: 0, backBiteChance: 0 },
   floor: { slabCount: 9, mossChance: 0.15, patches: 5, terrain: { amp: 13, basins: 1, platforms: 2, fissures: 1, slopes: 2 } },
   facade: {
     structureProb: 0.45,
@@ -285,8 +276,8 @@ const BOSS = {
   fires: [
     { id: 'brazierFire', x: -54, z: 32 },
     { id: 'brazierFire', x: 40, z: 20 },
-    { id: 'candelabraFloor', x: 20, z: -2 },
-    { id: 'candelabraFloor', x: -14, z: 30 },
+    { id: 'candelabraFloor', x: 58, z: -11 },
+    { id: 'candelabraFloor', x: -64, z: -37 },
   ],
   // 祭坛压敌后排中轴 + 召唤法环贴其前（构图点，不是撒布）
   guaranteed: [{ id: 'altarDark', x: 24, z: -70, ry: Math.PI }],
@@ -294,7 +285,7 @@ const BOSS = {
   fog: { color: 0x160a12, near: 185, far: 560 },
 };
 
-// ---- 隔层 月光花园（boss4 与研究层之间，不计层数）：整排高窄窗 + 平整地面 + 小花园 ----
+// ---- 隔层 月光花园（不在楼层表里，不计层数）：整排高窄窗 + 平整地面 + 小花园 ----
 const MEZZANINE = {
   id: 'mezzanine',
   theme: 'dungeon',
@@ -304,7 +295,7 @@ const MEZZANINE = {
   grading: { exposure: 1.12, tint: [1.06, 1.05, 1.03] },
   wall: {
     thickness: 6, // 薄墙：godlight 透过更足；内侧面/战斗几何不动
-    // 左墙一整排中世纪高**长**窗（：窗本身要高——sill 8 / top 84，h=76 近通顶）
+    // 左墙一整排中世纪高**长**窗（窗本身要高——sill 8 / top 84，h=76 近通顶）
     windows: [
       { z0: -68, z1: -62, sill: 8, top: 84 },
       { z0: -42, z1: -36, sill: 8, top: 84 },
@@ -318,7 +309,7 @@ const MEZZANINE = {
   },
   wallSkin: {
     spalls: 1,
-    holes: 0, holeChance: 0, backHoleChance: 0, // 窗已够多，不再破洞
+    holes: 0, holeChance: 0, backHoleChance: 0, // 窗已够多，不破洞
     bites: 0, biteChance: 0, backBiteChance: 0,
   },
   // 地面平整：amp 0 + 全地形特征关；地面装饰减到最少
@@ -366,8 +357,8 @@ const MEZZANINE = {
 //   · 无战斗走廊约束——不追求「中景留空给单位站位」，改为**视觉焦点带**（中景偏上）+
 //     「UI 安全区」（画面下方留给休息面板，密度压到最低、只放压边大件）；
 //   · 需要**交互锚点**（anchors）：休息房的核心设施（老虎机/银行机/柜台）落位固定，
-//     供前端把面板按钮与场景物件对应起来（本次只声明，主流程接线在下一阶段）；
-//   · 布光走 `casino` 预设：无窗室内 + 机器灯池（`lamp` 通道：自发光不冒火）。
+//     供前端把面板按钮与场景物件对应起来；
+//   · 布光走室内预设（casino / camp / shop）：无窗室内 + 机器灯池（`lamp` 通道：自发光不冒火）。
 // ============================================================================
 const CASINO = {
   id: 'casino',
@@ -422,18 +413,18 @@ const CASINO = {
   clusters: 2,
   breakers: 2,
   maintenance: 0.5,
-  // 烛台（带火：赌厅的暖点；**外围光减量**——只留背墙两盏，亮度交给中央暖金光池
-  // 与机器灯池，火不再是撑场的光源）
+  // 烛台（带火：赌厅的暖点；只留背墙两盏作外围点缀，亮度交给中央暖金光池
+  // 与机器灯池，火不撑场）
   fires: [
     { id: 'candelabraFloor', x: -25, z: -40 },
     { id: 'candelabraFloor', x: 25, z: -40 },
   ],
   // 构图定点：**核心设施**（老虎机/银行机 + 柜台）。整组压到背墙前（z≈-44）——
   // 休息房的构图读法是"背墙 + 柜台 + 两机"，悬在大厅中央会读成空旷走廊。
-  // 机器 1.35 倍放大：它们是交互焦点，体量要压得住场（guaranteed 支持 scale 覆盖）。
+  // 机器放大（倍数见下）：它们是交互焦点，体量要压得住场（guaranteed 支持 scale 覆盖）。
   guaranteed: [
     // live: true = **可动组件**（不进静态合批，登记进 room.interactives 由 rig 驱动动画）
-    // 体量：老虎机再放大 1.5×（1.35×1.5≈2.0）、银行机放大一倍（≈2.7）
+    // 体量：老虎机 2.0 倍、银行机 2.7 倍
     { id: 'slotMachine', x: -12.5, z: -44, ry: 0.14, scale: 2.0, live: true, name: 'slot' },
     { id: 'bankMachine', x: 12.5, z: -44, ry: -0.14, scale: 2.7, live: true, name: 'bank' },
     { id: 'tableLong', x: 0, z: -47, ry: 0, scale: 1.3 },      // 柜台（两机之间的中轴）
@@ -452,7 +443,7 @@ const CASINO = {
     // 地毯：机器前的"赌位"（rugWorn = cloth/quarters，作构图件压地面）
     { id: 'rugWorn', x: -12.5, z: -40, ry: 0.1, scale: 1.6 },
     { id: 'rugWorn', x: 12.5, z: -40, ry: -0.1, scale: 1.6 },
-    // ⚠ 售货机**不在这里**：它只出现在商店房（SHOP_FLOORS，独立房间 'shop' + shop 配方）
+    // 本配方不被 run 流程触达（三台机器都在商店房），只留给画廊视觉验收
   ],
   // 交互锚点契约（主流程接线用）：设施在房间内的位置与朝向 + UI 安全区比例
   anchors: {
@@ -467,7 +458,7 @@ const CASINO = {
 };
 
 // ============================================================================
-// 营地 & 训练场（休息房 ）：**第一间"非机器"场景式休息房**。
+// 营地 & 训练场（休息房）：**非机器类的场景式休息房**。
 //   · 两个交互物 = 房间的两个部分：**篝火（营地）** 与 **训练桩（训练场）**——
 //     点谁推近看谁，各自的操纵面板下沿停靠（RoomStage 按 interactives 的 name 分发）。
 //   · 布光走 `camp` 预设：火光主导（火是主角，盏数多/基数高）+ 一道高窗月光做冷暖对比。
@@ -480,7 +471,7 @@ const CAMP = {
   lighting: 'camp',
   room: { scale: 0.88 },   // 比要塞大厅亲密一档（围着火的空间）
   grading: { exposure: 1.09, tint: [1.06, 1.0, 0.92] },   // 暖调（火光照场）
-  // 室内营地：无大窗，只留高窄缝透一线月光（与 camp 预设的 moon 0.55 呼应）
+  // 室内营地：无大窗，只留高窄缝透一线月光（与 camp 预设的 moon 0.6 呼应）
   wall: {
     windows: [],
     slits: [{ x: -10, y: 58 }, { x: 22, y: 60 }],
@@ -527,7 +518,7 @@ const CAMP = {
   // 外围固定火源：两盏落地烛台（边角暖点，不参与撑亮度）
   fires: [
     { id: 'candleStand', x: -26, z: -43, scale: 1.2 },
-    { id: 'candleStand', x: 25.5, z: -47.5, scale: 1.2 },   // 右烛台外移，给售货机让位
+    { id: 'candleStand', x: 25.5, z: -47.5, scale: 1.2 },
   ],
   // 构图定点：**两个交互物** + 各自的功能陈设。整组压到背墙前（z≈-45），前景留空给面板。
   guaranteed: [
@@ -577,23 +568,32 @@ const CAMP = {
   fog: { color: 0x241a14, near: 170, far: 360 },   // 暖暗雾（营地的火烟感）
 };
 
+// 休息事件专属休息房（TOWER.md）：同一座营地，但训练桩被移走（不能训练）。
+// 只删交互物与它的锚点——训练区的铁砧/武器架等仍留作陈设，空间不至于空掉。
+const CAMP_REST = {
+  ...CAMP,
+  id: 'campRest',
+  guaranteed: CAMP.guaranteed.filter(g => g.name !== 'training'),
+  anchors: Object.fromEntries(Object.entries(CAMP.anchors).filter(([k]) => k !== 'training')),
+};
+
 // ============================================================================
-// 商店房（休息房 ）：**一间比战斗房空旷的补给货房**，瑞米维护的售货机摆在固定位置。
-//   · 构图口径：「布置上跟普通的战斗房间差别不是很大，但物品少一些、相对空旷一点，
-//     售货机摆在固定的位置」——货架区（售货机 + 柜台 + 补给货架）压成背墙前一簇，
+// 商店房（休息房）：**一间比战斗房空旷的补给货房**，瑞米维护的售货机摆在固定位置。
+//   · 构图口径：与普通战斗房差别不大，物品少一些、相对空旷，售货机摆在固定位置——
+//     货架区（售货机 + 柜台 + 补给货架）压成背墙前一簇，
 //     撒布密度全线压低、前景留白给底部操纵条；
 //   · 主售货机走 `guaranteed` + `live`（claim 掉红线、登记进 room.interactives）——**必须在
-//     guaranteed 里**：动态生成的点位不会被 claim，撒布件会与机身重叠（赌厅那台的老病灶）；
+//     guaranteed 里**：动态生成的点位不会被 claim，撒布件会与机身重叠；
 //   · `anchors.shop2` 是**第二台**的首选位（只在货架超出一台容量时由 RoomStage 生成，
 //     故事模式瑞米等级高时才有 5 件）；生成时会先避让已占红线；
-//   · 布光走 `shop` 预设：暖白灯下"亮堂的店"（比赌厅干净、比营地亮），售货机自带灯池。
+//   · 布光走 `shop` 预设：暖金打光（与赌厅同调）的"亮堂的店"，售货机自带灯池。
 // ============================================================================
 const SHOP = {
   id: 'shop',
   theme: 'dungeon',
   lighting: 'shop',
-  room: { scale: 0.84 },   // 货房比要塞大厅亲密（空间收缩把背墙拉近、售货机占比更大）
-  grading: { exposure: 1.1, tint: [0.99, 1.0, 1.02] },   // 冷白中性（机器的灯，不是烛火/暖店）
+  room: { scale: 0.84 },   // 货房比要塞大厅亲密（空间收缩把背墙拉近、机器占比更大）
+  grading: { exposure: 1.1, tint: [1.06, 1.0, 0.93] },   // 暖调（与赌厅同调：红抬蓝压）
   // 室内：无大窗，只留一道高窄缝（夜里透一线光，读作"这层有人打理"）
   wall: {
     windows: [],
@@ -606,105 +606,120 @@ const SHOP = {
     bites: 1, biteChance: 0.3, backBiteChance: 0.1,
   },
   // 地面平整（机器/货堆要站得稳）：地形特征全关，只留石板错位与少量苔斑
-  floor: { slabCount: 7, mossChance: 0.08, patches: 2, terrain: { amp: 0, basins: 0, platforms: 0, fissures: 0, slopes: 0 } },
+  floor: { slabCount: 9, mossChance: 0.06, patches: 3, terrain: { amp: 0, basins: 0, platforms: 0, fissures: 0, slopes: 0 } },
   facade: {
-    structureProb: 0.22,          // 空：墙面结构比赌厅/营地都稀
+    structureProb: 0.30,          // 赌厅一档（0.34）：墙面立柱/拱是"厅"的骨架
     structureOverlapProb: 0.3,
-    decorProb: { high: 0.2, mid: 0.46, low: 0.3 },
-    // 居室/储物味（挂画/帘幕/货牌）压过军事与宗教；灯串低权重（店里是灯管不是彩灯）
-    tags: { quarters: 2.0, generic: 1.4, chapel: 0.3, crypt: 0.2, festoon: 0.6 },
+    decorProb: { high: 0.2, mid: 0.5, low: 0.3 },   // mid 带 = 彩灯串挂饰带
+    // **festoon 权重与赌厅相同（3.2）**：彩灯串是节庆韵味的主笔（多色轮转光池的唯一来源），
+    // 权重 0.6 时 30~41% 的房间一根彩灯都没有
+    tags: { quarters: 2.0, generic: 1.4, chapel: 0.3, crypt: 0.2, festoon: 3.2 },
   },
   scatter: {
     tags: {
-      container: 2.6, quarters: 2.0, furniture: 1.6, generic: 1.2,
-      lightSource: 1.2, rubble: 0.3, decal: 0.4, stone: 0.3, wood: 1.0,
+      container: 2.2, quarters: 2.0, furniture: 2.6, generic: 1.2,
+      lightSource: 1.5, rubble: 0.3, decal: 0.4, stone: 0.3,
     },
-    scale: 2.0,
+    scale: 2.1,   // 低于赌厅的 2.2：店不如赌厅铺张，但桌椅体量要撑得住
     bands: {
-      back: { cell: 16, density: 0.38 },
-      left: { cell: 17, density: 0.38 },
-      right: { cell: 17, density: 0.36 },
-      // 中景（售货机两侧的空处）比赌厅/营地稀一档——用户要的"物品少一些、相对空旷"，
-      // 但不能空成毛坯房：留一点家具/货箱当尺度参照
-      mid: { cell: 22, density: 0.24 },
-      midRight: { cell: 24, density: 0.2 },
+      back: { cell: 16, density: 0.42 },
+      left: { cell: 17, density: 0.40 },
+      right: { cell: 17, density: 0.40 },
+      // 中景（机器两侧的空处）：桌椅赌位氛围，密度比赌厅（0.34）略收
+      mid: { cell: 22, density: 0.30 },
+      midRight: { cell: 24, density: 0.24 },
       // 前景带 = UI 安全区：只放压边大件，密度压到最低（操纵条会盖住这里）
       fgLeft: { cell: 30, density: 0.03 },
       fgRight: { cell: 30, density: 0.03 },
       front: { cell: 30, density: 0.03 },
     },
   },
-  // 撒印：木屑/货单/零钱（货房的地面痕迹），比赌厅/营地都少
-  decals: { count: 10, tags: { decal: 2, wood: 1.4, metal: 0.8, quarters: 1 } },
-  ceiling: { chandeliers: 1 },   // 一盏吊灯（店里的顶光）
-  bigSilhouettes: ['crateStack', 'barrelStack', 'wardrobeTall', 'pantryShelf'],
+  // 撒印：金币/筹码散落为主（coinScatter = decal+metal）——"钱流过"的地面读点同赌厅口径
+  decals: { count: 20, tags: { decal: 3, metal: 2.4, quarters: 1 } },
+  ceiling: { chandeliers: 2 },   // 两个顶挂点（上半画框右侧的悬吊件）
+  bigSilhouettes: ['crateStack', 'barrelStack', 'wardrobeTall', 'pantryShelf', 'columnRound'],
   clusters: 2,
-  breakers: 1,
+  breakers: 2,
   maintenance: 0.4,
-  // 外围固定火源：三盏烛台/烛架（边角暖点，不参与撑亮度——店里的光是灯管与灯池）。
+  // 外围固定火源：只放左半场（店侧的暖点）；右半场（机区）的暖光交给机器灯池——
   // ⚠ 坐标**不能落在战场走廊**里（走廊是 28×28 的硬 keepout，火源挪不出来会吃红线违例）：
-  // 右半后区（x 10~29、z -35~-63）整片都在走廊内，故三盏都放在左侧与中轴偏后。
+  // 右半后区（x 10~29、z -35~-63）整片都在走廊内。
   fires: [
     { id: 'candleStand', x: -22.5, z: -46, scale: 1.15 },
     { id: 'candleStand', x: -28, z: -38, scale: 1.1 },
     { id: 'candelabraFloor', x: -5.5, z: -49.4, scale: 1.2 },
   ],
-  // 构图定点：**主售货机**（交互物）+ 补给货架/柜台/货堆。整组压在背墙前（z≈-44.5），
-  // 前景留空（UI 安全区）。右侧 x∈[10,17] 是**第二台售货机的预留位**（anchors.shop2），
-  // 撒布件不会落在那里（没 claim，但也没放定点件——留白就是留位）。
+  // 构图定点：**三机同房、装修分两半**——
+  //   左半 = 店侧（售货机 + 柜台/货架/钱箱，"有人打理的店"，冷白灯管感）；
+  //   右半 = 机区（老虎机 + 银行机 + 赌桌氛围，暖金机器灯池）。
+  // 整组压在背墙前（z≈-44.5），前景留空（UI 安全区）。live 定点件 claim 红线，
+  // 撒布件不与机身重叠（动态生成位不会被 claim，见本配方头注）。
   guaranteed: [
     // live: true = 可动组件（不进静态合批，登记进 room.interactives 由 rig 驱动动画 + 挂 billboard 货品）
-    { id: 'vendingMachine', x: 0, z: -44.5, ry: 0, scale: 2.2, live: true, name: 'shop' },
-    // 柜台（店主要站的地方）+ 柜台后的补给货架、钱箱——"这是一间有人打理的店"
-    { id: 'tableLong', x: -13.5, z: -47, ry: 0.12, scale: 1.35 },
-    { id: 'stoolSquare', x: -13.5, z: -43.4, ry: 0.3, scale: 1.15 },
-    { id: 'chestTreasure', x: -18.5, z: -45, ry: 0.35, scale: 1.2 },
+    { id: 'vendingMachine', x: -13.5, z: -44.5, ry: 0.12, scale: 2.2, live: true, name: 'shop' },
+    // —— 右半场：老虎机 + 银行机（间距收窄贴中轴）——
+    { id: 'slotMachine', x: 9.5, z: -44, ry: -0.14, scale: 2.0, live: true, name: 'slot' },
+    { id: 'bankMachine', x: 21, z: -44, ry: -0.2, scale: 2.7, live: true, name: 'bank' },
+    { id: 'stoolSquare', x: 9.5, z: -37.5, ry: -0.2, scale: 1.2 },
+    { id: 'stoolSquare', x: 21, z: -37.5, ry: 0.2, scale: 1.2 },
+    // 「每台机一个赌位」+ 庄家进账：地毯各铺机前、钱箱落银行机右前（赌厅构图读法）
+    { id: 'rugWorn', x: 9.5, z: -40, ry: 0.08, scale: 1.6 },
+    { id: 'rugWorn', x: 21, z: -40, ry: -0.1, scale: 1.6 },
+    { id: 'chestTreasure', x: 27.2, z: -39.8, ry: -0.3, scale: 1.2 },
+    // —— 左半场：店侧家具（柜台 + 补给货架 + 钱箱）——
+    { id: 'tableLong', x: -4.5, z: -47.6, ry: 0.05, scale: 1.35 },
+    { id: 'stoolSquare', x: -13.5, z: -40.8, ry: 0.3, scale: 1.15 },
+    { id: 'chestTreasure', x: -19, z: -45.6, ry: 0.35, scale: 1.2 },
     { id: 'pantryShelf', x: -20.5, z: -48.4, ry: 0.42, scale: 1.5 },
-    { id: 'cupboardClosed', x: -23.6, z: -45.6, ry: 0.25, scale: 1.35 },
-    { id: 'bottleCase', x: -9.4, z: -47.6, ry: 0.5, scale: 1.25 },
-    // 右后：备货（桶/袋/箱）——刻意避开 x∈[10,17] 的第二台售货机位
-    { id: 'barrelStack', x: 18.8, z: -47.6, ry: 0.3, scale: 1.2 },
-    { id: 'flourSack', x: 19.6, z: -44, ry: 0.2, scale: 1.3 },
-    { id: 'crateStack', x: 21.4, z: -49, ry: -0.3, scale: 1.3 },
-    { id: 'crateStack', x: -17.4, z: -41.6, ry: -0.25, scale: 1.3 },
-    // 落地灯笼：两侧的柔和灯池（灯管感，与 shop 布光的 lamp 通道呼应）
-    { id: 'lanternFloor', x: -25.5, z: -44.4, ry: 0.3, scale: 1.15 },
-    { id: 'lanternFloor', x: 25.5, z: -44.4, ry: -0.3, scale: 1.15 },
+    { id: 'cupboardClosed', x: -24, z: -45.2, ry: 0.25, scale: 1.35 },
+    { id: 'bottleCase', x: -9.4, z: -47.8, ry: 0.5, scale: 1.25 },
+    // —— 右后：备货（桶/袋/箱）+ 一张赌桌（机区氛围），避开走廊件不需要 claim（静态大件）
+    { id: 'barrelStack', x: 27, z: -47.6, ry: 0.3, scale: 1.2 },
+    { id: 'flourSack', x: 25.4, z: -43.6, ry: 0.2, scale: 1.3 },
+    { id: 'tableRound', x: 28, z: -52, ry: -0.35, scale: 1.3 },
+    { id: 'stoolSquare', x: 31.2, z: -51, ry: -0.9, scale: 1.1 },
+    { id: 'stoolSquare', x: 24.8, z: -51, ry: 0.9, scale: 1.1 },   // 赌桌第二只凳（"等人下注"）
+    { id: 'crateStack', x: -27.6, z: -42, ry: -0.25, scale: 1.3 },
+    // 落地灯笼：左半场的柔和灯池（灯管感，与 shop 布光的 lamp 通道呼应）；
+    // 右半场不放假灯——机区的光是机器自己的
+    { id: 'lanternFloor', x: -30, z: -44.4, ry: 0.3, scale: 1.15 },
   ],
-  // 交互锚点契约（RoomStage 按 name 分发面板）：售货机 = 商店
+  // 交互锚点契约（RoomStage 按 name 分发面板）：售货机 = 商店、老虎机/银行机 = 机区
   anchors: {
-    shop: { x: 0, z: -44.5, ry: 0 },
-    // 第二台售货机（货架 > 4 件时的溢出柜）：右墙边、朝向房间中线
-    shop2: { x: 13.5, z: -44.5, ry: -0.02, scale: 2.2 },
-    counter: { x: -13.5, z: -47, ry: 0.12 },
+    shop: { x: -13.5, z: -44.5, ry: 0.12 },
+    // 第二台售货机（货架 > 4 件时的溢出柜）：左墙边、朝向房间中线
+    shop2: { x: -25.5, z: -44.5, ry: 0.04, scale: 2.2 },
+    slot: { x: 9.5, z: -44, ry: -0.14 },
+    bank: { x: 21, z: -44, ry: -0.2 },
+    counter: { x: -4.5, z: -47.6, ry: 0.05 },
     // UI 安全区：屏幕下缘起的比例（操纵条会覆盖这一带，构图不在此放精细件）
     uiSafe: { bottomRatio: 0.42 },
   },
   compositionDecal: null,
-  fog: { color: 0x14171c, near: 175, far: 360 },   // 中性冷灰雾（与冷白机器光同基调）
+  fog: { color: 0x1b1219, near: 165, far: 345 },   // 暖暗雾（赌厅口径；冷蓝会把"华丽"拉回地牢）
 };
 
 export const RECIPES = Object.freeze({
   fortress: FORTRESS, palace: PALACE, ruins: RUINS, library: LIBRARY,
   boss: BOSS, mezzanine: MEZZANINE,
-  casino: CASINO,   // 休息房（老虎机 / 银行机）
+  casino: CASINO,   // 仅供画廊视觉验收，run 流程不触达（老虎机 / 银行机在商店房）
   camp: CAMP,       // 休息房（营地 & 训练场）
+  campRest: CAMP_REST, // 休息事件房（仅篝火，无训练桩）
   shop: SHOP,       // 休息房（瑞米维护的售货机：商店房）
 });
 
 /**
- * 休息房 → 配方映射（休息阶段也用 PCG 房间，不再纯 UI）。
+ * 休息房 → 配方映射（休息阶段也用 PCG 房间，不走纯 UI）。
+ * 老虎机 + 银行机与售货机同在商店房；赌厅配方 casino 不在映射里（只留给画廊视觉验收）。
  */
-export const REST_RECIPES = Object.freeze({
-  slot: 'casino',           // 老虎机 + 银行机同处一室（SLOT_MACHINE.md：二者成对出现）
+const REST_RECIPES = Object.freeze({
   campTraining: 'camp',     // 营地 & 训练场合并房（篝火 = 营地、训练桩 = 训练）
-  shop: 'shop',             // 商店房（SHOP.md §一：瑞米维护的售货机）
+  campRest: 'campRest',     // 休息事件房（仅篝火，无训练桩）
+  shop: 'shop',             // 商店房（售货机 + 老虎机 + 银行机三机同房，SHOP.md §一）
 });
 
 /** 取休息房配方 id；未登记的房间类型返回 null（调用方回退纯 UI）。 */
 export const restRecipeFor = (roomType) => REST_RECIPES[roomType] ?? null;
-// 隔层：特殊房（不计层数），SDK 直接 getRoomScene('mezzanine', seed)
-export const MEZZANINE_ID = 'mezzanine';
 
 /** 取配方；未知 id 抛错（拼写错误宁可炸）。 */
 export function getRecipe(id) {

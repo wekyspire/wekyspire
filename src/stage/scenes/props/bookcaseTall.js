@@ -1,4 +1,4 @@
-// 通顶书柜（阶段四·大图书馆墙面主体）：「整墙排架，六层满布书脊」——wallStructure 类
+// 通顶书柜（大图书馆墙面主体）：「整墙排架，六层满布书脊」——wallStructure 类
 // （wood 单族 + 书脊多色），bayWidth:2（一柱两跨，读作"一排排书柜"的排架单元）。
 // 原点=墙脚挂点（z=0 贴墙面，+z 朝室内，同 pilasterHalf 约定）；侧板/背板嵌墙半进，
 // 书脊前缘齐平。变体走 build(opts)：层高系数 lean（乱架程度，0=整齐 1=散乱）。
@@ -28,7 +28,7 @@ export default {
     g.add(K.put(K.box({ color: shade(P.woodDark, -0.12), size: [W, H, 0.3] }), 0, H / 2, 0.15)); // 背板贴墙
     g.add(K.put(K.box({ color: shade(P.woodDark, 0.08), size: [W + 0.6, 1.0, D + 0.4] }), 0, H - 0.5, D / 2)); // 顶冠
     g.add(K.put(K.box({ color: shade(P.woodDark, -0.04), size: [W + 0.3, 0.6, D + 0.2] }), 0, H - 1.4, D / 2));
-    // 五层搁板 + 满布书脊（宽书脊控网格预算 ≤40：契约测试网格数红线；
+    // 五层搁板 + 满布书脊（宽书脊控网格预算 ≤40；
     // 粗书脊在战斗距离读作书排，lean 高时出缺档/斜插书/横堆）
     const SHELVES = 5;
     const innerW = W - 1.0;

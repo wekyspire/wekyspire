@@ -1,4 +1,4 @@
-// 逐敌生死演出注册口（2026-10-15 敌人演出批）：
+// 逐敌生死演出注册口：
 // 死亡拍覆写与入场拍 garnish 的登记处——注册表只放函数指针，内容实现归属
 // fx/scripts/enemies/（一章）与 fx/scripts/bosses/（Boss），与 enemyHitFx 同律。
 //   死亡覆写  fn(stage, unit, payload, finish) → false 回落既有分支（重击/普通），

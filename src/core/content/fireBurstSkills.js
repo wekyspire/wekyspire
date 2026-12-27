@@ -12,7 +12,7 @@
 import { registerSkill, getSkillDefinition } from '../skills/registry.js';
 import { aliveEnemies, allAliveUnits } from '../state/battleState.js';
 import BattleInstruction from '../kernel/BattleInstruction.js';
-import { DealDamageInstruction, ApplyDamageInstruction, GainShieldInstruction } from '../instructions/combat.js';
+import { ApplyDamageInstruction, GainShieldInstruction } from '../instructions/combat.js';
 import { AddEffectInstruction } from '../instructions/effects.js';
 import { DrawCardsInstruction, BurnCardInstruction, MoveCardInstruction } from '../instructions/cards.js';
 import { GainManaInstruction, ConsumeManaInstruction } from '../instructions/resources.js';
@@ -269,8 +269,8 @@ explosiveArtCard({ id: 'explosiveArtA', tier: 'A' });
 // **次级（附级）群伤**（基础 3/4/5/5——消耗计数挂 skillRuntime，跨次累计、余数保留
 // ——与血焰同口径，奇数零头不白烧），你每 4 层燃烧令伤害 +1（S 每 3 层 +1）。
 // 次级 = 不吃攻击加成、不触发任何响应（炎魔附燃/控火灼/伤残/格挡都不连锁）——旋风是消耗的
-// 回声，不是攻击；与爆裂术同亮时同一笔消耗吃双份回报（蓄能 + 即时群伤）仍成立，
-// 但不再与炎魔互喂滚雪球。即时+可叠加是溢价，每点数值压在爆裂 deferred 系数之下。
+// 回声，不是攻击；与爆裂术同亮时同一笔消耗吃双份回报（蓄能 + 即时群伤）仍成立。
+// 即时+可叠加是溢价，每点数值压在爆裂 deferred 系数之下。
 function fireWhirlCard({ id, name = '火焰旋风', tier, dmg, burnPer = 4, promotesTo = null }) {
   const dmgOf = (sctx) => dmg + Math.floor(sctx.player.getEffectStacks('burn') / burnPer);
   registerSkill({
@@ -456,7 +456,7 @@ reliefValveCard({ id: 'reliefValveA', tier: 'A', base: 7, perMana: 5 });
 // ====================================================================
 
 // 凝焰工厂。X = 打出时点的全部现有魏启——**走费用系统**（cost.mana = 'X'，卡面只出
-// X 徽章，文本不再解释）；实付量由费用指令记在 runtime.xCost 上供效果读取。
+// X 徽章，文本不解释）；实付量由费用指令记在 runtime.xCost 上供效果读取。
 // 燃烧施加给**目标敌人**。X=0 时只给纳气与平底。
 // 纳气全档统一 2；焰涌 C/B/A = 2X+1/2X+3/2X+5；S 档焰凝 = 3X+5。
 function condenseFlameCard({ id, name, tier, naqi, burnPerX, burnFlat = 0, promotesTo = null }) {
@@ -929,7 +929,7 @@ registerSkill({
 
 // 烟花秀 A / 过大年 S（消耗，深入）：抽出牌库中**所有**爆裂术——爆裂体系后期成长的
 // 最后拼图：多张爆裂同亮分层蓄能（每张独立池），配合沉默/自解除的收割节奏全部握在手里。
-// 「抽出」术语首个用例（定向检索：牌库没有则无事发生，不白给不空转）；满手按 §7.3 降级入
+// 「抽出」= 定向检索：牌库没有则无事发生，不白给不空转；满手按 §7.3 降级入
 // 牌库（MoveCardInstruction 自带）。Unbound 镜像同属 burst 系列，万一经降级落过
 // 牌库也一并抽出（无差别待遇）。过大年（S）追加回复 5 魏启
 // ——检索完顺手把点亮这批爆裂的首笔燃料备齐。S 不可经升阶获得（烟花秀不设 promotesTo）。
@@ -943,7 +943,7 @@ function fireworkShowCard({ id, name, tier, manaBack = 0 }) {
     use(sctx) {
       // 提交不即执行（子节点在收尾后跑），快照仅为防御性写法。
       for (const c of [...sctx.battleState.zones.deck]) {
-        if (getSkillDefinition(c.defId)?.series === 'burst') {
+        if (getSkillDefinition(c.defId).series === 'burst') {
           sctx.kernel.submitInstruction(new MoveCardInstruction({ uniqueID: c.uniqueID, toZone: 'hand' }));
         }
       }
@@ -953,7 +953,7 @@ function fireworkShowCard({ id, name, tier, manaBack = 0 }) {
     describe: () => `/named{抽出}所有爆裂术${manaBack ? `，回复${manaBack}魏启` : ''}`,
     battleDescribe: (sctx) => {
       const n = sctx.battleState.zones.deck
-        .filter(c => getSkillDefinition(c.defId)?.series === 'burst').length;
+        .filter(c => getSkillDefinition(c.defId).series === 'burst').length;
       return `/named{抽出}所有爆裂术（牌库${n}张）${manaBack ? `，回复${manaBack}魏启` : ''}`;
     },
   });
@@ -1104,7 +1104,7 @@ function fireAffinityCard({ id, tier, promotesTo }) {
         phase: 'pre',
         filter: (instr) => {
           const card = cardConsumingMana(instr);
-          return card != null && getSkillDefinitionSafe(card.defId) === 'fire';
+          return card != null && getSkillDefinition(card.defId).type === 'fire';
         },
         react: (instr) => {
           instr.setPayload('amount', Math.max(0, instr.payload.amount - 1));
@@ -1142,7 +1142,3 @@ giantFireballCard({ id: 'giantFireballB', name: '巨火球术', tier: 'B', damag
 giantFireballCard({ id: 'giantFireballA', name: '巨火球术', tier: 'A', damage: 42, promotesTo: 'giantFireballS' });
 giantFireballCard({ id: 'giantFireballS', name: '天明火球', tier: 'S', damage: 76 });
 
-// type 读取（定义缺失防御：非注册卡不参与减免）
-function getSkillDefinitionSafe(defId) {
-  try { return getSkillDefinition(defId).type; } catch { return null; }
-}

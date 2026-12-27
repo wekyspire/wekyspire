@@ -12,18 +12,18 @@
 //
 // 烈度口径（damageSeverity）：生命值伤害全值 + 护盾吸收 ×0.2——护盾受击严重度低
 // ，震荡/渐晕强度都吃同一口径，演出与结算同源不漂移。
-// node 无 document 时渐晕退化为纯色面（不烘贴图），状态机照常可单测。
 
 import * as THREE from 'three';
 import { WORLD_HEIGHT, UI_CAMERA_LOOK_AT_Y } from '../StageManager.js';
+import { releaseGpuResource } from '../gpuResources.js';
 
 // ---- 烈度 → 演出参数映射（世界高度 100 基准） ----
 // 饱和曲线（MIN + (MAX-MIN) × min(1, 烈度/SAT)）：小伤害大幅减弱（1 点直伤只是
-// 桌面轻磕），重击仍冲到顶——线性「基础值+斜率」会让轻击也震得像重击（反馈）
+// 桌面轻磕），重击仍冲到顶——线性「基础值+斜率」会让轻击也震得像重击
 const SHIELD_SEVERITY_FACTOR = 0.2;  // 护盾吸收的烈度折算系数
 const SHAKE_SAT_SEVERITY = 26;       // 烈度饱和点：达到此值幅度/时长封顶
 const SHAKE_AMP_MIN = 0.14;          // 最小幅度（世界单位）：轻击几乎只是微颤
-const SHAKE_AMP_MAX = 4.2;           // 上限 ≈ 屏高 4%：重击到顶也不再晕屏
+const SHAKE_AMP_MAX = 4.2;           // 上限 ≈ 屏高 4%
 const SHAKE_DUR_MIN = 0.14;          // 最小时长（秒）
 const SHAKE_DUR_MAX = 0.8;
 const SHAKE_FREQ_X = 34;             // 双轴抖动角频率（rad/s，互质防同步拍频）
@@ -72,13 +72,12 @@ function heartbeatWave(phase) {
 export class ScreenShake {
   /**
    * @param {{ director: import('../fx/camera.js').CameraDirector, offsetId?: string }} options
-   * 所有权口径（09-23 改）：**震荡不拥有相机**。它是相机导演的一路「叠加偏移通道」，
+   * 所有权口径：**震荡不拥有相机**。它是相机导演的一路「叠加偏移通道」，
    * 每帧只把偏移登记给导演，由导演在渲染前与运镜/其它通道合成后落笔（世界相机 +
    * UI 正交相机按增量同步位移 = 真·全屏震）。
-   * 旧写法是「启动时锁一份基位 + 每帧硬写 base+offset + 结束时 copy(base)」，那句
-   * 「战斗期间世界相机只被本类移动」的前提早就没了（导演 flyTo 运镜、Boss 常驻微运动
-   * 都是写入者）：推镜途中来一记震荡，画面被钉在起跳位、震荡结束再把相机硬拷回那份
-   * 过期基位 = pyro 转段起点那一下肉眼可感的跳跃（pyro-cam-who.mjs 量得）。
+   * 世界相机不止一个写入者（导演 flyTo 运镜、Boss 常驻微运动都在写）：震荡若自持一份
+   * 基位硬写相机，运镜途中画面会被钉在起跳位，震荡结束再把相机拷回那份过期基位时
+   * 会跳一下。
    */
   constructor({ director, offsetId = 'shake' } = {}) {
     this._dir = director;
@@ -174,18 +173,15 @@ export class DamageVignette {
       new THREE.PlaneGeometry(W, H),
       new THREE.MeshBasicMaterial({
         transparent: true, opacity: 0, depthTest: false, depthWrite: false,
-        color: 0x1a0206, // node 退化底色（无贴图时的暗红近黑）
       }),
     );
     this.object.name = 'damageVignette';
     this.object.position.set(0, UI_CAMERA_LOOK_AT_Y, 490);
     this.object.renderOrder = 1000;
     this.object.visible = false;
-    if (typeof document !== 'undefined') {
-      this.object.material.map = bakeVignetteTexture();
-      this.object.material.color.set(0xffffff);
-      this.object.material.needsUpdate = true;
-    }
+    this.object.material.map = bakeVignetteTexture();
+    this.object.material.color.set(0xffffff);
+    this.object.material.needsUpdate = true;
   }
 
   /** 触发一次渐晕脉冲（友军受击）。strength = damageSeverity 口径的烈度值。 */
@@ -227,9 +223,9 @@ export class DamageVignette {
   }
 
   dispose() {
-    this.object.geometry.dispose();
-    this.object.material.map?.dispose?.();
-    this.object.material.dispose();
+    releaseGpuResource(this.object.geometry);
+    releaseGpuResource(this.object.material.map);
+    releaseGpuResource(this.object.material);
   }
 }
 

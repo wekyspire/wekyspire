@@ -4,7 +4,6 @@
 // 资产侧 behaviors 字段只允许实例化模板（逻辑在 kit，参数在道具），composeRoom 把带
 // behaviors 的道具排除出静态合批、登记进 notifiables；舞台经 cast（prop: 前缀）+
 // fx/notify.js 单向分发。respond 一律 fire-and-forget（自己起补间/物理），不进节拍。
-// 规划余量：B.idleSway / B.lightExtinguish / B.torchFlicker。
 import gsap from 'gsap';
 import * as THREE from 'three';
 import { impactAt, physProfile, shatter } from '../../fx/phys/propPhysics.js';

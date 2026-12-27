@@ -1,5 +1,4 @@
-// 月光浮尘云（STAGE_DESIGN §2'）——WebGPU 迁移 TSL 版（原裸 GLSL
-// shader 逐式平移，范式见 fx/unitBodyFx.js 头注）：常驻噪音浮尘体积——
+// 月光浮尘云（STAGE_DESIGN §2；着色范式见 fx/unitBodyFx.js 头注）：常驻噪音浮尘体积——
 // 不是 spawn/死亡型粒子，而是一片常驻尘埃场，全 GPU 驱动：
 //   顶点：值噪声三轴漂移（无纹理、无 simplex 依赖，手搓 hash 值噪声）
 //         + 逐粒速度差的缓慢下落（盒内回绕）；
@@ -11,7 +10,7 @@
 // 底色，兼作全场环境浮尘（暗部空气感）。
 //
 // 两段人口：
-//   · 环境尘：均匀填满房间体积，垂直下落 + 盒内回绕（旧逻辑不变）；
+//   · 环境尘：均匀填满房间体积，垂直下落 + 盒内回绕；
 //   · 光柱尘：**贴光轴循环**——仍按竖直落差下落（视觉仍是尘埃缓降），但水平位随
 //     降高跟踪斜光轴（W = dir/|dir.y| 每单位降高的水平推进），截面内慢速公转，
 //     落到底回绕回窗顶。不能只做出生点偏置后垂直坠落——斜柱的水平
@@ -19,15 +18,12 @@
 //     内集体漏光、之后每周期只有个位数百分比在柱内（「有的光柱扎堆、有的全空」）。
 //     贴轴循环让光柱密度恒定，真值裁切只发生在截面边缘（wander 溢出）。
 //
-// ⚠ 点精灵的 WebGPU 落地形态（与旧 GLSL 的结构性差异，记录在案）：
-//   WebGPU 的 point-list 拓扑恒为 1 像素、没有 gl_PointSize——r185 官方口径：
-//   PointsNodeMaterial 配 THREE.Points 时 sizeNode 无效。官方替代式 = 单个
-//   THREE.Sprite 载 InstancedBufferGeometry + PointsNodeMaterial.sizeNode：
-//   setupVertexSprite 以「sizeNode × DPR × (画布高/2) ÷ 视深」重演旧
-//   gl_PointSize = size × uScale ÷ max(1,-mv.z) 公式（1080p/DPR1 时与旧
-//   uScale=540 定值逐字节等价，且不再锁死 1080p 假设），角点偏移在 NDC 侧
-//   补偿透视除法；片元 uv() 即旧 gl_PointCoord。故 `points` 键承载的是
-//   Sprite（调用点只 add / 置 visible / 透传 update，对象类型无感）。
+// ⚠ 点精灵的 WebGPU 落地形态：WebGPU 的 point-list 拓扑恒为 1 像素、没有 gl_PointSize
+//   ——r185 官方口径：PointsNodeMaterial 配 THREE.Points 时 sizeNode 无效。官方替代式 =
+//   单个 THREE.Sprite 载 InstancedBufferGeometry + PointsNodeMaterial.sizeNode：
+//   setupVertexSprite 以「sizeNode × DPR × (画布高/2) ÷ 视深」算像素径（不锁死 1080p
+//   假设），角点偏移在 NDC 侧补偿透视除法；片元 uv() 即点精灵面内坐标。故 `points` 键
+//   承载的是 Sprite（调用点只 add / 置 visible / 透传 update，对象类型无感）。
 //
 // CPU 侧每帧只推进 uTime + 同步 shadow uniform，零属性回写。
 // node 单测可建（无 document 依赖；shadow map 缺席时 points 不渲染，不报错）。
@@ -44,14 +40,14 @@ import {
 const VOL_MIN = new THREE.Vector3(-88, -28, -78);
 const VOL_MAX = new THREE.Vector3(85, 48, 38);
 
-// 3D 格 hash（vec3 → 0..1），与 GLSL hash13 逐式一致
+// 3D 格 hash（vec3 → 0..1）
 const hash13 = Fn(([p]) => {
   const q = fract(p.mul(0.1031)).toVar();
   q.addAssign(dot(q, q.zyx.add(31.32)));
   return fract(q.x.add(q.y).mul(q.z));
 });
 
-// 平滑值噪声（三线性插值），与 GLSL vnoise 逐式一致
+// 平滑值噪声（三线性插值）
 const vnoise3 = Fn(([p]) => {
   const i = floor(p);
   const f = fract(p);
@@ -68,9 +64,9 @@ const vnoise3 = Fn(([p]) => {
     u.z);
 });
 
-// GLSL 语义 mod（x - y*floor(x/y)，y>0 时结果恒非负）。⚠ TSL 的 mod 在 WGSL
+// 非负取模（x - y*floor(x/y)，y>0 时结果恒非负）。⚠ TSL 的 mod 在 WGSL
 // 侧生成原生 `%`（取余，符号随被除数）——回绕量随时间为负会把粒子甩出盒外，
-// 必须用本 Fn 还原 GLSL 行为。
+// 必须用本 Fn。
 const modPos = Fn(([x, y]) => x.sub(y.mul(floor(x.div(y)))));
 
 /**
@@ -89,8 +85,8 @@ export function buildMoonDust({ count = 1500, beamRatio = 0.4, beams = [] } = {}
   const seeds = new Float32Array(count);
   // 光柱人口的逐粒参数。⚠ 顶点缓冲数上限 8（WebGPU 管线验证）：position/uv/aOrigin/
   // aSeed 已占 4，beam 数据只许再开 2 个属性——截面基 U/V 与两个随机相位全部
-  // shader 侧派生（U=normalize(−wz,0,wx)=normalize(cross(dir,up))、V=cross(dir,U)，
-  // 与 JS 侧烘焙逐式同值；y0Frac/ang0 由 aSeed 取 fract 派生，fall 已有同款先例）。
+  // shader 侧派生（U=normalize(−wz,0,wx)=normalize(cross(dir,up))、V=cross(dir,U)；
+  // y0Frac/ang0 由 aSeed 取 fract 派生，fall 已有同款先例）。
   const beamTop = new Float32Array(count * 3);      // 光柱顶点（窗心）
   const beamB = new Float32Array(count * 4);        // (wx, wz, height, r；环境人口 height=-1)
   const spanX = VOL_MAX.x - VOL_MIN.x;
@@ -133,13 +129,13 @@ export function buildMoonDust({ count = 1500, beamRatio = 0.4, beams = [] } = {}
   geometry.setAttribute('aBeamB', new THREE.InstancedBufferAttribute(beamB, 4));
   geometry.instanceCount = count;
 
-  // ---- uniforms：TSL uniform() 节点（`.value` 推值口径不变）----
+  // ---- uniforms：TSL uniform() 节点（经 `.value` 推值）----
   const uTime = uniform(0);
   const uSize = uniform(0.63);   // 点径基准（世界单位）
   const uVolMin = uniform(VOL_MIN);
   const uVolSpan = uniform(VOL_MAX.clone().sub(VOL_MIN));
   const uShadowMatrix = uniform(new THREE.Matrix4()); // light.shadow.matrix（世界 → shadow UV/深度 [0,1]）
-  // 单颗亮度：粒子缩小 40%（uSize 1.05→0.63，面积 ~36%）后抬亮补偿可读性
+  // 单颗亮度：粒子点径很小，亮度抬亮补偿可读性
   const uLit = uniform(new THREE.Color(0xcfe0ff).multiplyScalar(2.2));  // 被月光照亮：亮冷蓝
   const uDark = uniform(new THREE.Color(0x16203c).multiplyScalar(0.5)); // 阴影区：极暗（加色混合下近不可见）
   const uBias = uniform(0.002);
@@ -150,10 +146,10 @@ export function buildMoonDust({ count = 1500, beamRatio = 0.4, beams = [] } = {}
   const aBeamTop = instancedBufferAttribute(geometry.attributes.aBeamTop, 'vec3');
   const aBeamB = instancedBufferAttribute(geometry.attributes.aBeamB, 'vec4');
 
-  // 缓慢下落（逐粒速度差）+ 盒内回绕（GLSL 语义 mod，见 modPos 注）
+  // 缓慢下落（逐粒速度差）+ 盒内回绕（非负取模，见 modPos 注）
   const fall = float(0.35).add(fract(aSeed.mul(17.31)).mul(0.75));
   // 光柱路径：竖直落差 dY（贴轴）+ 截面慢公转（角速 0.13 rad/s，全周转 ~48s）。
-  // 截面基从 (wx,wz) 重导（与 JS 侧旧烘焙逐式同值）：dir = normalize(wx,-1,wz)，
+  // 截面基从 (wx,wz) 重导：dir = normalize(wx,-1,wz)，
   // U = normalize(cross(dir,up)) = normalize(-wz,0,wx)，V = cross(dir,U)。
   const height = aBeamB.z;
   const isBeam = height.greaterThan(0.0);
@@ -182,18 +178,17 @@ export function buildMoonDust({ count = 1500, beamRatio = 0.4, beams = [] } = {}
     vnoise3(np.add(31.4).add(uTime.mul(0.09))),
     vnoise3(np.add(57.8).add(uTime.mul(0.13)))
   ).mul(2.0).sub(1.0);
-  // 局部位（positionNode 语义 = 局部，经 modelViewMatrix 出视空间；宿主组仅平移，
-  // 与旧 GLSL 的 modelMatrix × world 同构）
+  // 局部位（positionNode 语义 = 局部，经 modelViewMatrix 出视空间；宿主组仅平移）
   const drift = base.add(wander.mul(3.2));
 
-  // vWorld / vTwinkle 走 varying（粒子中心的量，四角共享同一值 = 旧点精灵 varying 语义）
+  // vWorld / vTwinkle 走 varying（粒子中心的量，四角共享同一值）
   const vWorld = varying(modelWorldMatrix.mul(vec4(drift, 1.0)).xyz, 'vWorld');
   const vTwinkle = varying(
     float(0.65).add(vnoise3(vec3(aSeed.mul(47.3)).add(uTime.mul(0.6))).mul(0.4)),
     'vTwinkle');
 
   // shadow 深度纹理：硬件比较采样（r185 shadow 管线给 depthTexture 配
-  // LessEqualCompare 比较采样器——与 GLSL sampler2DShadow 同物）。起跑时用
+  // LessEqualCompare 比较采样器）。起跑时用
   // 1×1 占位 DepthTexture 建节点，update() 里等 shadow.map 就绪换真纹理——
   // swap 前粒子恒 invisible，占位纹理永不真正绑定。
   const placeholderDepth = new THREE.DepthTexture(1, 1);
@@ -212,13 +207,13 @@ export function buildMoonDust({ count = 1500, beamRatio = 0.4, beams = [] } = {}
   });
 
   // ---- 片元侧：圆片软边 + shadow 硬件比较采样（无控制流 = 纯表达式）----
-  // 旧 gl_PointCoord ≡ 底四边形 uv（0..1）
+  // 点精灵面内坐标 = 底四边形 uv（0..1）
   const d = length(uv().sub(0.5));
   // WGSL 正向边改写：GLSL smoothstep(0.5, 0.18, x) ≡ 1 - smoothstep(0.18, 0.5, x)
   const alpha = oneMinus(smoothstep(0.18, 0.5, d));
   const sp = uShadowMatrix.mul(vec4(vWorld, 1.0));
   const spP = sp.xyz.div(sp.w);
-  // 飞出 shadow 覆盖范围一律按"完全阴影"处理（与 volumetricMoon 同调试实录约定）——
+  // 飞出 shadow 覆盖范围一律按"完全阴影"处理（与 volumetricMoon 同约定）——
   // 界内/界外用 select（两侧无条件求值，textureSampleCompare 不进非一致控制流）
   const inBox = spP.x.greaterThan(0.001).and(spP.x.lessThan(0.999))
     .and(spP.y.greaterThan(0.001)).and(spP.y.lessThan(0.999))
@@ -250,7 +245,7 @@ export function buildMoonDust({ count = 1500, beamRatio = 0.4, beams = [] } = {}
     }
   }
 
-  // 旧返回形状保留（uScale 已被 PointsNodeMaterial 内建衰减接管，存位不再进 shader）
+  // uScale 只是存位：像素径已由 PointsNodeMaterial 内建衰减接管，它不进 shader
   const uniforms = {
     uTime, uSize, uScale: uniform(540), uVolMin, uVolSpan,
     uShadow: shadowSample, uShadowMatrix, uLit, uDark, uBias,

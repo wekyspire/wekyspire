@@ -1,5 +1,5 @@
 // 瑞米多状态立牌批量生成（ComfyUI · Qwen Image 2.1 · img2img）：
-// 参考图 art_src/角色/瑞米正面.png 锁角色一致性，姿势后缀驱动形态变化；
+// 参考图 art_src/原画角色概念/瑞米正面.png 锁角色一致性，姿势后缀驱动形态变化；
 // 产物 art_src/remi_poses/<pose>/cand_<i>_<seed>.png（1024×1024 纯黑底，
 // 部署时亮度抠透 + 裁内容框 → src/assets/stage/remi_pose_<pose>.webp）。
 // 用法：node tools/genRemiPoses.mjs [--only=pose1,pose2] [--count=N]
@@ -11,10 +11,10 @@ const OUT_DIR = path.resolve('art_src/remi_poses');
 const REF = path.resolve('art_src/角色/瑞米正面.png');
 const ONLY = (process.argv.find(a => a.startsWith('--only=')) || '').split('=')[1]?.split(',') || null;
 const COUNT = Number((process.argv.find(a => a.startsWith('--count=')) || '').split('=')[1]) || 3;
-const DENOISE = 0.74; // 身份/画风全靠参考图；降到 0.74 加强参考约束（0.78 物种对了但画风漂）
+const DENOISE = 0.74; // 身份/画风全靠参考图；0.74 加强参考约束（0.78 时物种对了但画风漂）
 
 // 姿势表：id → 姿势后缀（前缀统一锁「同一只奶白绒毛圆家伙」+ 黑底全身）
-// 身份与画风**全部交给参考图**（用户 2026-09-25 定：prompt 不指定风格——文字风格词
+// 身份与画风**全部交给参考图**（prompt 不指定风格——文字风格词
 // 会与参考图打架，一致性烂掉的根因之一；微观解剖清单同样会引来缝合怪）。文字只管：
 // 「就是参考图这只 + 新姿势 + 黑底」。
 const PREFIX = 'the exact same small creature from the reference image, identical appearance, identical colors, identical proportions, identical art style as the reference, full body, single character, ';

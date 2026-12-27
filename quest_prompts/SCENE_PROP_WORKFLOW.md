@@ -50,8 +50,7 @@ src/stage/scenes/
 
 ### 2.2 材质（materials.js）
 
-- 现状锚点：dungeon3D 每部件一个 MeshStandardMaterial（flatShading）。kit 收敛为
-  **按表面属性分族的共享材质**（stone/wood/metal/glass/cloth，roughness 与 metalness 分档），
+- kit 的材质是**按表面属性分族的共享材质**（stone/wood/metal/glass/cloth，roughness 与 metalness 分档），
   颜色画进**顶点色**（`vertexColors: true`）——同族道具合并后一个 draw call。
 - 顶点色写入是图元层的职责（primitives 统一烘焙），资产代码不直接摸 material。
 

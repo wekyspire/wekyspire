@@ -6,6 +6,7 @@
 // atan/length）；depthTest 开着插进敌阵被立牌切割——「场景里的物件」而非贴屏面片。
 // 运动全在 shader 的单一 uSweep 标量（0→2：[0,1] reveal、[1,2] erase），几何静态。
 // TSL 纪律：颜色烘常量 vec3、项式平铺 add、smoothstep 正向（反边一律 oneMinus 包裹）。
+import { releaseGpuResource } from '../../gpuResources.js';
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import { Fn, uniform, uv, float, vec3, vec4, clamp, smoothstep, oneMinus, sin } from 'three/tsl';
@@ -44,7 +45,7 @@ export function buildMoonMesh({
   spanW = 56, color = [0.45, 0.60, 1.0], hot = [3.6, 3.9, 4.8], name = 'spellFx:moonArc',
 } = {}) {
   // R 由弦宽反推：x 两端 = 弧心 ± spanW/2（spanW 是弦全宽口径——x 探出由调用方
-  // 锚定战场，杜绝穿墙）；纵深随 θ=2.2 自带 R×0.55 的弧深
+  // 锚定战场，杜绝穿墙）；纵深随 θ=1.8 自带 R×0.38 的弧深
   const R = (spanW / 2) / Math.sin(ARC_LEN / 2);
   const geo = moonArcGeometry(R * 0.62, R);
   geo.computeBoundingSphere();   // 手烘几何必须显式算球（视锥剔除/透明排序都读它）
@@ -93,8 +94,8 @@ export function buildMoonMesh({
     if (released) return;
     released = true;
     mesh.parent?.remove(mesh);
-    geo.dispose();
-    mat.dispose();
+    releaseGpuResource(geo);
+    releaseGpuResource(mat);
   };
   return { mesh, uSweep, release };
 }

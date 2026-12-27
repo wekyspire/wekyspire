@@ -3,8 +3,8 @@
 //   · 常驻：机体微微抖动（"活着"）+ 彩灯缓慢呼吸
 //   · hover：机体轻微上浮放大 + 彩灯提亮（由交互层调用 setHover）
 //   · 拉杆：拉杆快速拉下 → 缓慢弹起（弹性回位）；三点亮起同步起转
-//   · 转轮：**四段时序，全程 C1 连续**（"转久一点、减速曲线细一点、
-//     锁定前要有卡入位的回滚/滑入"）：
+//   · 转轮：**四段时序，全程 C1 连续**（转得久、减速曲线细、
+//     锁定前有卡入位的回滚/滑入）：
 //       ① 起转加速 → ② 长匀速（中间轮最久） → ③ 指数减速（尾段"将停未停"地缓缓蹭过去，
 //       即真机那种"自然停下会卡在两格之间"的悬念） → ④ **卡入位**：阻尼弹簧把已经冲过
 //       槽位 OVERSHOOT 的鼓拉回来，带一点回滚+过冲，读作机械卡销咬合。
@@ -14,6 +14,7 @@
 //     并让机体抖动幅度随档位提升。
 // 纯 Stage 层：不读 Core、不读 Bridge；输入只有「拉杆时给定的结果」（调用方从 Core 拿）。
 
+import { releaseGpuResource } from '../../gpuResources.js';
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import { Fn, uniform, uv, vec2, vec3, oneMinus, smoothstep, mix, sin } from 'three/tsl';
@@ -29,10 +30,10 @@ const TMP_M4 = new THREE.Matrix4();
 const TMP_V3 = new THREE.Vector3();
 
 // ---- 粉碎口「口内炉火」（可粉碎时口的闪烁要明显得多）----
-// 喉腔（box，有 uv）换 node 材质：进度满 = 口里一炉压着的火在喘——双频呼吸（主频
+// 喉腔（box，有 uv）是 node 材质：进度满 = 口里一炉压着的火在喘——双频呼吸（主频
 // 慢喘 + 高频细颤）+ 热区随呼吸涨缩，橙金 HDR 峰值推过 bloom 阈值起晕；hover = 整口
 // 提亮 + 口缘金描边（非 ready 时也亮描边 = 「这口是活的」弱提示）；粉碎瞬间 = 冲白红。
-// 纪律：色全烘常量字面量（管线缓存坑）；smoothstep 一律正向（反边形式曾把碳化盖反）；
+// 纪律：色全烘常量字面量（管线缓存坑）；smoothstep 一律正向（写成反边会把碳化盖反过来）；
 // Fn 参数 4 支标量 uniform，rig 每帧推值。
 const mawGlow = Fn(([uTime, uReady, uHover, uFlash]) => {
   const flick = sin(uTime.mul(4.6)).mul(0.5).add(0.5)                  // 主呼吸 0..1
@@ -61,7 +62,7 @@ const mawHalo = Fn(([uTime, uReady, uHover, uFlash]) => {
   return warm.mul(k).add(uFlash.mul(fall).mul(vec3(2.4, 0.5, 0.25)));
 });
 
-// 档位 → 灯效/抖动强度（细节是可调参数：先给一版手感，视觉门里再调）
+// 档位 → 灯效/抖动强度（细节是可调参数）
 const TIER_FX = {
   none: { chase: 0, flash: 0, shake: 0.0, seconds: 0.5, dim: 0.45 },
   minor: { chase: 9, flash: 0.35, shake: 0.05, seconds: 1.6, dim: 0.0 },
@@ -81,7 +82,7 @@ const OMEGA = 15;            // 卡入位弹簧角频率
 const CRUISE_T = [0.7, 1.3, 1.0];
 
 /**
- * 让轮盘停在某个图案面 —— **推导（别再凭感觉改）**：
+ * 让轮盘停在某个图案面 —— **推导（不要凭感觉改）**：
  * 鼓面按角度分带：图案 k 占 `[k/N,(k+1)/N)` 扇区（`props/slotMachine.js` 的
  * `p(a) = (sin a·r, y, cos a·r)`），故带心 `a_k = (k+0.5)/N·2π`。
  * 以绕 X 旋转 θ 时，处于角度 a 的面移到 `a − θ`；要让带心朝正前（角度 0）需
@@ -139,7 +140,7 @@ export function createSlotMachineRig({ object, parts, seed = 'slot' }) {
   const reels = parts?.reels ?? [];
   const cellFrame = parts?.cellFrame ?? null;   // 窗口分格框（恶魔选择辉光宿主）
   // 彩灯/锁定指示灯 = InstancedMesh（{ mesh, tints }）：颜色走 instanceColor，rig 逐帧 setColorAt
-  // （资产侧不再逐灯建网格/材质，见 props/slotMachine.js 的预算回本注释）。
+  // （资产侧只出 InstancedMesh，见 props/slotMachine.js 的预算回本注释）。
   const bulbRing = parts?.bulbs ?? null;
   const lampRing = parts?.reelLamps ?? null;
   const needle = parts?.needle ?? null;
@@ -206,9 +207,9 @@ export function createSlotMachineRig({ object, parts, seed = 'slot' }) {
 
   // ---- 粉碎口 + 摇杆次数计数器----
   // 资产只出几何与可点热区（userData.pickId），逐帧驱动与烘焙全在 rig：
-  //   · 计数器面板 = 一张自绘 canvas（七格刻度 + 数字滚动），材质由 rig 建
+  //   · 计数器面板 = 一张自绘 canvas（两张翻牌：当前值 / 上限），材质由 rig 建
   //   · 投料口暗腔 = 可点热区（粉碎时闪红）；金牙 = 咬合缩放 + 进度满时发亮
-  //   · 金币迸出 = rig 自建的 InstancedMesh（不进资产预算，见 SCENE_PROP_WORKFLOW §预算）
+  //   · 金币迸出 = rig 自建的 InstancedMesh（不进资产预算，见 SCENE_PROP_WORKFLOW §2.x 的预算例外）
   const counter = crusher?.counter ?? null;
   const throat = crusher?.throat ?? null;
   const jaw = crusher?.jaw ?? null;
@@ -231,7 +232,7 @@ export function createSlotMachineRig({ object, parts, seed = 'slot' }) {
     throat.material = mawMat;
   }
   // 粉碎口拾取代理 + 「口外光晕」宿主：面板罩住整个投料口、凸出机身最前沿——金牙锯齿
-  // 稀疏、暗腔凹陷，直接拾取会被机身热区按角度截胡（同恶魔词条转轮代理的思路）。
+  // 稀疏、暗腔凹陷，直接拾取会被机身热区按角度截胡。
   // 面片本身就是光晕（mawHalo additive 暖光）：全景机位下口的投影只有十来个像素，
   // 口内炉火再旺也读不出——光晕把「这口在烧/可以点」的信号放大到房间尺度。
   // visible=true（Picker 会滤掉 invisible 对象）；未就绪未悬停时输出纯黑 = 视觉隐身。
@@ -253,9 +254,8 @@ export function createSlotMachineRig({ object, parts, seed = 'slot' }) {
     throat.parent.add(mawProxy);
   }
 
-  /** 计数器面板 = **翻牌（split-flap）显示**（"要做成翻牌显示，
-   *  不是能量条"）：两张卡（当前值 / 上限），每张分上下两片叶子 + 中缝；数字变化时上半片
-   *  像真翻牌一样折叠落下（见 drawFlap 的两段时序）。刻度点阵那种"能量条"读法已删。 */
+  /** 计数器面板 = **翻牌（split-flap）显示**，不做能量条：两张卡（当前值 / 上限），每张分上下两片叶子 + 中缝；数字变化时上半片
+   *  像真翻牌一样折叠落下（见 drawFlap 的两段时序）。 */
   function drawFlap(ctx, bx, by, w, h, digit, { dim = false, ready = false, from = digit, flip = 1 } = {}) {
     const mid = by + h / 2;
     const face = (top) => {
@@ -450,7 +450,7 @@ export function createSlotMachineRig({ object, parts, seed = 'slot' }) {
     win: null,           // { tier, t, fx }
     shake: 0,            // 剩余抖动时间
     shakeAmp: 0,
-    devour: null,        // { value, target, every, ready }：计数器（value 连续量 → 数字滚动）
+    devour: null,        // { shown, from, target, every, ready, flip, flipping }：计数器翻牌状态
     crushFx: null,       // { t, seconds, flash }：粉碎演出
     mawHover: 0,         // 粉碎口 hover 高亮权重（0..1，向 mawHoverTarget 收敛）
     mawHoverTarget: 0,
@@ -461,7 +461,7 @@ export function createSlotMachineRig({ object, parts, seed = 'slot' }) {
   // ---- 彩灯：常态呼吸 + 灯效（InstancedMesh + instanceColor，逐实例写色）----
   // **逐颗底色**来自资产登记的 tints[]（一圈彩灯颜色不同才有"赌具"味），缺省暖金。
   // "亮起"用**乘算提亮**保住色相（详见下方 brighten 注释）——近白（flameCore）或朝白插值
-  // 都会把整圈彩灯糊成白色（报障"彩灯亮起的时候都一律显示为白色"）。
+  // 都会把整圈彩灯糊成白色。
   const bulbTints = bulbRing?.tints ?? [];
   const lampTints = lampRing?.tints ?? [];
   const bulbMesh = bulbRing?.mesh ?? null;
@@ -492,7 +492,7 @@ export function createSlotMachineRig({ object, parts, seed = 'slot' }) {
     }
     if (bulbMesh.instanceColor) bulbMesh.instanceColor.needsUpdate = true;
     // ---- 三颗锁定指示灯：**转轮没停就灭、停稳就亮**----
-    // 中奖时随灯效闪（用各灯自己的底色，不再糊白）。
+    // 中奖时随灯效闪（用各灯自己的底色，不糊白）。
     for (let i = 0; i < lampTints.length; i++) {
       const locked = st.spin ? !!st.spin.locked[i] : true;   // 待机 = 已在槽位上 = 亮
       if (st.win) {
@@ -578,7 +578,7 @@ export function createSlotMachineRig({ object, parts, seed = 'slot' }) {
     if (st.choiceGlow < 0.005) {
       if (frameGlowMat) {
         cellFrame.material = frameBaseMat;
-        frameGlowMat.dispose();
+        releaseGpuResource(frameGlowMat);
         frameGlowMat = null;
         frameBaseMat = null;
       }
@@ -647,7 +647,7 @@ export function createSlotMachineRig({ object, parts, seed = 'slot' }) {
     applyArtPanels();   // 画牌贴图：图刚解码完的那一帧贴上（之后就空转）
     applyReelArt();     // 轮盘图案同理
     // 追光（相机怼脸）时抑制抖动：屏幕上的位移在近景会被放大得"晃得厉害"，
-    // 此时机器只该有极轻微的呼吸感（再缩一倍 → calm ≈ 0.16）。
+    // 此时机器只该有极轻微的呼吸感（calm ≈ 0.16）。
     st.focus += (st.focusTarget - st.focus) * Math.min(1, dt * 5);
     const calm = 1 - 0.84 * st.focus;
 
@@ -761,7 +761,6 @@ export function createSlotMachineRig({ object, parts, seed = 'slot' }) {
     }
 
     // ---- 摇杆次数计数器：目标值变化后推一次翻牌动画（两片叶子折下/落下）----
-    // 状态推进不依赖 canvas（headless 也走），只有重绘才需要计数器贴图
     if (st.devour?.flipping) {
       const d = st.devour;
       d.flip = Math.min(1, d.flip + dt / FLAP_DUR);
@@ -836,8 +835,7 @@ export function createSlotMachineRig({ object, parts, seed = 'slot' }) {
     setDevour,
     devourReady,
     crush,
-    /** 可点热区（宿主射线拾取用）：投料口暗腔 + 计数器面板。 */
-    /** 粉碎入口热区 = 投料口拾取代理（罩住喉腔+金牙；——计数器翻牌
+    /** 粉碎入口热区 = 投料口拾取代理（罩住喉腔+金牙；计数器翻牌
      *  只是显示件，混进热区会让玩家「点到 7 上也进了粉碎」）。 */
     crusherTargets: () => [mawProxy ?? throat].filter(Boolean),
     /** 三根转轮鼓（恶魔 roll 选择用：**转出来的那一面就是诅咒本身**，悬停/点击都在盘上）。 */

@@ -2,11 +2,10 @@
 // 对话就压在图上面（见 CutsceneOverlay 的 `.has-bg`）。
 //
 // 真素材放 `src/assets/images/events/<事件 art key>.{png,jpg,webp}`——构建期经 glob 自动入册，
-// **命中即顶替占位图**（换素材不用改代码）。眼下两个事件还没有美术 → 用**程序化占位图**：
+// **命中即顶替占位图**（换素材不用改代码）。没有素材的事件用**程序化占位图**：
 // 一张符合游戏基调（暗底 + 一点主题色光晕 + 废墟剪影）的 SVG data URI，上面写着事件名与
 // "占位美术"字样，一眼能看出该换成真图。
 import { indexArtUrls } from '../../stage/art/imageCache.js';
-import { resolveArtUrl } from '../../stage/art/artpack.js';
 
 const EVENT_ART = indexArtUrls(
   import.meta.glob('../../assets/images/events/*.{png,jpg,jpeg,webp}', { eager: true, query: '?url', import: 'default' }),
@@ -14,19 +13,9 @@ const EVENT_ART = indexArtUrls(
 
 /** 每个事件的主题色（占位图用；真素材不读这里）。 */
 const HUES = {
-  moneyBag: [40, 26],    // 暖金 → 暗棕
-  spring: [176, 205],    // 泉水的青 → 冷蓝
-  ascension: [24, 268],  // 进阶：火种橙 → 夜紫（与"灵力汇聚"的基调一致）
+  restEvent: [24, 12],   // 休息事件：火塘的暖橙 → 暗棕
 };
 const DEFAULT_HUE = [258, 232];   // 未知事件：偏紫的夜色
-
-/**
- * 事件背景图 URL：真素材优先，没有就返回程序化占位图。
- * @param {string} key 事件的 art key（= 事件 id）
- */
-export function eventArtUrl(key) {
-  return resolveArtUrl(EVENT_ART[key] ?? placeholder(key));   // 美术包换汇（占位 data: 自动透传）
-}
 
 function placeholder(key, name = '') {
   const [h1, h2] = HUES[key] ?? DEFAULT_HUE;

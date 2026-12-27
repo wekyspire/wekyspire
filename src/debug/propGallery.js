@@ -1,9 +1,11 @@
-// 道具陈列页（handoffs/SCENE_TASKS T1.4 / WORKFLOW §7 门 2）：全部已登记道具网格陈列 + id 标签
+// 道具陈列页（handoffs/SCENE_TASKS / WORKFLOW §7 门 2）：全部已登记道具网格陈列 + id 标签
 // + palette 主题切换，浏览器过目即视觉验收。纯 dev 工具，不进构建产物、不写测试。
 // 打开：npm run dev 后访问 /propGallery.html。
 
+import { releaseGpuResource } from '../stage/gpuResources.js';
 import * as THREE from 'three';
-import { WebGPURenderer } from 'three/webgpu'; // WebGPU 迁移：画廊页同迁（kit 族单例已是 Node 材质）
+import { createGalleryFrame } from './galleryFrame.js';
+import { WebGPURenderer } from 'three/webgpu';
 import { propRegistry } from '../stage/scenes/props/index.js';
 import { P, PALETTES, setTheme, getTheme, shade } from '../stage/scenes/kit/palette.js';
 import { box, plate } from '../stage/scenes/kit/primitives.js';
@@ -21,6 +23,7 @@ document.body.appendChild(canvas);
 
 const renderer = new WebGPURenderer({ canvas, antialias: true });
 await renderer.init(); // WebGPURenderer 异步初始化（TLA，es2022）
+const drawFrame = createGalleryFrame(renderer);
 renderer.setPixelRatio(window.devicePixelRatio);
 
 const scene = new THREE.Scene();
@@ -66,9 +69,9 @@ function labelSprite(text) {
 
 function disposeRoot(root) {
   root.traverse(o => {
-    o.geometry?.dispose?.();
-    if (o.material?.map) o.material.map.dispose();
-    if (o.material?.userData?.kitLegacyClone) o.material.dispose(); // 族单例禁 dispose，克隆才释放
+    if (!o.isSprite) releaseGpuResource(o.geometry);
+    if (o.material?.map) releaseGpuResource(o.material.map);
+    if (o.material?.userData?.kitLegacyClone) releaseGpuResource(o.material); // 族单例禁 dispose，克隆才释放
   });
   scene.remove(root);
 }
@@ -121,20 +124,20 @@ function buildGallery() {
   });
 
   scene.add(propRoot);
-  // 相机自动取距：按陈列盘对角线
-  const box = new THREE.Box3().setFromObject(propRoot);
-  const size = box.getSize(new THREE.Vector3());
-  // 单件近景：**对着道具包围盒中心取景** + 距离按最长边算（远景网格才用陈列盘对角线）
-  orbit.dist = ONLY
-    ? Math.max(9, Math.max(size.x, size.y, size.z) * 2.1)
-    : Math.max(46, Math.hypot(size.x, size.z) * 0.62);
+  // 相机自动取距：单件近景**对着道具包围盒中心取景** + 距离按最长边算；
+  // 全量网格对着陈列盘中心，距离按陈列盘对角线
+  const frame = new THREE.Box3().setFromObject(propRoot);
+  const size = frame.getSize(new THREE.Vector3());
   if (ONLY) {
-    orbit.target.copy(box.getCenter(new THREE.Vector3()));
+    orbit.target.copy(frame.getCenter(new THREE.Vector3()));
     orbit.dist = Math.max(7, Math.max(size.x, size.y, size.z) * 1.35);
     orbit.yaw = -0.34;    // 略偏正面（默认 -0.5 太侧，看不出正面细节）
     orbit.pitch = 0.26;
   }
-  else orbit.target.set(0, 2, 0);
+  else {
+    orbit.target.set(0, 2, 0);
+    orbit.dist = Math.max(46, Math.hypot(size.x, size.z) * 0.62);
+  }
   document.getElementById('gallery-count').textContent = ONLY
     ? `单件预览：${ONLY}`
     : `${defs.length} 件已登记 ｜ 分组排列：place 类别`;
@@ -186,5 +189,6 @@ buildGallery();
 resize();
 renderer.setAnimationLoop(() => {
   applyCamera();
-  renderer.render(scene, camera);
+  drawFrame({ scene, camera });
+  window.__ready = true;
 });

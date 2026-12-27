@@ -5,7 +5,7 @@
 //   · panelStage()/roomStage()/notify() —— runController 里这些 const/function 在本模块
 //     构造之后才初始化；箭头闭包捕获词法绑定，运行期才取值，初始化顺序安全。
 //   · actions（leaveRoom）—— 同上，领域动作由 runController 注入。
-// 模块内的 core 调用（chooseDemonDebuff/buyShopItem/answerQuestion）随函数一起搬进来。
+// 模块内的 core 调用（chooseDemonDebuff/buyShopItem/answerQuestion）见下方 import。
 
 import { getRelicDefinition } from '../core/relics/registry.js';
 import { getSkillDefinition } from '../core/skills/registry.js';
@@ -25,17 +25,16 @@ export function createRunShowcase(ctx) {
   const { run, runPresenter, dedicatedSequencer, actions } = ctx;
 
   // ---- 获得遗物特写----
-  // 遗物获取路径很多（奖励选包 / 商店货架 / 老虎机奖品 / 古尔帕斯 / 事件…），逐个接线必漏；
-  // 这里统一在 notify 那一拍做**拥有集差分**：动作跑完后多出来的遗物 = 刚到手，播一次特写
+  // 遗物获取路径很多（奖励选包 / 商店货架 / 老虎机奖品 / 古尔帕斯 / 事件…）：
+  // 入队由授予源显式调 presentRelic（内容触发下沉触发源），刚到手的遗物播一次特写
   // （物品图查 `assets/relics/<遗物名>`，没素材就退化成色块——组件自带兜底）。
   // 同一拍最多播一件：上一件还在播就排队（onDismiss 链式补排 + 空闲沿补排兜底）。
-  // 入队由授予源显式调 presentRelic（P4a 前置重整：内容触发下沉触发源，不再 notify 差分）。
   const relicShowcaseQueue = [];
   const isShopDispensing = () => !!dedicatedSequencer.findPending(i => i.meta?.event === 'room:shop-dispense');
   const flushRelicShowcase = () => {
     const stage = ctx.panelStage();                     // 当前活动舞台（battle ?? room ?? map，晚绑定）
     if (!stage?.showcaseItem || !relicShowcaseQueue.length || stage.showcasing) return false;
-    if (run.gameStage === 'battle') return false;        // 战斗内不打断（差分已记，战后那拍再播）
+    if (run.gameStage === 'battle') return false;        // 战斗内不打断（已入队，战后那拍再播）
     if (isShopDispensing()) return false;                // 售货机出货演出中：等场景回执再播（别盖住出货）
     const def = getRelicDefinition(relicShowcaseQueue.shift());
     if (!def) return false;
@@ -84,13 +83,13 @@ export function createRunShowcase(ctx) {
     // 被焚卡（忘却/忘记的 immediate）：逐张接「焚毁」特写拍——玩家必须看见损失了什么
     const burnt = Array.isArray(res.immediate) ? res.immediate : [];
     demonRewardShow = { gold, tier: res.tier, name: res.name, desc: def?.desc ?? '', burnt };
-    // 金币走显示标量通道（§4.6 首个消费者）：core 已结算，显示按住旧值——
+    // 金币走显示标量通道：core 已结算，显示按住旧值——
     // 金币拍落定后的飞行拍才释放（下面 playDemonReward 的 flight）。
     // ⚠ 裸 hold 的安全前提：紧随的 enqueue（reel-out 指令或 demon-flow）在同一同步
     // 栈内完成——队列即刻非空，空闲对账冲不掉按住；改这段时不得在 hold 与 enqueue
     // 之间插入任何可能触发 notify 的调用（吞噬侧用的是 holdBeat 指令化形态，见 runMachines）
     if (gold > 0) ctx.scalars.hold('money', gold);
-    const inScene = !!ctx.roomStage() && run.currentRoom === 'slot';
+    const inScene = !!ctx.roomStage() && run.currentRoom === 'shop';
     if (!inScene) { enqueueDemonReward(); return res; }
     // 等场景退场回执：回执（demonAnimDone 意图）或保险丝，谁先到都进特写链
     dedicatedSequencer.enqueueInstruction({
@@ -154,7 +153,7 @@ export function createRunShowcase(ctx) {
         //                                按住的显示增量由空闲对账兜底贴回）
       }
       if (p.gold > 0) {
-        // 飞行拍（§4.6）：金币特写落定 → 粒子飞向顶栏（占位定时；粒子演出落地后替换）
+        // 飞行拍：金币特写落定 → 粒子飞向顶栏（占位定时；粒子演出落地后替换）
         // → 抵达拍释放显示增量，顶栏数字此刻才 +N
         await ctx.scalars.flight({ scalar: 'money', amount: p.gold });
       }
@@ -168,12 +167,12 @@ export function createRunShowcase(ctx) {
   }
   /**
    * 词条附赠的"**立马**做一件事"（浑浑噩噩=免费升级一张 / 忘却=自选焚毁一张）：
-   * 演出播完直接开全屏选卡界面——不再要求玩家回头去银行机面板里点那个按钮。
-   * 关掉选卡界面不消费 offer（面板里的按钮仍在，可稍后再来）。
+   * 演出播完直接开全屏选卡界面。
+   * 关掉选卡界面 = 放弃这份附赠。
    */
   function openBankOfferPicker() {
     const offer = run.bank?.offers?.[0] ?? null;
-    // 返回/关闭 = 放弃这份附赠（面板按钮已删，offer 不再有无入口的死状态）。
+    // 返回/关闭 = 放弃这份附赠（面板没有 offer 按钮，不留无入口的 offer）。
     // 定向应答（kind:'bankOffer'）：共存态下 currentQuestion 可能是别的问句——
     // 点名答 offer 才不会答错对象（此刻答不上的留给问句驱动下一拍再呈现）
     const decline = () => { if (answerQuestion(run, null, { kind: 'bankOffer' })) ctx.notify(); };
@@ -182,13 +181,10 @@ export function createRunShowcase(ctx) {
         : offer === 'burn' ? !!ctx.panelStage()?.openUpgradePicker('bankBurn', { onSkip: decline })
           : false;
     // 无候选（如升级 offer 但全牌组无过门晋升目标）：这份附赠无处兑现——弃置，
-    // 别留一个没有任何入口的死 offer（面板按钮已删）。
+    // 别留一个没有任何入口的死 offer（面板没有 offer 按钮）。
     if (!opened && offer) decline();
   }
-  /** 两拍获得演出的编排已指令化（见上方 playDemonReward）：词条 → 逐张焚毁 → 金币 → 附赠选卡。 */
-
-  // 老虎机产出的获得特写/多选一已移交问句驱动（runQuestions → openSlotPrizeShowcase，
-  //  等转轮落定拍才弹）；本文件不再管 slotPending 的呈现。
+  /** 两拍获得演出的编排是一条流程指令（见上方 playDemonReward）：词条 → 逐张焚毁 → 金币 → 附赠选卡。 */
 
   // 离房安慰奖（SLOT_MACHINE.md：同一层拉了 ≥3 次杆没中奖 → 送可乐/鸡腿二选一）：
   // 场景端播完"吐出→点选→飞出"后上行到这里结算，再播一次获得物特写（获得动画），
@@ -196,7 +192,7 @@ export function createRunShowcase(ctx) {
   // 整条链是"离房 → 机器凑上来吐货 → 二选一 → 获得演出 → 离房切幕"，中间不需要玩家再点一次。
   const GIFT_TINT = { cola: 0xc0392b, chicken: 0xd9a05b };
   function slotTakeGift(choice) {
-    if (run.gameStage !== 'room' || run.currentRoom !== 'slot') return;
+    if (run.gameStage !== 'room' || run.currentRoom !== 'shop') return;
     if (!answerQuestion(run, choice)) return;   // 欠着才有得答（不可放弃：义务门要求亲手领）
     ctx.notify();
     const g = SLOT_GIFTS[choice];
@@ -212,13 +208,13 @@ export function createRunShowcase(ctx) {
   // 商店房 = 一整间货房：点货架上的商品即买。**演出顺序**是
   // 「机器出货（场景 rig）→ 物品获得特写」——所以买入时场景里真的有这张卡位才挂一条
   // 「出货中」指令（等场景回执 shopAnimDone / durationMs 保险丝，两路收尾都补 notify）；
-  // 问句呈现（开包）与遗物差分特写都让位到它收尾（否则全屏特写会直接盖住出货的开门/
+  // 问句呈现（开包）与遗物特写都让位到它收尾（否则全屏特写会直接盖住出货的开门/
   // 掉落/翻板那几拍）。逐商品一条指令、按序排队：并发购买各自的包各自等各自的回执。
   function shopBuy(index) {
     if (run.gameStage !== 'room' || !run.shop) return;
     const it = run.shop.items?.[index];
     // try/catch 硬化（同 bankDo/gurpasDo/slotTake 惯例）：场景端按快照的 sold/affordable
-    // 放行意图，P4a 门控把陈旧窗拉宽到出货指令全程（最长 4s）——陈旧窗内重复点已售
+    // 放行意图，notify 门控把陈旧窗拉宽到出货指令全程（最长 4s）——陈旧窗内重复点已售
     // 商品，core throw 不得炸穿点击链（pageerror），pending 留给下一次对账
     let res = null;
     try {
@@ -245,7 +241,7 @@ export function createRunShowcase(ctx) {
     ctx.notify({ force: true });
     return res;
   }
-  /** 场景回执：那件货已经掉进出货口 → 收掉对应出货指令（onEnd 补 notify 开包/差分特写）。 */
+  /** 场景回执：那件货已经掉进出货口 → 收掉对应出货指令（onEnd 补 notify 开包/遗物特写）。 */
   function shopAnimDone(index) {
     if (run.gameStage !== 'room') return false;
     const instr = dedicatedSequencer.findPending(
@@ -293,10 +289,8 @@ export function createRunShowcase(ctx) {
 
   return {
     presentRelic, flushRelicShowcase,
-    bankDemonPick, demonAnimDone, openBankOfferPicker,
-    shopBuy, shopAnimDone,
+    bankDemonPick, openBankOfferPicker,
     isShopDispensing,   // 问句呈现驱动的让位判据（= 出货指令在队）
-    slotTakeGift,
     flushRunPresentations,
     dispose,
     intents: {

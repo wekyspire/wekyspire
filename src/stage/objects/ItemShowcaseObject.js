@@ -2,7 +2,7 @@
 // 用途：拿到遗物 / 药水 / 奖励之类的东西时，在塔楼层播一次"这个物品到手了"的特写——
 // 玩家才有获得感（否则奖励只是面板上多一行字）。
 //
-// 形态（的分镜）：
+// 形态（分镜）：
 //   ① 背景压暗 → 物品图在屏幕中央 **fade in + 非线性放大（带弹跳：过冲再回位）**；
 //   ② 背后**上帝光**渐显（放射光束，缓慢旋转）；
 //   ③ 停住 hold，下方依次浮出文本：名称（粗体）/ 斜体描述 / 具体作用；
@@ -15,7 +15,7 @@
 // **可跳过奖励**：`show({ …, skippable: true })` 时界面下方多一个
 // 「跳过」按钮——"可跳过"的东西是**还没到手**的产出（老虎机奖项、买到即开的卡包…），
 // 点跳过 = 放弃它；点别处 = 收下。两个出口分别回调 `onSkip` / `onDismiss`（同一次 show
-// 内有效，show 时传入；缺省只有"点任意处关闭"的旧语义）。本组件只负责"把出口摆出来"，
+// 内有效，show 时传入；缺省只有"点任意处关闭"）。本组件只负责"把出口摆出来"，
 // 放弃/收下的游戏语义由调用方（Shell 编排器）决定。
 //
 // 层次约定：全屏遮罩走 `OVERLAY_Z`（**高于"继续前进"这类常驻按钮**，与 CardScrollPickerObject
@@ -33,9 +33,9 @@ import { sharedCardArtCache } from '../art/cardArtCache.js';
 import { getSkillDefinition, hasSkill } from '../../core/skills/registry.js';
 import { sharedPropArtCache } from '../art/propArt.js';
 import { sharedRelicArtCache } from '../art/relicArt.js';
+import { releaseGpuResource, replaceGpuResource } from '../gpuResources.js';
 
 const HALF_UI_W = ((WORLD_HEIGHT * 16) / 9) / 2;
-const UI_TOP = UI_CAMERA_LOOK_AT_Y + WORLD_HEIGHT / 2;
 const Z = { BACKDROP: OVERLAY_Z, RAYS: OVERLAY_Z + 2, ITEM: OVERLAY_Z + 4, TEXT: OVERLAY_Z + 5, BUTTON: OVERLAY_Z + 6 };
 const DISMISS_ID = 'showcase:dismiss';
 const SKIP_ID = 'showcase:skip';
@@ -59,16 +59,13 @@ function easeOutBack(t, k = 1.7) {
 
 /**
  * 占位美术（没有素材时的程序化贴图）：
- *   'gold'  → **金币堆**（三摞金币 + 散落两枚，用户要的"金币堆"观感；事件/老虎机/吞噬的金币
+ *   'gold'  → **金币堆**（三摞金币 + 散落两枚；事件/老虎机/吞噬的金币
  *             获得演出都走它——有真素材 `assets/items/gold.*` 时会被自动顶替）
  *   'pack'  → **卡包**（三张错叠卡背 + 束带结；老虎机择卡奖/商店卡包走它）
- *   'relic' → **遗物**（多面宝石 + 底座；无 3D 模型也无素材的遗物兜底——拾荒者的
- *             口袋曾是纯色方块）
+ *   'relic' → **遗物**（多面宝石 + 底座；无 3D 模型也无素材的遗物兜底）
  *   其它 key → null（退回 tint 色块）
- * headless（无 document）返回 null。
  */
 function bakePlaceholderArt(key) {
-  if (typeof document === 'undefined') return null;
   if (key === 'gold') return bakeGoldPile();
   if (key === 'pack') return bakePack();
   if (key === 'relic') return bakeRelicGem();
@@ -173,7 +170,7 @@ function bakeRelicGem() {
 }
 
 /** 通用占位兜底（菱形宝物 + 辉光 + 底影）：专属占位与素材都缺席时顶上，
- *  保证特写美术区永远有图形（不再是 tint 色块）。 */
+ *  保证特写美术区永远有图形。 */
 function bakeGenericRelicArt() {
   const [canvas, ctx, S] = canvasOf();
   const cx = S / 2, cy = S * 0.48;
@@ -209,9 +206,8 @@ function bakeGenericRelicArt() {
   return tex;
 }
 
-/** 放射光束贴图（程序化烘焙：中心亮、向外的锥形光条 + 柔和衰减）。 */function bakeGodRays(size = 512, spokes = 18) {
-  // node/headless 无 canvas：返回 null，调用方跳过光束层（特写其余部分照常）
-  if (typeof document === 'undefined') return null;
+/** 放射光束贴图（程序化烘焙：中心亮、向外的锥形光条 + 柔和衰减）。 */
+function bakeGodRays(size = 512, spokes = 18) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext('2d');
@@ -250,14 +246,12 @@ function bakeGenericRelicArt() {
 /**
  * 托底暗晕贴图（程序化烘焙：中心暗、向边缘柔和化开到全透明）。
  *
- * 为什么需要它（获得演出里图像 alpha=0 的区域仍会把 godlight 盖住）：托底板原先
- * 是一块 **0.85 不透明度的深色方板**，尺寸比物品图还大一圈，且画在
- * 加色 godlight **之前**（z 更大）——物品图四周的透明区域于是露出的不是光束，而是一块硬边
- * 深色方块，正正好把放射光挡掉。改成**径向柔和暗晕**后：边缘全透明（光束照常透出），只有
- * 物品正后方留一块渐隐的暗底（保住"浅色物品压在亮光上"时的可读性）。
+ * 为什么是径向暗晕而不是硬边方板（获得演出里图像 alpha=0 的区域仍会把 godlight 盖住）：
+ * 托底板尺寸比物品图大一圈，且画在加色 godlight **之前**（z 更大）——若是硬边深色方板，
+ * 物品图四周的透明区域露出的是一块硬边深色方块，正正好把放射光挡掉。径向暗晕边缘全透明
+ * （光束照常透出），只有物品正后方留一块渐隐的暗底（保住"浅色物品压在亮光上"时的可读性）。
  */
 function bakeSoftVignette(size = 256) {
-  if (typeof document === 'undefined') return null;   // node/headless：调用方退回纯色板
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext('2d');
@@ -282,7 +276,7 @@ function cardArtTextureOf(defId) {
   if (_cardTexCache.has(defId)) return _cardTexCache.get(defId);
   // ⚠ 注册表 get 对未知 id 抛异常——非卡 id 的 artKey（gold/pack/词条名…）会撞进来，
   // 必须 has 预检（appearance.cardLook 同款坑）。漏检的后果：金币拍炸死 show()
-  // 中途，特写冻在 in 相位、链尾回调永不触发（恶魔 offer 永不开 picker 的病根）。
+  // 中途，特写冻在 in 相位、链尾回调永不触发。
   const def = hasSkill(defId) ? getSkillDefinition(defId) : null;
   const img = def ? sharedCardArtCache.get({ image: def.image, series: def.series, type: def.type, tier: def.tier }) : null;
   if (!img || !img.naturalWidth) { _cardTexCache.set(defId, null); return null; }
@@ -299,7 +293,6 @@ export class ItemShowcaseObject extends THREE.Group {
   /**
    * @param {object} options
    *   onDismiss(): 退出回调（宿主据此清焦点/继续流程）
-   *   bakeLine: 可选的外部文本烘焙（缺省用内置的 bakeAutoLine）
    *   art: 可选的外部取图函数 (key) => THREE.Texture|null（缺省查 道具图/遗物图 两张表）
    */
   constructor({ onDismiss = null, art = null } = {}) {
@@ -314,7 +307,7 @@ export class ItemShowcaseObject extends THREE.Group {
     this._phase = 'idle';   // idle | in | hold | out
     this._t = 0;
     this._raysTex = null;
-    this._baked = [];       // 本件烘出来的纹理（换内容时释放）
+    this._baked = [];       // 固定标签贴图。动态文本只保留各行当前贴图。
     this._onDismissShow = null;  // 本次 show 的出口回调（点击任意处 = 收下/关闭）
     this._autoDismissMs = 0;     // 本次 show 的自动收下时长（0 = 等点击）
     this._onSkipShow = null;     // 本次 show 的「跳过」出口（放弃产出）
@@ -345,13 +338,12 @@ export class ItemShowcaseObject extends THREE.Group {
       })),
     );
     rays.position.set(0, ART.y, Z.RAYS);
-    rays.visible = !!this._raysTex;   // headless：无光束贴图就不画这一层
     this._rays = rays;
     this.add(rays);
 
     // ③ 物品图（含托底暗晕：素材是透明底时也要有"嵌在光里"的边界）
     // 托底 = **径向柔和暗晕**（不是硬边方板）：边缘全透明让 godlight 透出来，只在物品正后方
-    // 渐隐地压一层暗底（会把 godlight 盖住的正是这块方板）。
+    // 渐隐地压一层暗底（硬边方板会把 godlight 盖住）。
     this._vignetteTex = bakeSoftVignette();
     const plate = new THREE.Mesh(
       new THREE.PlaneGeometry(ART.size + 1.6, ART.size + 1.6),
@@ -411,12 +403,10 @@ export class ItemShowcaseObject extends THREE.Group {
         new THREE.PlaneGeometry(1, 1),
         new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.95 }),
       );
-      if (typeof document !== 'undefined') {
-        const out = bakeBoldText(text, { fontPx: 20, tint: labelTint });
-        this._baked.push(out.texture);
-        label.material.map = out.texture;
-        label.scale.set(out.width * 0.1, out.height * 0.1, 1);
-      }
+      const out = bakeBoldText(text, { fontPx: 20, tint: labelTint });
+      this._baked.push(out.texture);
+      label.material.map = out.texture;
+      label.scale.set(out.width * 0.1, out.height * 0.1, 1);
       label.position.z = 0.06;
       const g = new THREE.Group();
       g.add(border, plate, label);
@@ -437,16 +427,12 @@ export class ItemShowcaseObject extends THREE.Group {
     const spec = mesh.userData.spec;
     if (!text) { mesh.visible = false; return; }
     mesh.visible = true;
-    if (typeof document === 'undefined') return;       // node：不烘（视觉门在浏览器）
-    // auto 烘焙：纯文本行与旧观感一致（粗体 + 深描边；desc 行保留斜体），
+    // auto 烘焙：纯文本行是粗体 + 深描边（desc 行保留斜体），
     // 含 markup 的行（遗物 effect 行常引 /card{}）走富文本，不把 markup 原样印出来
     const { texture, width, height } = bakeAutoLine(text, {
       fontPx: spec.fontPx, tint: spec.tint, italic: spec.italic,
     });
-    this._baked.push(texture);
-    const old = mesh.material.map;
-    if (old) old.dispose();
-    mesh.material.map = texture;
+    replaceGpuResource(mesh.material, 'map', texture);
     mesh.material.needsUpdate = true;
     // 逻辑像素 ≈ 0.1 世界单位（与 textBakers 的 10px/wu 约定一致）
     mesh.scale.set(width * 0.1, height * 0.1, 1);
@@ -479,7 +465,7 @@ export class ItemShowcaseObject extends THREE.Group {
     this._pendingShow = null;    // 空闲直播优先：清掉上一周期可能遗留的挂起
     // ⚠ 千万别往 Object3D 上塞 `pivot`：three 的 `updateMatrix()` 会把 `this.pivot`
     // 当作**变换枢轴**参与矩阵合成（非 Vector3 会让平移整列变 NaN → 物件凭空消失，
-    // 症状是"光效和文字都在、物品图不见了"）。这条坑 踩过一次。
+    // 症状是"光效和文字都在、物品图不见了"）。
     this._phase = 'in';
     this._t = 0;
     this.visible = true;
@@ -520,7 +506,7 @@ export class ItemShowcaseObject extends THREE.Group {
   }
 
   /** 程序化占位美术（按 key 缓存复用；专属占位缺失时回退通用占位——任何 artKey
-   *  都不再落裸 tint 色块：调用点既有传泛型键（pack）也有传遗物名/奖励 kind
+   *  都不落裸 tint 色块：调用点既有传泛型键（pack）也有传遗物名/奖励 kind
    *  （relic 名失配、special 无映射），逐键打补丁不如兜底）。 */
   _placeholderOf(key) {
     if (!this._placeholders) this._placeholders = new Map();
@@ -552,7 +538,7 @@ export class ItemShowcaseObject extends THREE.Group {
 
   _setOpacity(k) {
     this._back.material.opacity = 0.78 * k;
-    // 托底暗晕：峰值压到 0.72（原硬方板是 0.85）——配合径向贴图，物品四周的透明区完全透光
+    // 托底暗晕：峰值压到 0.72——配合径向贴图，物品四周的透明区完全透光
     this._plate.material.opacity = (this._vignetteTex ? 0.72 : 0.5) * k;
     this._art.material.opacity = k;
     this._rays.material.opacity = 0.85 * k;
@@ -648,14 +634,14 @@ export class ItemShowcaseObject extends THREE.Group {
 
   dispose() {
     this._pendingShow = null;
-    for (const m of this._lines) m.material.map?.dispose?.();
-    this._baked.forEach((t) => t.dispose?.());
-    for (const t of (this._placeholders?.values() ?? [])) t?.dispose?.();
+    for (const m of this._lines) releaseGpuResource(m.material.map);
+    this._baked.forEach((t) => releaseGpuResource(t));
+    for (const t of (this._placeholders?.values() ?? [])) releaseGpuResource(t);
     this._placeholders?.clear();
-    this._raysTex?.dispose?.();
-    this._vignetteTex?.dispose?.();   // 自烘的托底暗晕（同样不进共享缓存）
+    releaseGpuResource(this._raysTex);
+    releaseGpuResource(this._vignetteTex);   // 自烘的托底暗晕（同样不进共享缓存）
     // ⚠ 不 dispose this._art.material.map：物品/遗物图取自 sharedPropArtCache /
     // sharedRelicArtCache（进程级共享纹理），舞台拆掉时释放会把下次特写打成黑块。
-    this.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
+    this.traverse((o) => { if (o.isMesh) { releaseGpuResource(o.geometry); releaseGpuResource(o.material); } });
   }
 }

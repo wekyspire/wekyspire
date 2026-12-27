@@ -1,5 +1,5 @@
 // 注册表工厂：effect / skill / enemy / ally / ability 共用同一模式。
-// 定义一律为 plain object（可静态检查、可 glob 收集），按 id 注册。
+// 定义一律为 plain object，由 content/index.js 显式 import 登记（不用 glob 收集），按 id 注册。
 export function createRegistry(kind) {
   const defs = new Map();
   return {
@@ -14,7 +14,6 @@ export function createRegistry(kind) {
       return def;
     },
     has: (id) => defs.has(id),
-    clear: () => defs.clear(),
     all: () => [...defs.values()],
   };
 }

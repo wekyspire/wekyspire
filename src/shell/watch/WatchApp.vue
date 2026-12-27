@@ -4,16 +4,20 @@
 // 区域查看器）+ BattleHud（回合与战斗日志）+ TooltipOverlay（含悬停整卡预览）+
 // 全量美术预载门（watch.html 静态启动壳，与 index.html 同款）。差别只在数据来源是
 // 「远端 bridge」（src/bridge/remoteBridge.js）而非本地 core——面板读的 ctrl 是个只读假壳。
-import { inject, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { inject, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from 'vue';
+import gsap from 'gsap';
 import { StageManager } from '../../stage/StageManager.js';
 import { BattleStage } from '../../stage/stages/BattleStage.js';
 import { preloadBattleArt } from '../../stage/art/preload.js';
 import { preloadAllArt } from '../../stage/art/assetManifest.js';
 import { EventNames } from '../../bridge/events.js';
 import { fitGameFrame } from '../frame.js';
+import { battleRoomOverride } from '../battleRoom.js';
 import BattleHud from '../components/BattleHud.vue';
 import TooltipOverlay from '../components/TooltipOverlay.vue';
 import SpectatorPanel from './SpectatorPanel.vue';
+import RenderRecovery from '../components/RenderRecovery.vue';
+import { recordRenderFailure } from '../renderRecovery.js';
 
 const props = defineProps({
   params: { type: Object, required: true },
@@ -24,6 +28,7 @@ const params = props.params;
 const relayBase = props.relayBase;
 
 const canvas = ref(null);
+const renderFailure = shallowRef(null);
 const frameEl = ref(null);
 const assetsReady = ref(false);
 // 内容注册表动态加载（L2 切分，与 App.vue 同款）：与美术预载并行，双就绪才揭幕
@@ -34,7 +39,7 @@ function loadContent() {
     (err) => { console.error('[watch] 内容模块加载失败：', err); throw err; },
   ).catch(() => {});   // 观战页无重试 UI：静默失败（画面缺内容件但页面不炸）
 }
-loadContent().then(() => { if (assetsReady.value) window.__bootShell?.dismiss(); });
+const contentLoaded = loadContent().then(() => { if (assetsReady.value) window.__bootShell?.dismiss(); });
 const status = ref(remote ? 'connecting' : 'idle'); // idle = 没给 session（显示会话选择）
 const meta = ref(null);
 const runState = ref(null);
@@ -152,11 +157,13 @@ function startBattle(rec) {
   log.length = 0;
   battleStage = new BattleStage({
     bridge: remote.bridge, stageManager, scene: rec.scene, sceneSeed: rec.sceneSeed,
+    roomOverride: battleRoomOverride(rec.floor, rec.towerSeed ?? meta.value?.seed, rec.enemies, rec.allies),
   });
   stageManager.setStage(battleStage);
 }
 
 function onRecord(rec) {
+  if (renderFailure.value) return;
   switch (rec.t) {
     case 'hello': meta.value = rec; break;
     case 'run': runState.value = rec; break;
@@ -203,8 +210,23 @@ onMounted(async () => {
     if (contentReady.value) window.__bootShell?.dismiss();
   });
 
-  stageManager = new StageManager();
-  await stageManager.attach(canvas.value); // async：WebGPURenderer.init 异步
+  stageManager = new StageManager({
+    diagnosticContext: () => ({
+      mode: 'watch', phase: runState.value?.stage, floor: runState.value?.floor,
+      battlePending: remote?.bridge.sequencer.pendingCount,
+    }),
+    onRenderFailure(report) {
+      renderFailure.value = recordRenderFailure(report);
+      gsap.globalTimeline.pause();
+      clearInterval(listTimer);
+      clearInterval(corpseTimer);
+      remote?.close();
+      remote?.bridge.sequencer.cancelAll();
+    },
+  });
+  // 首条战斗记录会同步装配场景，届时必须能读到首领的房间覆写。
+  await Promise.all([stageManager.attach(canvas.value), contentLoaded]);
+  if (renderFailure.value || !canvas.value) return;
   // 右侧 300px 是观战侧栏：取景框为它让位（否则最右敌人的身体会被面板压住）
   const fit = () => fitGameFrame({ frame: frameEl.value, stageManager, reserveRight: SIDEBAR_PX });
   fitHandler = fit;
@@ -232,6 +254,7 @@ onMounted(async () => {
     remote, get snapshot() { return remote.bridge.getProjection(); },
     get stage() { return battleStage; }, get stageManager() { return stageManager; },
   };
+  remote.connect();
 });
 
 onBeforeUnmount(() => {
@@ -245,8 +268,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <RenderRecovery v-if="renderFailure" :report="renderFailure" spectator />
   <!-- 16:9 取景框（fitFrame 定尺寸）：tooltip 落点与指针坐标数学依赖它 -->
-  <div id="game-frame" ref="frameEl">
+  <div id="game-frame" ref="frameEl" :inert="renderFailure ? '' : null">
     <canvas
       id="stage-canvas" ref="canvas"
       @pointermove="onPointerMove" @pointerdown="onPointerDown" @pointerup="onPointerUp"
@@ -287,7 +311,7 @@ onBeforeUnmount(() => {
   <!-- 观战侧栏放在取景框**外面**：帧有 transform（fixed 后代的包含块），
        放在帧内 right:0 会压在战斗画面上；放在帧外才是窗口右侧整条 -->
   <SpectatorPanel
-    v-if="assetsReady"
+    v-if="assetsReady && !renderFailure"
     :params="params" :relay-base="relayBase" :relay-input="relayInput"
     :status="status" :meta="meta" :run-state="runState" :feed="feed"
     :error="errorText" :relay-error="relayError" :banner="banner"

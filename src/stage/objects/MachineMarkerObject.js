@@ -1,13 +1,13 @@
-// MachineMarkerObject：休息房里"这台能点"的浮标（大幅简化）。
+// MachineMarkerObject：休息房里"这台能点"的浮标。
 //
-// 形态沿革：早先是「地面光环 + 菱形 + 光柱」三件套，用户要求**大幅简化**——
-// **去掉地面光圈与光柱，只留机器上方一枚跳动的发光箭头**（箭尖朝下指着机器）。
+// 形态：机器上方一枚跳动的发光箭头（箭尖朝下指着机器）。
 // 材质走 MeshBasicMaterial + 颜色乘到 >1：吃 HDR 亮部通道，读作"自己在发光"；
 // 跳动是 |sin| 起落 + 落地轻微压扁，hover/聚焦时整体放大提亮。
 //
 // 纯 Stage 层：自带材质与时序，宿主只喂 dt 与 highlight（0/1），自己不读任何游戏状态。
 
 import * as THREE from 'three';
+import { releaseGpuResource } from '../gpuResources.js';
 
 const GOLD = 0xffe08a;
 const H = 2.6;          // 箭头总高（size=1 时）：箭尖在 y=0，箭杆顶在 y=H
@@ -68,9 +68,9 @@ export class MachineMarkerObject extends THREE.Group {
   }
 
   dispose() {
-    for (const m of [this._shaft, this._head, this._hit]) m.geometry.dispose();
-    this._mat.dispose();
-    this._hit.material.dispose();
+    for (const m of [this._shaft, this._head, this._hit]) releaseGpuResource(m.geometry);
+    releaseGpuResource(this._mat);
+    releaseGpuResource(this._hit.material);
   }
 }
 

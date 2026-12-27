@@ -1,5 +1,5 @@
 import { getRelicDefinition, allRelics } from '../../relics/registry.js';
-import { grantRelic, activeRelics } from '../prep.js';
+import { grantRelic, removeRelic, activeRelics } from '../prep.js';
 import { allSkills } from '../../skills/registry.js';
 import { getSkillDefinition } from '../../skills/registry.js';
 import { createSkillRuntime } from '../../state/skillRuntime.js';
@@ -8,8 +8,8 @@ import { recordGold } from '../runStats.js';
 // 古尔帕斯之店（SHOP.md §二）：本该是一场战斗的 35 层，被古佩·诗菲改造成了店铺。
 // 昂贵、稀有、几乎全是旧魏启大陆的东西——**S/A 遗物的唯一稳定渠道**，并提供删卡服务。
 //
-// 实装范围（第一批）：
-//   · 货架：S 级遗物（不再补货、不卖已拥有的）+ 一件她中意的 A/B/C + 非槽位式遗物 + 若干 A 级遗物
+// 实装范围：
+//   · 货架：S 级遗物（不补货、不卖已拥有的）+ 一件她中意的 A/B/C + 非槽位式遗物 + 若干 A 级遗物
 //           + A 级卡包（全 A 三选一）+ B 级卡包 + 删卡服务（每次最多两张）
 //   · 收购：只收 A/S 级遗物（A 90~120 / S 150~200）
 //   · 与瑞米售货机互斥（她店里不设售货机）、价格与机制在肉鸽模式下与故事模式一致且不打折
@@ -18,9 +18,9 @@ import { recordGold } from '../runStats.js';
 // 未实装（属故事模式大项）：跨轮回回购/捡漏 7 折/「最后一果」苹果与挑战战/初见对话；
 // 「携带 S/A 遗物暴毙 → 流入此处」也需要跨轮回存档，一并留待故事模式。
 
-export const GURPAS_FLOOR = 35;
+// 古尔帕斯之店 = kind 表固定层（章 4 过渡表 rel2 → 塔层 56）。
 
-export const GURPAS = Object.freeze({
+const GURPAS = Object.freeze({
   prices: {
     relicS: [190, 390],       // S 级遗物（不补货）
     relicCherished: [120, 240], // "一件她中意的 A/B/C 级遗物"
@@ -35,8 +35,6 @@ export const GURPAS = Object.freeze({
   aRelicCount: 2,                          // "总有几件" A 级
   packChoices: 3,
 });
-
-const intIn = (range, rng) => range[0] + Math.floor(rng.next() * (range[1] - range[0] + 1));
 
 const isGurpasOnly = (def) => (def?.acquisition ?? []).includes('gurpas');
 const isEventOnly = (def) => (def?.acquisition ?? []).includes('event');
@@ -56,7 +54,7 @@ export function ensureGurpasStock(run) {
         id: `relic:${def.id}`, kind: 'relic', relicId: def.id, rarity: def.rarity,
         label: `${def.name}（${def.rarity}）`,   // 具体名在前、档位括注
         sub: def.description ?? '',
-        price: intIn(GURPAS.prices[priceKey], run.rng),
+        price: run.rng.int(...GURPAS.prices[priceKey]),
         sold: false,
       });
     }
@@ -76,16 +74,16 @@ export function ensureGurpasStock(run) {
   for (const [packId, tier, key, label] of [['gurpasA', 'A', 'packA', 'A 级卡包'], ['gurpasB', 'B', 'packB', 'B 级卡包']]) {
     items.push({
       id: packId, kind: 'pack', tier, label, sub: `开出全 ${tier} 级卡牌，买到即开`,
-      price: intIn(GURPAS.prices[key], run.rng), sold: false,
+      price: run.rng.int(...GURPAS.prices[key]), sold: false,
     });
   }
   // 删卡服务（可重复购买到上限）
   items.push({
     id: 'removeCard', kind: 'remove', label: '删卡服务',
     sub: `从牌库中彻底抹掉一张牌（本次最多 ${GURPAS.removeMax} 张）`,
-    price: intIn(GURPAS.prices.removeCard, run.rng), sold: false, used: 0,
+    price: run.rng.int(...GURPAS.prices.removeCard), sold: false, used: 0,
   });
-  run.gurpas = { floor: run.floor, items, pendingPack: null, soldToHer: [] };
+  run.gurpas = { floor: run.floor, items, pendingPack: null };
   return run.gurpas;
 }
 
@@ -100,7 +98,7 @@ export function gurpasView(run) {
     // 收购：只收 A/S（可卖 = 拥有的 A/S 且未装备？文档未禁止卖装备中的，故都列出）
     sellable: (run.player.relics ?? [])
       .map(id => getRelicDefinition(id))
-      .filter(def => def && ['A', 'S'].includes(def.rarity))
+      .filter(def => ['A', 'S'].includes(def.rarity))
       .map(def => ({
         relicId: def.id, name: def.name, rarity: def.rarity,
         price: sellPrice(run, def), equipped: activeRelics(run).includes(def.id),
@@ -113,17 +111,14 @@ export function gurpasView(run) {
  * （首次需要时掷，同一件遗物此后不变）——⚠ 勿每次快照重掷，
  * 面板重绘一次价格变一次，且与实际卖出价漂移、白白消耗 rng 流。
  */
-export function sellPrice(run, def) {
+function sellPrice(run, def) {
   const range = GURPAS.sell[def.rarity];
   if (!range) throw new Error('她只收 A 级与 S 级遗物');
   const g = ensureGurpasStock(run);
   g.sellPrices ??= {};
-  if (g.sellPrices[def.id] == null) g.sellPrices[def.id] = intIn(range, run.rng);
+  if (g.sellPrices[def.id] == null) g.sellPrices[def.id] = run.rng.int(...range);
   return g.sellPrices[def.id];
 }
-
-/** 货架价（只读，不掷）。 */
-export const gurpasPriceOf = (run, index) => ensureGurpasStock(run).items[index]?.price ?? 0;
 
 /**
  * 购买一件货架商品：遗物直接入包；卡包挂 `pendingPack` 等三选一（买到即开）；
@@ -176,21 +171,17 @@ export function removeCardAtGurpas(run, uniqueID) {
   if (idx < 0) throw new Error('牌库里没有这张卡');
   const def = getSkillDefinition(run.player.deck[idx].defId);
   run.player.deck.splice(idx, 1);
-  return def?.name ?? uniqueID;
+  return def.name;
 }
 
 /** 收购遗物（只收 A/S）：她拿走，你拿钱。 */
 export function sellGurpasRelic(run, relicId) {
   const def = getRelicDefinition(relicId);
-  if (!def) throw new Error(`没有这个遗物：${relicId}`);
   if (!['A', 'S'].includes(def.rarity)) throw new Error('她只收 A 级与 S 级遗物');
-  if (!(run.player.relics ?? []).includes(relicId)) throw new Error('你没有这件遗物');
   const price = sellPrice(run, def);
-  run.player.relics = run.player.relics.filter(id => id !== relicId);
-  run.player.equippedRelics = (run.player.equippedRelics ?? []).filter(id => id !== relicId);
+  removeRelic(run, relicId);
   run.player.money += price;
   recordGold(run, price);
-  ensureGurpasStock(run).soldToHer.push(relicId);
   return { price, name: def.name };
 }
 
@@ -200,8 +191,9 @@ export function sellGurpasRelic(run, relicId) {
  * 这正是「直接能开出全 A 级卡的三选一卡包」的意义（普通奖励包受门禁限制）。
  * 衍生牌（canSpawnAsReward: false，如斩的碎铁/枪械弹种）不入候选。
  */
-export function rollTierChoices(run, tier, count = GURPAS.packChoices) {
-  const pool = allSkills().filter(d => d.tier === tier && d.canSpawnAsReward !== false);
+function rollTierChoices(run, tier, count = GURPAS.packChoices) {
+  const pool = allSkills().filter(d => d.tier === tier && d.canSpawnAsReward !== false
+    && !(run.storyMode && d.endlessOnly));
   if (!pool.length) return [];
   const left = [...pool];
   const out = [];

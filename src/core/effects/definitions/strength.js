@@ -1,7 +1,7 @@
 import { registerEffect } from '../registry.js';
 
 // 力量：每层 +1 攻击（读轨示例；暂无结算时行为，故无 subscriptions）。
-export default registerEffect({
+registerEffect({
   id: 'strength',
   type: 'buff',
   stacking: 'count',

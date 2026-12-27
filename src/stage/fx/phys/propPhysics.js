@@ -9,20 +9,23 @@
 // 散架两级：L1 整体强度突破 → 子部件 detach 各自成刚体；L2 部件强度突破 → 部件
 // 内图元 mesh 再散。各级强度与阈值带随机（观感：同款桶堆每次炸开的样子都不一样）。
 import * as THREE from 'three';
-import { FLOOR_Y } from '../../scenes/dungeon3D.js';
-import { LEFT_WALL_X, WALL_TH, FLOOR_X1, BACK_WALL_Z } from '../../scenes/rooms/walls.js';
+import { LEFT_WALL_X, WALL_TH, FLOOR_X1, FLOOR_Y, BACK_WALL_Z } from '../../scenes/rooms/walls.js';
 
 const G = -95;              // 重力（世界单位/s²；视觉口径，落得比真实快一点读「脆」）
 const REST_SPEED = 3.5;     // 低于此线速度判静止（u/s）
 const RADIUS_FALL = 34;     // 冲击距离衰减尺度（世界单位）
 
-/** 房间碰撞边界（内侧）：左墙内面 / 右缘 / 背墙内面 / 前缘（封画外） */
-const BOUNDS = {
-  xMin: LEFT_WALL_X + WALL_TH / 2,   // -89
-  xMax: FLOOR_X1 - 4,
-  zMin: BACK_WALL_Z + 2,
-  zMax: 118,                         // 前缘在画外，只拦不撞画内飞出
-};
+/** 房间碰撞边界（内侧）：左墙内面 / 右缘 / 背墙内面 / 前缘（封画外）。
+ *  取值在调用时读 walls.js 常量：walls.js 经 kit/index.js → behaviors.js 依赖本文件，
+ *  与本文件成环，模块顶层读取会受求值序影响（常量可能尚未初始化）。 */
+function wallBounds() {
+  return {
+    xMin: LEFT_WALL_X + WALL_TH / 2,   // -89
+    xMax: FLOOR_X1 - 4,
+    zMin: BACK_WALL_Z + 2,
+    zMax: 118,                         // 前缘在画外，只拦不撞画内飞出
+  };
+}
 
 /** 冲击强度：源烈度 × 距离衰减（x/z 平面距离；y 不衰减——爆炸都有高度）。
  * K=18 校准口径：大爆炸 power 1.6 贴脸 s≈29（炸碎 integrity 22 的桶堆），
@@ -34,7 +37,7 @@ export function impactAt({ power, at }, pos) {
 }
 
 // Box3 包围（部件 Group 含孙件）：中心 + 半径（球近似；够用——碰撞只求观感）
-function sphereOf(obj, sceneRoot) {
+function sphereOf(obj) {
   const box = new THREE.Box3().setFromObject(obj);
   if (box.isEmpty()) return null;
   const c = box.getCenter(new THREE.Vector3());
@@ -53,6 +56,7 @@ function detachToScene(child, sceneRoot) {
 }
 
 export function createPropPhysics({ heightAt = null } = {}) {
+  const BOUNDS = wallBounds();
   // heightAt(x,z)：地形高（terrain 体素柱）；null = 平地 FLOOR_Y
   const ground = (x, z) => (heightAt ? FLOOR_Y + heightAt(x, z) : FLOOR_Y);
   let sceneRoot = null;
@@ -62,7 +66,7 @@ export function createPropPhysics({ heightAt = null } = {}) {
     /** 部件/整体入世界成刚体（fire-and-forget：rest 即出表，无回调） */
     fling(obj, vel, angVel = null) {
       if (!sceneRoot) return;
-      const s = sphereOf(obj, sceneRoot);
+      const s = sphereOf(obj);
       if (!s) return;
       // 刚体锚在包围球心：offset 记录球心相对 obj 原点的世界偏移，积分写回
       obj.getWorldPosition(_v1);

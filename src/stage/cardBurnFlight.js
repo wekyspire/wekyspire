@@ -7,7 +7,7 @@
 // ——焚毁不回流，与战斗语义一致）。
 //
 // 语言规范：焚毁是「失去」——不打金闪（金闪专属升级/power），红色火光是唯一的
-// 强调色（来自 C0 燃烧补丁本体，不再另加 fx）。演出卡不在宿主帧循环里，本函数用
+// 强调色（来自 C0 燃烧补丁本体，不另加 fx）。演出卡不在宿主帧循环里，本函数用
 // gsap.ticker 自喂 updateFx/updateBurn（同 cardUpgradeFlight 的驱动口径）。
 
 import gsap from 'gsap';

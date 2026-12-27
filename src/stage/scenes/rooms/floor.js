@@ -1,5 +1,5 @@
-// 房型配方层 程序化地板：整板基底 + 错位石板 + 裂板 + 苔斑（dungeon3D 观感重建，
-// 走顶点色管线与道具同批合并）。局部坐标：y=0 即地板面，调用方整组落到 FLOOR_Y。
+// 房型配方层 程序化地板：错位石板 + 裂板 + 苔斑（走顶点色管线与道具同批合并）。
+// 局部坐标：y=0 即地板面，调用方整组落到 FLOOR_Y。
 // 撒布全部确定性（rng 由 composeRoom 以种子派生传入）。
 
 import * as THREE from 'three';
@@ -9,10 +9,10 @@ import {
 } from './walls.js';
 
 /**
- * 程序化地板装饰层（基底由 terrain.js 体素柱取代——高度图管线，见 terrain.js 头注）：
+ * 程序化地板装饰层（基底是 terrain.js 的体素柱——高度图管线，见 terrain.js 头注）：
  * 错位石板 + 裂板 + 苔斑撒布，避让地形坑缝。
  * @param rng 确定性 rng
- * @param slabCount 错位石板数量（dungeon3D 基准 13）
+ * @param slabCount 错位石板数量（基准 13）
  * @param mossChance 苔斑/水渍贴印概率（0~1，逐石板决策）
  * @param avoid 避让矩形（地形坑缝 bbox）——石板不搭桥
  */

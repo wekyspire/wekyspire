@@ -84,9 +84,9 @@ export function chantCapacityOf(ctx) {
 
 // 手牌构成分解（口径函数/投影灯珠/headless 文本的唯一同源）：
 // normal = 未激活卡张数（「迷你」卡计 0——见下）；chantW = 激活咏唱的共鸣石折扣后权重和。
-export function handBreakdown(battleState) {
+export function handBreakdown(battleState, hand = battleState.zones.hand) {
   let normal = 0, chantW = 0, mini = 0;
-  for (const c of battleState.zones.hand) {
+  for (const c of hand) {
     if (c.isActivated) chantW += chantWeightOf(c, battleState);
     else if (!keywordsOf(c).includes('mini')) normal += 1; // 迷你 = 计 0 张
     else mini += 1;
@@ -96,10 +96,9 @@ export function handBreakdown(battleState) {
 
 // 超载上限 = 容量 + 5。回合内的抽牌效果可以把手牌顶过容量、直到超载；
 // 超载空间当回合有效、不过夜。
-// overloadBonus：遗物给的额外超载余量（胀满的背包，挂 battleState、随战斗消失）。
 export const OVERLOAD_HEADROOM = 5;
 export function overloadLimitOf(ctx) {
-  return handLimitOf(ctx) + OVERLOAD_HEADROOM + (ctx.battleState?.overloadBonus ?? 0);
+  return handLimitOf(ctx) + OVERLOAD_HEADROOM;
 }
 
 // 单卡的手牌压力权重：激活咏唱 = 咏唱值（缺省 1：大量 1 咏 / 中量 2 咏 /
@@ -181,16 +180,27 @@ export function effectiveHandCount(ctx) {
 // 返回 uniqueID 数组，尾部在前——弃置顺序即数组顺序（最右最先回牌库底，FIFO 确定）。
 export function pickOverflowVictims(hand, ctx) {
   const capacity = handLimitOf(ctx);
-  const { normal, chantW } = handBreakdown(ctx.battleState);
+  const { normal, chantW } = handBreakdown(ctx.battleState, hand);
   let total = normal + Math.max(0, chantW - chantCapacityOf(ctx));
   const victims = [];
   for (let i = hand.length - 1; i >= 0 && total > capacity; i--) {
     const card = hand[i];
     if (card.isActivated) continue; // 激活咏唱豁免（付费点亮不得被系统掐灭）
     victims.push(card.uniqueID);
-    total -= 1; // 被弃的只会是普通卡，恒减 1
+    // 迷你排在尾部也会随队弃置，但它不占容量，不能替前一张普通牌抵掉超载。
+    if (!keywordsOf(card).includes('mini')) total -= 1;
   }
   return victims;
+}
+
+// 以“现在结束回合”为准估算留手。短暂自由牌会先离手，之后才执行超载尾弃。
+// 施术和回合末订阅还可能改动手牌，敌方真正行动时以结算后的现场为准。
+export function heldForEnemy(battleState, player) {
+  const hand = battleState.zones.hand;
+  if (!player || battleState.turn.side !== 'player') return hand;
+  const kept = hand.filter(c => c.isActivated || !keywordsOf(c).includes('transient'));
+  const overflow = pickOverflowVictims(kept, { battleState, player });
+  return overflow.length ? kept.filter(c => !overflow.includes(c.uniqueID)) : kept;
 }
 
 // 咏唱发动合法性：**激活后口径直算**——自身从普通卡(1)变为激活咏唱(weight)，

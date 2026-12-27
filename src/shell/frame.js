@@ -5,8 +5,7 @@
 export const FRAME_ASPECT = 16 / 9;
 
 // 右键菜单整体关闭（两入口共用防线）：玩家操作全是左键点击/拖拽，浏览器右键菜单
-// 只会在误操作时弹出打断游戏（CSS 关不了菜单，必须 DOM 级拦截；框选的关闭在
-// main.css 的全局 user-select）。
+// 只会在误操作时弹出打断游戏（CSS 关不了菜单，必须 DOM 级拦截）。
 if (typeof document !== 'undefined') {
   document.addEventListener('contextmenu', (e) => e.preventDefault());
 }

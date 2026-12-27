@@ -2,13 +2,12 @@ import { createSkillRuntime } from '../state/skillRuntime.js';
 import { BODY_STARTER_DECK } from '../content/bodySkills.js';
 
 // 开局路线（杀戮尖塔式选角）：各体系有专属起始牌组 + 体系基础能力
-// 开局即授予（**灵脉等级不从 1 起步**——初始终为 0，首进阶 0→1
+// 开局即授予（**灵脉等级初始为 0**，首进阶 0→1
 // 才点亮），路线选择直接消除「全员体修开局 → 转型慢」。
 //
 // 对价：
 //   · 灵脉路线 = 起始牌组（含基石卡）+ 体系能力，灵脉等级 0，牌组由通用填充卡（拳/盾）补足；
-//     首次进阶该灵脉（0→1）走 ascension.js 的获赠流程：基石卡已在起始组则不重复直发
-//     （种子包九选三已删除，见 ascension.js）。
+//     首次进阶该灵脉（0→1）走 ascension.js 的获赠流程：基石卡已在起始组则不重复直发。
 //   · 体修路线无灵脉可点、无基础能力（开局不追加肾上腺素，起始组仅
 //     BODY_STARTER_DECK 自带一张）；拳/盾填充卡的晋升通道见
 //     promotion.js 的 FILLER_STARTERS 门禁——体修与法师同为 3 AP。
@@ -19,12 +18,12 @@ const FILLER_FIRE = Object.freeze(['punchC', 'punchC', 'punchC', 'punchC', 'guar
 
 export const ROUTES = Object.freeze({
   body: Object.freeze({
-    id: 'body', name: '体修', leino: null, ability: null, apBonus: 0,
+    id: 'body', name: '体修', leino: null, ability: null,
     deck: Object.freeze(BODY_STARTER_DECK),
     blurb: '肉身成圣',
   }),
   fire: Object.freeze({
-    id: 'fire', name: '火灵脉', leino: 'fire', ability: 'fireVein', apBonus: 0,
+    id: 'fire', name: '火灵脉', leino: 'fire', ability: 'fireVein',
     // 基石三张：火弹术（过牌）/ 点火（叠炎）/ 急燃 C（回蓝）
     deck: Object.freeze(['igniteC', 'fireBallC', 'feverC', ...FILLER_FIRE]),
     blurb: '爆发与燃烧',
@@ -45,15 +44,9 @@ export function applyRoute(run, routeId) {
   const p = run.player;
   if (!p.deck.length) p.deck = route.deck.map(id => createSkillRuntime(id));
   if (route.leino) {
-    // 灵脉等级不从 1 起步：初始终 0，首进阶 0→1 点亮——
+    // 灵脉等级初始为 0，首进阶 0→1 点亮——
     // 获赠流程见 ascension.js（基石卡去重 + 体系能力补授）。
     if (route.ability && !p.abilities.includes(route.ability)) p.abilities.push(route.ability);
-  }
-  if (route.apBonus) {
-    // 走 baseStats（与 gainMaxHp 同口径）——refreshRunModifiers 每次从基准重算，不会被抹
-    p.baseStats.maxActionPoints = (p.baseStats.maxActionPoints ?? p.maxActionPoints) + route.apBonus;
-    p.maxActionPoints += route.apBonus;
-    p.actionPoints = p.maxActionPoints;
   }
   return run;
 }

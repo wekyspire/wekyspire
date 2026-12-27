@@ -1,5 +1,5 @@
 // RichTextEngine 解析器：markup 文本 → token 流。
-// 语法与旧 ColoredText.vue 完全等价：
+// 语法：
 //   /颜色{文本}     颜色名（red/blue/green/purple 等，排除保留字 effect/named/card）
 //   /effect{效果名}  行内效果引用：图标（定义 emoji，无图标回落徽章）+ 特征色名称文本，
 //                    两段都是热区（tooltip 由 Shell 消费）；外观经 resolveEffect/drawIcon 注入
@@ -20,7 +20,7 @@ const RESERVED = ['effect', 'named', 'card'];
  * 解析 /card{...} 的参数体：'instantStrikeC' / 'ironShard, damage=10, tier=B'
  * → { cardId, params }（params 值恒为字符串；无参数时为 {}）。
  */
-export function parseCardRef(raw) {
+function parseCardRef(raw) {
   const parts = String(raw ?? '').split(',').map(s => s.trim()).filter(Boolean);
   const cardId = parts.shift() ?? '';
   const params = {};
@@ -69,8 +69,7 @@ export function parseRichText(text) {
   const tokens = [];
   let lastIndex = 0;
   for (const cur of matches) {
-    // 重叠/嵌套 match 直接跳过（与旧实现行为一致：旧实现 sort 后顺序消费，重叠段会乱序，
-    // 这里取更稳妥的做法——丢弃与已消费区间重叠的 match）
+    // 重叠/嵌套 match 直接跳过（丢弃与已消费区间重叠的 match，避免重叠段乱序）
     if (cur.index < lastIndex) continue;
     if (cur.index > lastIndex) tokens.push({ type: 'text', content: text.slice(lastIndex, cur.index) });
     tokens.push(stripRange(cur));
@@ -83,11 +82,4 @@ export function parseRichText(text) {
 function stripRange(match) {
   const { index, lastIndex, ...token } = match;
   return token;
-}
-
-/**
- * token 是否为可交互热区（named/card/effect 会弹 tooltip）。
- */
-export function isInteractiveToken(token) {
-  return token.type === 'named' || token.type === 'card' || token.type === 'effect';
 }

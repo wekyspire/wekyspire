@@ -1,5 +1,5 @@
 <template>
-  <div class="start-screen" :style="{ '--grit': `url(${GRIT_URL})` }">
+  <div class="start-screen">
 
     <!-- 背景常驻同一元素：模式切换只换 class（blur 渐清 + zoom 渐近，暗示距离上靠近），
     transition 被打断时也能平滑续接，支持快速反复切换 -->
@@ -20,7 +20,7 @@
           <button v-else key="story" class="main-btn-story" @click="launch(null)">进入尖塔</button>
         </Transition>
       </div>
-      <!-- 开局路线（D2，杀戮尖塔式选角）：只影响新开局；读档以存档现场为准 -->
+      <!-- 开局路线（杀戮尖塔式选角）：只影响新开局；读档以存档现场为准 -->
       <div class="route-row">
         <button
           v-for="r in routeList" :key="r.id"
@@ -35,7 +35,7 @@
         <Transition name="swing-fade" mode="out-in">
           <div v-if="canContinue" :key="saveKey" class="save-block">
             <div class="save-title">存档</div>
-            <button class="continue-btn" @click="launch(save)">继续存档</button>
+            <button class="continue-btn" @click="launch(save)">{{ save.gameStage === 'end' ? '回看战绩' : '继续存档' }}</button>
             <div v-if="saveText" class="save-info">{{ saveText }}</div>
           </div>
         </Transition>
@@ -45,8 +45,8 @@
         <input id="story-checkbox" type="checkbox" v-model="isStory" />
         <label for="story-checkbox">故事模式</label>
       </div>
-      <!-- 调试模式（仅调试用）：新开局进调试会话——F9 调试面板 / 存档写 debug 槽 / 开局发一拳。
-           取代了旧的「无敌模式」复选框：无敌只是这个模式里的一项（面板里随时开关，或直接发一拳） -->
+      <!-- 调试模式（仅调试用）：新开局进调试会话，有 F9 调试面板、存档写 debug 槽；
+           无敌与发牌都是面板里的一项 -->
       <div v-if="IS_DEV" class="story-toggle">
         <input id="debug-checkbox" type="checkbox" :checked="settings.debugMode" @change="toggleDebug" />
         <label for="debug-checkbox">调试模式<span style="color: #ff0000;">（仅调试用）</span></label>
@@ -59,8 +59,6 @@
 <script setup>
 import { ref, computed, watch, inject, onMounted, onBeforeUnmount } from 'vue';
 import ChangeLog from './ChangeLog.vue';
-// 粗粝纹理（public/ui/grit256.png）：经 --grit CSS 变量喂给按钮填充，base 安全
-const GRIT_URL = `${import.meta.env.BASE_URL}ui/grit256.png`;
 import { settings, persistSettings, setDebugMode } from '../settings';
 import { showMenuDialog } from '../menuDialog';
 import { readSave } from '../saves';
@@ -85,7 +83,7 @@ const IS_DEV = import.meta.env.DEV; // 构建期常量：故事/调试两开关�
 
 // 模式选择持久化：回主菜单后复选框保持上次选择；默认肉鸽（故事模式未开放）
 const isStory = ref(settings.menuStoryMode === true);
-// 开局路线（D2）：持久化到 settings，默认体修。持久化里残留的旧选择（如已移除的路线）落回体修
+// 开局路线：持久化到 settings，默认体修。持久化里残留的旧选择（如已移除的路线）落回体修
 const route = ref(ROUTE_IDS.includes(settings.menuRoute) ? settings.menuRoute : 'body');
 const ROUTE_COLORS = { body: '#b8894a', fire: '#e85a5a' };
 const routeList = ROUTE_IDS.map(id => ({ id, name: ROUTES[id].name, color: ROUTE_COLORS[id] }));
@@ -115,9 +113,9 @@ const saveText = computed(() => {
   const s = save.value;
   if (!s || !canContinue.value) return '';
   const when = s.savedAt ? new Date(s.savedAt).toLocaleString() : '';
-  const suffix = s.gameStage === 'end' ? '（已通关）' : '';
+  const suffix = s.gameStage === 'end' ? (s.result === 'victory' ? '（已通关）' : '（已落败）') : '';
   const tag = s.debugMode ? '调试局 ' : '';
-  return `存档：${tag}第 ${s.floor}/${s.totalFloors} 层${suffix}${when ? ' ' + when : ''}`;
+  return `存档：${tag}第 ${Math.min(s.floor, s.totalFloors)}/${s.totalFloors} 层${suffix}${when ? ' ' + when : ''}`;
 });
 // 存档块 key 含模式：切模式时与标题/主按钮同一节奏切入切出，而非原地不动
 const saveKey = computed(() => {
@@ -131,18 +129,16 @@ async function launch(loadSave) {
   // 调试局读档：强制带调试标记（面板/槽位随档走）
   const debug = loadSave ? !!loadSave.debugMode : isDebug.value;
   // 新开局且**真实**槽已有存档：确认覆盖（调试局写独立 debug 槽，不需要问）
-  if (!loadSave && canContinue.value && !debug) {
+  if (!loadSave && canContinue.value && save.value.gameStage !== 'end' && !debug) {
     const { ok } = await showMenuDialog({
       title: '覆盖存档？',
       message: `已有进行中的存档（${saveText.value}），开始新游戏将覆盖它。`,
-      mode: 'confirmCancel',
       confirmText: '覆盖并开始',
       cancelText: '取消',
     });
     if (!ok) return; // 取消：留在开始界面，存档不动
   }
-  // 肉鸽模式：无开场滚动动画，直接开始
-  emit('start', { storyMode: false, loadSave, debugMode: debug, route: route.value });
+  emit('start', { storyMode: story, loadSave, debugMode: debug, route: route.value });
 }
 
 // ---------- 故事模式氛围：雪花粒子 + 标题音乐 ----------
@@ -216,7 +212,6 @@ onBeforeUnmount(() => {
 .save-slot { height: 88px; }
 .save-block { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .save-title { font-size: 12px; letter-spacing: 3px; color: #8a8a8a; }
-.save-empty { font-size: 13px; color: #6a6a6a; padding: 4px 0; }
 /* 标题：白字扁平（无发光无投影），字族走标题黑体 */
 .title {
   margin: 0; font-size: 54px; letter-spacing: 8px; color: #f2f2f2;
@@ -239,7 +234,8 @@ onBeforeUnmount(() => {
 }
 .main-btn-story::after, .main-btn-rogue::after, .continue-btn::after, .route-chip::after {
   content: ''; position: absolute; inset: 0; pointer-events: none;
-  background-image: var(--grit); background-size: 256px 256px;
+  /* 静态 URL 由 Vite 按 CSS 产物的位置改写，兼容相对路径部署。 */
+  background-image: url('/ui/grit256.png'); background-size: 256px 256px;
   opacity: .13; mix-blend-mode: screen;
 }
 .main-btn-story:hover, .main-btn-rogue:hover, .continue-btn:hover, .route-chip:hover {
@@ -260,7 +256,7 @@ onBeforeUnmount(() => {
   background: rgba(20, 20, 20, .92); border: 2px solid #8a8a8a;
 }
 
-/* 开局路线（D2）：小芯片一排，深底白字；选中吃体系色描边（语义色白名单） */
+/* 开局路线：小芯片一排，深底白字；选中吃体系色描边（语义色白名单） */
 .route-row { display: flex; gap: 10px; }
 .route-chip {
   font-size: 14px; color: #c2c2c2; cursor: pointer;

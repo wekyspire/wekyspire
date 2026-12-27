@@ -20,18 +20,18 @@ import roomCampfireUrl from '../assets/sounds/room-campfire.wav';
 import powerOnUrl from '../assets/sounds/power-on.wav';
 
 // 音轨登记表：volume/reverb 是默认电平（0..1，reverb 为湿声发送量），生成手感不对就改这里；
-// bus = 'music'（过音乐总线，吃 MUSIC_BUS_LEVEL 削幅）| 'sfx'（直连 master）
+// 全部轨过音乐总线（吃 MUSIC_BUS_LEVEL 削幅）
 const TRACKS = {
-  title:     { url: titleMusicUrl, volume: 0.5, reverb: 0.10, bus: 'music' },
-  battleCh1: { url: battleCh1Url, volume: 0.45, reverb: 0.08, bus: 'music' },
-  wind:      { url: windTowerUrl, volume: 0.55, reverb: 0.28, bus: 'music' },
-  windSoft:  { url: windSoftUrl, volume: 0.45, reverb: 0.34, bus: 'music' },
+  title:     { url: titleMusicUrl, volume: 0.5, reverb: 0.10 },
+  battleCh1: { url: battleCh1Url, volume: 0.45, reverb: 0.08 },
+  wind:      { url: windTowerUrl, volume: 0.55, reverb: 0.28 },
+  windSoft:  { url: windSoftUrl, volume: 0.45, reverb: 0.34 },
   // 休息室氛围床（playRoomAmbience 组合播；音量手感不对改这里）
-  roomIndoor:     { url: roomIndoorUrl, volume: 0.5, reverb: 0.25, bus: 'music' },        // 塔楼室内底噪（无火把）
-  roomIndoorTorch:{ url: roomIndoorTorchUrl, volume: 0.5, reverb: 0.25, bus: 'music' },   // 塔楼室内底噪（带火把）
-  roomCrtHum:     { url: roomCrtHumUrl, volume: 0.22, reverb: 0.04, bus: 'music' },       // 显像管电器白噪（干一点，电气感不吃湿声）
-  roomCampfire:   { url: roomCampfireUrl, volume: 0.45, reverb: 0.15, bus: 'music' },     // 篝火噼啪
-  powerOn:        { url: powerOnUrl, volume: 0.6, reverb: 0.12, bus: 'music' },           // 通电（一次性，老虎机房进房触发）
+  roomIndoor:      { url: roomIndoorUrl, volume: 0.5, reverb: 0.25 },       // 塔楼室内底噪（无火把）
+  roomIndoorTorch: { url: roomIndoorTorchUrl, volume: 0.5, reverb: 0.25 },  // 塔楼室内底噪（带火把）
+  roomCrtHum:      { url: roomCrtHumUrl, volume: 0.22, reverb: 0.04 },      // 显像管电器白噪（干一点，电气感不吃湿声）
+  roomCampfire:    { url: roomCampfireUrl, volume: 0.45, reverb: 0.15 },    // 篝火噼啪
+  powerOn:         { url: powerOnUrl, volume: 0.6, reverb: 0.12 },          // 通电（一次性，商店房进房触发）
 };
 
 let ctx = null;
@@ -39,7 +39,6 @@ let master = null, convolver = null, musicBus = null;
 // 背景乐总线固定电平：在总音量之外再削 50%，给未来的音效留响度头room
 const MUSIC_BUS_LEVEL = 0.5;
 const buffers = new Map();  // key → Promise<AudioBuffer>（预解码常驻）
-const live = new Set();     // 在播音轨句柄
 let music = null;           // 当前音乐轨（单槽位）
 let musicToken = 0;         // 交叉淡化竞态令牌：await 解码期间又来切换时丢弃旧货
 
@@ -106,7 +105,7 @@ function teardown(h) {
 }
 
 /**
- * 播一条轨。返回句柄（stop/trackVolume/trackReverb 用）；once 模式播完自动回收。
+ * 播一条轨。返回句柄（stop/trackVolume 用）；once 模式播完自动回收。
  * opts: { loop=false, volume=轨表默认, reverb=轨表默认, fadeIn=0(秒) }
  */
 export async function play(key, opts = {}) {
@@ -120,7 +119,7 @@ export async function play(key, opts = {}) {
   src.loop = !!opts.loop;
   const gain = ctx.createGain();
   const send = ctx.createGain();
-  src.connect(gain).connect(def.bus === 'sfx' ? master : musicBus);
+  src.connect(gain).connect(musicBus);
   gain.connect(send).connect(convolver);
   const h = { key, src, gain, send, loop: !!opts.loop, volume: opts.volume ?? def.volume, fading: false };
   send.gain.value = opts.reverb ?? def.reverb;
@@ -131,9 +130,8 @@ export async function play(key, opts = {}) {
   } else {
     gain.gain.value = h.volume;
   }
-  src.onended = () => { live.delete(h); teardown(h); };
+  src.onended = () => { teardown(h); };
   src.start();
-  live.add(h);
   return h;
 }
 
@@ -150,9 +148,8 @@ export function stop(h, { fadeOut = 0.8 } = {}) {
   setTimeout(() => { try { h.src.stop(); } catch { /* 已停 */ } }, fadeOut * 1000 + 60);
 }
 
-/** 运行期调音量/混响（setTargetAtTime 短斜坡，ramp 为时间常数）。 */
-export function trackVolume(h, v, ramp = 0.1) { if (h && ctx) h.gain.gain.setTargetAtTime(v, ctx.currentTime, ramp); }
-export function trackReverb(h, r, ramp = 0.1) { if (h && ctx) h.send.gain.setTargetAtTime(r, ctx.currentTime, ramp); }
+/** 运行期调音量（setTargetAtTime 短斜坡，ramp 为时间常数）。 */
+function trackVolume(h, v, ramp = 0.1) { if (h && ctx) h.gain.gain.setTargetAtTime(v, ctx.currentTime, ramp); }
 
 /**
  * 音乐槽：切到 key（默认 loop）。同轨在播则不动；异轨 = 等功率交叉淡化，
@@ -192,6 +189,24 @@ const MORPH_PERIOD = 53;   // 两层主导权轮换周期（秒）
 const MORPH_DEPTH = 0.25;  // 主导轮换幅度（骑在各层 gust 增益上）
 let wind = null;           // { morphSrc, layers: [...] } 单实例
 let windToken = 0;         // 同 musicToken：await 解码期间的竞态丢弃
+// 先记目标，即便从存档直接进房、解码稍后才结束，也要从正确的音量起播。
+let windDuck = 1;
+const windMix = [1, 1]; // 强风、柔风，顺序同 WIND_LAYERS
+
+/** 两条原录音在同一个取景高度下交叉变化。风随挂灯起伏，出云后只余一线高风。 */
+export function mixTowerWind({ snow, storm, mist, stars, gust }) {
+  const strong = snow * 0.80 + storm * (1.04 + 0.32 * gust) + mist * 0.12 + stars * 0.04;
+  const soft = snow + storm * 0.84 + mist * 0.72 + stars * 0.40;
+  for (let i = 0; i < windMix.length; i++) {
+    const target = i ? soft : strong;
+    if (Math.abs(target - windMix[i]) < 0.012) continue;
+    windMix[i] = target;
+    // 事件过场背后塔楼仍在 tick，不得把已经压下去的风重新拉起。
+    if (wind && windDuck > 0) {
+      wind.layers[i].duck.gain.setTargetAtTime(windDuck * target, ctx.currentTime, 0.28);
+    }
+  }
+}
 
 function makeGustLfo(period) {
   const N = 1024;
@@ -240,7 +255,7 @@ export async function playWind({ fadeIn = 3 } = {}) {
     src.buffer = bufs[i];
     src.loop = true;
     const gust = ctx.createGain(); gust.gain.value = l.mean;
-    const duck = ctx.createGain(); duck.gain.value = 1;
+    const duck = ctx.createGain(); duck.gain.value = windDuck * windMix[i];
     const gain = ctx.createGain();
     const send = ctx.createGain(); send.gain.value = def.reverb;
     src.connect(gust).connect(duck).connect(gain).connect(musicBus);
@@ -267,8 +282,9 @@ export async function playWind({ fadeIn = 3 } = {}) {
 
 /** 战斗/事件房把风声压到 0（不切源：回来 duckWind(1) 原样续播）；ramp = setTargetAtTime 时间常数。 */
 export function duckWind(level = 1, ramp = 0.9) {
+  windDuck = level;
   if (!wind || !ctx) return;
-  for (const l of wind.layers) l.duck.gain.setTargetAtTime(level, ctx.currentTime, ramp);
+  wind.layers.forEach((l, i) => l.duck.gain.setTargetAtTime(level * windMix[i], ctx.currentTime, ramp));
 }
 
 /** 收掉风声床（两层同步淡出后停源拆链）。 */
@@ -291,7 +307,7 @@ export function stopWind({ fadeOut = 2 } = {}) {
 // 进房按房型组合播（环境层 + 特色层），离房整体收；篝火休息后单独收火层。
 // 与风声床同位：素材自带有机起伏，不需要 LFO 雕琢——简单 loop 足够。
 let ambience = null;   // Map<key, 句柄> 单实例（同刻只有一个房间在响）
-export async function playAmbience(keys, { fadeIn = 1.2 } = {}) {
+async function playAmbience(keys, { fadeIn = 1.2 } = {}) {
   ensureCtx();
   stopAmbience({ fadeOut: Math.min(fadeIn, 0.8) });
   const map = new Map();
@@ -327,28 +343,18 @@ export function duckAmbienceLayer(key, level = 1, ramp = 0.8) {
 
 /**
  * 房型 → 氛围组合（挂点 = runController 进房换台那拍，与 duckWind(0) 同节拍）：
- *   商店房（瑞米售货机）：室内底噪 + 显像管白噪
- *   老虎机房（含银行机）：进房通一次电（只此一次）+ 室内底噪
+ *   商店房（三机同房：售货机 + 老虎机 + 银行机）：室内底噪 + 显像管白噪，
+ *   进房通一次电（只此一次——机区上电）
  *   营地训练房（篝火+训练桩）：带火把底噪 + 篝火（休息后火层收掉，见 campChoose）
  * 其余房静默（风声已压暗）。未知房型返回 null 不响。
  */
 export function playRoomAmbience(roomType) {
-  if (roomType === 'shop') return playAmbience(['roomIndoor', 'roomCrtHum']);
-  if (roomType === 'slot') {
-    void play('powerOn');   // 进房通电一次性（走 TRACKS 默认电平）
-    return playAmbience(['roomIndoor']);
+  if (roomType === 'shop') {
+    void play('powerOn');   // 机区通电一次性（走 TRACKS 默认电平）
+    return playAmbience(['roomIndoor', 'roomCrtHum']);
   }
-  if (roomType === 'campTraining') return playAmbience(['roomIndoorTorch', 'roomCampfire']);
+  if (roomType === 'campTraining' || roomType === 'campRest') return playAmbience(['roomIndoorTorch', 'roomCampfire']);
   return null;
-}
-
-/** 探针/调试用只读快照。 */
-export function _debug() {
-  return {
-    state: ctx?.state ?? 'uninit', music: music?.key ?? null, wind: !!wind,
-    ambience: ambience ? [...ambience.keys()] : null,
-    live: live.size, loaded: [...buffers.keys()],
-  };
 }
 
 /**
@@ -356,7 +362,7 @@ export function _debug() {
  * （done/total/loadedBytes/totalBytes），由 App 合并进同一条进度。
  * gate = 与美术包**串行下载**的等待门（小水管服务器：同一时刻只跑一条大流量；
  * App 传入「artpack 下载落定」的 promise）。打包路径：单个 audiopack-*.bin 流式
- * 拉取（字节精确进度，取代 HEAD 逐条探测）；无包/失败回退逐条旧路径。
+ * 拉取（字节精确进度）；无包/失败回退逐条路径（HEAD 逐条探测体积）。
  * 失败只降级为静音开局（load 已 catch 落 null），不拦加载门。
  */
 export async function preloadAudio({ onStats, gate = null } = {}) {

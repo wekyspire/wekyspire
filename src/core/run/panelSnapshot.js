@@ -1,4 +1,4 @@
-// 休息阶段面板状态投影：run → 可序列化快照（本次 UI 迁移的**唯一数据下行通道**）。
+// 休息阶段面板状态投影：run → 可序列化快照（**唯一数据下行通道**）。
 //
 // 为什么是 core 纯函数而不是写在 Shell 的 runController 里：
 //   ① 红线——Stage 层不得自行拉取 run 状态；快照由编排器推入（MapStage.setPanel），
@@ -10,14 +10,14 @@
 // 本文件不含任何表现字段：播放进度等纯演出状态（老虎机 spin 速度/位置）留在 Stage，
 // 只有「影响决策与游戏逻辑流程」的东西才进快照。
 //
-// 增量约定：面板逐个迁移，每迁一个在此加一个分支；未迁移的 stage 返回 null，
-// 宿主据此**不装配** Three 面板（对应 Vue 面板仍在渲染）。
+// 没有面板的阶段返回 null，
+// 宿主据此**不装配** Three 面板。
 
 import { getEnemyDefinition } from '../enemies/registry.js';
 import { getRelicDefinition } from '../relics/registry.js';
-import { getSkillDefinition, hasSkill } from '../skills/registry.js';
+import { getSkillDefinition } from '../skills/registry.js';
 import { cardViewFromDef } from '../skills/cardView.js';
-import { isBossFloor, FLOORS_PER_CHAPTER } from './runFlow.js';
+import { isBossFloor, roomOf } from './runFlow.js';
 import { currentQuestion } from './questions.js';
 import { PACKS } from './rewards.js';
 import {
@@ -26,7 +26,7 @@ import {
 import { campOptions, campLocked } from './rooms/camp.js';
 import { trainUpgradeModes } from './rooms/training.js';
 import { slotView, devourableRelics, devourableCards, slotGiftDue, SLOT_GIFTS } from './rooms/slotMachine.js';
-import { canBuy, isShopFloor, shopItemTip } from './rooms/shop.js';
+import { canBuy, shopItemTip } from './rooms/shop.js';
 import { bankView, pendingDebuffViews } from './rooms/bank.js';
 import { gurpasView } from './rooms/gurpas.js';
 import { gatedPromotionTargets, previewPromotionTargets } from './promotion.js';
@@ -49,42 +49,43 @@ export function panelSnapshot(run, extra = {}) {
   }
 }
 
-/** 战前准备（塔楼层）：层数/敌人预告/遗物装卸/进入战斗。 */
+/** 战前准备（塔楼层）：层数/楼层身份/敌人预告/遗物装卸/进入战斗或房间。 */
 export function prepSnapshot(run) {
   const p = run.player;
-  const nextBoss = Math.ceil(run.floor / FLOORS_PER_CHAPTER) * FLOORS_PER_CHAPTER;
   const equipped = new Set(p.equippedRelics);
   return {
     kind: 'prep',
     title: '战前准备',
     floor: run.floor,
     totalFloors: run.totalFloors,
+    storyMode: !!run.storyMode,
+    // 楼层身份（towerLayout kind；事件层掷取后的真实 kind）：预告/主按钮据此分岔
+    floorKind: roomOf(run, run.floor) ?? null,
     cardRemoval: cardRemovalSnapshot(run),
-    toBoss: nextBoss - run.floor,
     atBossFloor: isBossFloor(run.floor),
     // 名字在此解析（注册表反查是 core 纯读），Stage 拿到的直接是可绘文本
     encounter: (run.encounter ?? []).map((e) => {
       const id = e?.defId ?? e;
-      return { defId: id, name: getEnemyDefinition(id)?.name ?? id };
+      return { defId: id, name: getEnemyDefinition(id).name };
     }),
     // 槽位是**权重和**口径（Σcost ≤ relicSlots）：0 槽可白装；非槽位式不进装卸界面
     relicSlots: { used: usedSlots(run), total: p.relicSlots },
     relics: p.relics.map((id) => {
       const def = getRelicDefinition(id);
       const isEquipped = equipped.has(id);
-      const usesLeft = def?.uses != null ? (run.relicUses?.[id] ?? 0) : null;
-      const cost = def?.nonSlot ? 0 : (def?.cost ?? 1);
-      const nonSlot = !!def?.nonSlot;
+      const usesLeft = def.uses != null ? (run.relicUses?.[id] ?? 0) : null;
+      const cost = def.nonSlot ? 0 : (def.cost ?? 1);
+      const nonSlot = !!def.nonSlot;
       return {
         id,
-        name: def?.name ?? id,
-        icon: def?.icon ?? null,   // 无立绘时的特征字回落（遗物装卸区图标烘焙用）
-        rarity: def?.rarity ?? null,
+        name: def.name,
+        icon: def.icon ?? null,   // 无立绘时的特征字回落（遗物装卸区图标烘焙用）
+        rarity: def.rarity ?? null,
         cost,
         nonSlot,
         equipped: isEquipped,
         // 主动遗物的可用性在此判定（Stage 不判断"能不能用"）
-        canUse: !!def?.prepUse && isEquipped && (usesLeft == null || usesLeft > 0),
+        canUse: !!def.prepUse && isEquipped && (usesLeft == null || usesLeft > 0),
         usesLeft,
         // 非槽位式恒生效、不可装备；其余按"Σcost 是否放得下"判定
         canEquip: !nonSlot && !isEquipped
@@ -124,8 +125,7 @@ export function rewardSnapshot(run) {
 
 /**
  * 进阶事件（房间层·模态面板）：选一条主维度突破（维度顺序与等级取自 core）。
- * 首次 0→1 的获赠宣告在进阶幕间的结果页（runCutsceneFlows.ascensionResultPage），
- * 面板不再承担。
+ * 首次 0→1 的获赠宣告在进阶幕间的结果页（runCutsceneFlows.ascensionResultPage）。
  */
 export function ascensionSnapshot(run) {
   const p = run.player;
@@ -153,11 +153,11 @@ export function roomSnapshot(run, extra = {}) {
   const room = run.currentRoom;
   const p = run.player;
   // duty = 待答问句种类（questions.js 单一事实源）：场景端义务门（继续键压暗/拦截提示）
-  // 的统一判据——机器模块不再各自枚举 pending 字段，新增问句种类自动进门。
-  const snap = { kind: 'room', room, money: p.money, relicUses: undefined, duty: currentQuestion(run)?.kind ?? null };
+  // 的统一判据——机器模块不各自枚举 pending 字段，新增问句种类自动进门。
+  const snap = { kind: 'room', room, money: p.money, duty: currentQuestion(run)?.kind ?? null };
 
-  // 售货机（商店房 = room === 'shop'）：货架 + 卡包开出的三选一挂起时优先呈现
-  if (isShopFloor(run.floor) && run.shop) {
+  // 售货机 + 老虎机 + 银行机（商店房 = room === 'shop'，三机同房）：货架 + 卡包开出的三选一挂起时优先呈现
+  if (room === 'shop' && run.shop) {
     snap.shop = {
       floor: run.shop.floor,
       discount: run.shop.discount,
@@ -178,8 +178,8 @@ export function roomSnapshot(run, extra = {}) {
         // 遗物包三选一：picker 条目与老虎机吞噬同构（{id,name,rarity}，RelicScrollPicker 直吃）
         relics: (run.shopPending.choices ?? []).map(id => ({
           id,
-          name: getRelicDefinition(id)?.name ?? id,
-          rarity: getRelicDefinition(id)?.rarity ?? 'C',
+          name: getRelicDefinition(id).name,
+          rarity: getRelicDefinition(id).rarity ?? 'C',
         })),
       } : {
         kind: 'pack',
@@ -197,14 +197,13 @@ export function roomSnapshot(run, extra = {}) {
   const upgradeCards = deckUpgradeCards(run);
   snap.cardRemoval = cardRemovalSnapshot(run);
 
-  // 训练部分：'training'（旧单房，兼容保留）与 'campTraining'（营地&训练场合并房）共用
-  if (room === 'training' || room === 'campTraining') {
+  if (room === 'campTraining') {
     const choices = run.roomData?.drawChoices ?? null;
     const pending = run.roomData?.pendingUpgrade;   // {mode, remaining}
     const modes = trainUpgradeModes(run);
     snap.training = {
       started: !!run.roomData?.trained,  // 训练已开始（升阶已记；合并房里篝火门看它）
-      optionalDone: !!run.roomData?.optionalDone, // 可选段已收束（领过或放弃，不再给抓牌入口）
+      optionalDone: !!run.roomData?.optionalDone, // 可选段已收束（领过或放弃，不给抓牌入口）
       pendingUpgrade: !!pending,                    // 抓卡后的尾款升级 → 不给跳过出口
       upgradeMode: typeof pending === 'object' ? pending.mode : null,   // 已选模式（null = 待选模式）
       upgradeRemaining: typeof pending === 'object' ? pending.remaining : 0,
@@ -217,15 +216,13 @@ export function roomSnapshot(run, extra = {}) {
       })),
       // 选卡界面的候选：模式选定后只列该等阶（twoC→C、oneB→B）；未选模式时给空（先选模式）
       upgradeCards: (typeof pending === 'object' && pending.mode)
-        ? upgradeCards.filter(c => getSkillDefinition(c.defId)?.tier === (pending.mode === 'twoC' ? 'C' : 'B') && c.enabled)
+        ? upgradeCards.filter(c => getSkillDefinition(c.defId).tier === (pending.mode === 'twoC' ? 'C' : 'B') && c.enabled)
         : [],
     };
-    if (room === 'training') return snap;
   }
 
-  // 营地部分：'camp'（旧单房，兼容保留）与合并房共用
-  // 营地不再能升级卡——不下发 upgradeCards
-  if (room === 'camp' || room === 'campTraining') {
+  // 营地部分：合并房与休息事件的 campRest 共用
+  if (room === 'campTraining' || room === 'campRest') {
     snap.camp = {
       options: campOptions(run),
       used: !!run.roomData?.campUsed,     // 本房营地动作已用过（合并房各自一次）
@@ -251,15 +248,15 @@ export function roomSnapshot(run, extra = {}) {
     return snap;
   }
 
-  if (room === 'slot') {
-    // 银行机与老虎机成对出现：状态、利率、超额取款档位与待选词条一并下发；
+  if (room === 'shop') {
+    // 老虎机 + 银行机（与售货机同房）：状态、利率、超额取款档位与待选词条一并下发；
     // 词条附赠的「升级/焚毁一张」走同一份选卡快照（Stage 只认数据，不拉 run 状态）
     snap.bank = {
       ...bankView(run),
       pendingDebuffs: pendingDebuffViews(run),
       upgradeCards: deckUpgradeCards(run).filter(c => c.enabled),
       // 焚毁候选：整副牌组去掉 S 级（词条口径「不会焚 S 级卡」）
-      burnCards: deckUpgradeCards(run).filter(c => getSkillDefinition(c.defId)?.tier !== 'S'),
+      burnCards: deckUpgradeCards(run).filter(c => getSkillDefinition(c.defId).tier !== 'S'),
     };
     const lastSpin = extra.slot?.lastSpin ?? null;
     const view = slotView(run);
@@ -280,7 +277,7 @@ export function roomSnapshot(run, extra = {}) {
         id: g.id, name: g.name, desc: g.desc, effect: g.effect, tint: g.tint,
       })) : null,
       // 转轮在播（布尔）：事实源 = dedicatedSequencer 里还挂着 room:slot-spin 演出指令
-      // （panelExtras 的队列类型化查询）；Stage 播转轮不再读快照——编排器直调宿主
+      // （panelExtras 的队列类型化查询）；Stage 播转轮不读快照——编排器直调宿主
       // playSlotSpin，落定回执走 sequencer。消费面只剩「转动中」置灰（面板/拉杆热区）。
       spinning: extra.slot?.spinning || null,
       lastSpin,
@@ -304,8 +301,8 @@ export function roomSnapshot(run, extra = {}) {
           const def = getRelicDefinition(r.id);
           return {
             id: r.id, name: r.name,
-            rarity: def?.rarity ?? 'C',
-            desc: def?.description ?? '',
+            rarity: def.rarity ?? 'C',
+            desc: def.description,
           };
         }),
       } : null,
@@ -331,14 +328,13 @@ export function roomSnapshot(run, extra = {}) {
  * 注意：gatedPromotionTargets 返回的是**目标 defId 字符串**，不是定义对象。
  */
 /**
- * Boss 奖励的删卡机会（§2.1）：原先只有计数器、没有落地流程；现在与古尔帕斯的删卡服务
+ * Boss 奖励的删卡机会（§2.1）：与古尔帕斯的删卡服务
  * 共用同一套选卡界面（候选 = 整副牌组，不限等阶）。三个面板（prep/reward/room）共用。
  */
 export function cardRemovalSnapshot(run) {
   if (!(run.pendingCardRemoval > 0)) return null;
   const p = run.player;
   return {
-    count: run.pendingCardRemoval,
     removeCards: run.player.deck.map(rt => ({
       uniqueID: rt.uniqueID, defId: rt.defId,
       view: cardViewFromDef(getSkillDefinition(rt.defId), { player: p }),
@@ -358,14 +354,12 @@ export function deckViewEntries(run) {
   const p = run.player;
   return p.deck.map(rt => {
     const def = getSkillDefinition(rt.defId);
-    const targetIds = def ? previewPromotionTargets(run, def) : [];
+    const targetIds = previewPromotionTargets(run, def);
     return {
       uniqueID: rt.uniqueID, defId: rt.defId, power: rt.power ?? 0,
-      // def 未注册（如大改名前的旧档残留 id）退 null view → 画廊按 defId 占位烘焙，
-      // 不拦开界面（与 stagePickerKit 的兜底契约一致）
-      view: hasSkill(rt.defId) ? cardViewFromDef(def, { player: p }) : null,
+      view: cardViewFromDef(def, { player: p }),
       promotes: {
-        name: def?.name ?? rt.defId,
+        name: def.name,
         targets: targetIds.map(id => ({ defId: id, view: cardViewFromDef(getSkillDefinition(id), { player: p }) })),
       },
     };

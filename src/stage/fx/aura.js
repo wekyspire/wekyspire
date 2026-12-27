@@ -1,5 +1,5 @@
-// 常驻 FX 附件系统（buff 光环 / 咏唱点亮 / 敌人特殊状态 overlay 的宿主侧管理器，
-// fx-architecture-plan 定稿）：常驻 FX = 「在/不在」的状态件，不进节拍队列；
+// 常驻 FX 附件系统（buff 光环 / 咏唱点亮 / 敌人特殊状态 overlay 的宿主侧管理器）：
+// 常驻 FX = 「在/不在」的状态件，不进节拍队列；
 // 由显示状态 diff 驱动（set 方法），不做一次性编排（那是 script.js 剧本的领域）。
 //
 // 每个 aura 走四态状态机：entering → active → exiting → dead。

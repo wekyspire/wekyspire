@@ -1,24 +1,30 @@
 {
   "name": "weiqi-chaos",
-  "version": "0.14.12",
+  "version": "0.20.0",
   "private": true,
+  "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node tools/fuzz/battleFuzz.mjs",
+    "test": "npm run test:gpu && node tools/fuzz/battleFuzz.mjs",
+    "test:chapters": "node tools/testChapters.mjs && node tools/testIntentions.mjs && node tools/testStageFx.mjs && node tools/testBattleMotion.mjs && node tools/testFortressPlan.mjs && node tools/testTower.mjs",
     "test:fuzz": "node tools/fuzz/battleFuzz.mjs --games 150",
+    "test:gpu": "node tools/testGpuResources.mjs && node tools/testRenderPipeline.mjs",
+    "test:gpu:browser": "node tools/testRenderBrowser.mjs",
+    "test:gpu:pixels": "node tools/testRenderPixels.mjs",
+    "test:motion:browser": "node tools/testBattleMotionBrowser.mjs",
     "test:browser": "node tools/fuzz/battleFuzzBrowser.mjs"
   },
   "dependencies": {
     "gsap": "^3.13.0",
     "mitt": "^3.0.1",
     "three": "^0.185.1",
-    "vue": "^3.2.0",
-    "vue-router": "^4.5.1"
+    "vue": "^3.2.0"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^4.0.0",
+    "playwright": "^1.66.1",
     "vite": "^4.0.0"
   }
 }

@@ -1,4 +1,4 @@
-// 「幕间流」域（从 runController 抽出的第三个域）——随机事件幕间 + 进阶幕间，
+// 「幕间流」域——随机事件幕间 + 进阶幕间，
 // 都是「切幕 → 对话 + 选项 → 同步结算 → 结果页 → 切幕出场」的同构流。
 // 故事模式将来的章节剧情/古尔帕斯初见对话等新幕间也落在这里。
 //
@@ -7,10 +7,9 @@
 // 生命周期动作在构造之后才初始化（swapRoomToMap/exitSceneAfterCutscene 定义在下方），
 // 箭头闭包捕获词法绑定，运行期才取值，初始化顺序安全。
 // lifecycle 是 runController 注入的房间/舞台生命周期动作（黑幕中点的阶段迁移与换台）。
-// 模块内的 core 调用（eventView/resolveEvent/chooseAscension/chooseAscensionAbility）
-// 随函数一起搬进来。
+// 模块内的 core 调用（eventView/resolveEvent/chooseAscension/chooseAscensionAbility）见下方 import。
 
-import { eventView, resolveEvent } from '../core/run/rooms/event.js';
+import { eventView, resolveEvent, defaultEventChoice } from '../core/run/rooms/event.js';
 import {
   chooseAscension, LEINO_DIMENSIONS, ASCENSION_PLACEHOLDER, FIRST_ASCENSION_GRANT,
   chooseAscensionAbility,
@@ -26,7 +25,7 @@ export function createRunCutsceneFlows(ctx) {
   const { run, runCtx, runPresenter, cutscene, showcase, lifecycle, dedicatedSequencer } = ctx;
   // ctx.notify() 晚绑定；ctx.setRoomScenePending(v) 晚绑定
 
-  // ---- 随机事件（**不做 3D 场景，也不用旧 UI 面板**）----
+  // ---- 随机事件（**不做 3D 场景，也不走 UI 面板**）----
   // 事件 = 对话 + 选项 + 逻辑：进房即播一段**幕间**——背景 CG（占位美术，见 overlay/eventArt.js）
   // + 普通对话 → 摆出选项（`cutscene` 的 dialogue step 原生支持 choices）→ 玩家选 → core 结算
   // → 接着播结果页 → **切幕**回塔楼（事件房没有场景舞台，一直在 MapStage 上）。
@@ -42,34 +41,62 @@ export function createRunCutsceneFlows(ctx) {
       play: playEventSceneChain,
     });
   }
+  async function playOneEvent() {
+    const view = eventView(run, runCtx);      // 确定性抽事件（记进 roomData，重绘不重抽）
+    const bg = eventArtUrlNamed(view.art ?? view.id, view.name);
+    let res = null;
+    await cutscene.play({
+      steps: [
+        { type: 'wipe' },                     // 幕间切幕：黑幕盖住 → 事件画面在幕后就位 → 揭开
+        {
+          type: 'dialogue', bg,
+          pages: [
+            ...view.pages,
+            { speaker: view.name, text: view.prompt ?? '你要怎么做？', choices: view.choices },
+          ],
+          // 同步结算（选完即落账）：效果由事件内容**主动施加**（core/run/runEffects.js），
+          // 这里拿到的只有结果页与一份"发生了什么"的流水——Shell 不解释效果。
+          onChoice: (id) => { res = resolveEvent(run, id, runCtx); },
+        },
+      ],
+    });
+    ctx.notify();                             // 金币/生命变化先反映到塔楼状态栏
+    if (!res) return false;                   // 没选就退出（异常路径：不结算也不离房）
+    if (res.pages.length) await cutscene.play({ steps: [{ type: 'dialogue', bg, pages: res.pages }] });
+    return true;
+  }
   async function playEventSceneChain(done) {
     try {
       duckWind(0);   // 事件房不算塔楼层：幕间期间风声压暗（finally 恢复，正常/异常出口同覆盖）
-      const view = eventView(run, runCtx);      // 确定性抽事件（记进 roomData，重绘不重抽）
-      const bg = eventArtUrlNamed(view.art ?? view.id, view.name);
-      let res = null;
-      await cutscene.play({
-        steps: [
-          { type: 'wipe' },                     // 幕间切幕：黑幕盖住 → 事件画面在幕后就位 → 揭开
-          {
-            type: 'dialogue', bg,
-            pages: [
-              ...view.pages,
-              { speaker: view.name, text: '你要怎么做？', choices: view.choices },
-            ],
-            // 同步结算（选完即落账）：效果由事件内容**主动施加**（core/run/runEffects.js），
-            // 这里拿到的只有结果页与一份"发生了什么"的流水——Shell 不解释效果。
-            onChoice: (id) => { res = resolveEvent(run, id, runCtx); },
-          },
-        ],
-      });
-      ctx.notify();                             // 金币/生命变化先反映到塔楼状态栏
-      if (!res) return false;                   // 没选就退出（异常路径：不结算也不离房）
-      await cutscene.play({ steps: [{ type: 'dialogue', bg, pages: res.pages }] });
+      // 同层可先遇路口再进神龛。沿用一次输入闸与风声包络，切换事件不爬楼。
+      const visited = new Set();
+      while (eventEntryOk()) {
+        if (!await playOneEvent()) return false;
+        visited.add(run.roomData.eventId);
+        const next = run.roomData.pendingOutcome?.event;
+        if (!next) break;
+        if (visited.has(next)) throw new Error('同层事件循环：' + next);
+        // 纸飞机从本层窗户飞出去。短暂揭幕让地图可见，仍在事件输入闸内，
+        // 不提前晋层，也不让随后排队的获得特写挡住飞机。
+        const flight = run.roomData.pendingOutcome?.replyFlight;
+        if (flight && lifecycle.playReplyFlight) {
+          ctx.setRoomScenePending(true);
+          await lifecycle.exitSceneAfterCutscene();
+          try { await lifecycle.playReplyFlight(flight); }
+          catch (err) { console.warn('[event] 回信演出中断', err); }
+        }
+        lifecycle.completeRoom();
+        ctx.notify();
+      }
+      // 事件结局出口：挑战选打 → 一拍切幕直入战斗（楼层未推进、无爬升拍）；
+      // 购物选店 → 换房直切商店房场景。两者都不回塔楼绕圈。
+      const outcome = run.roomData?.pendingOutcome ?? null;
+      if (outcome?.battle) { lifecycle.enterOutcomeBattle(); return true; }
+      if (outcome?.room) { lifecycle.enterOutcomeRoom(() => lifecycle.completeRoom()); return true; }
       // 退出切幕（cutscene 回塔楼本质上和场景切换没区别）：
       // 黑幕盖住 → 阶段迁移 + 塔楼刷新 → 揭幕；获得演出排在揭幕之后（不然会被黑幕吞掉半截）。
       // completeRoom 在此推进楼层 → 揭幕即排相机爬升（事件房不换台，swapRoomToMap 摸不到这里）。
-      // notify 由 transitionStage 中点纪律统一补（beforeSwap 内不再手放——同拍双发纯冗余）
+      // notify 由 transitionStage 中点纪律统一补（beforeSwap 内不手放——同拍双发纯冗余）
       await lifecycle.exitSceneAfterCutscene(() => {
         lifecycle.completeRoom();
         lifecycle.arriveMapFloor();
@@ -80,8 +107,11 @@ export function createRunCutsceneFlows(ctx) {
       // 兜底：幕间出问题也不能把玩家卡在事件房里（用默认选项结算后离房）
       console.warn('[event]', err?.message ?? err);
       try {
-        if (!run.roomData?.eventResolved) resolveEvent(run, eventView(run, runCtx).choices[0]?.id ?? null, runCtx);
+        if (!run.roomData?.eventResolved) resolveEvent(run, defaultEventChoice(run), runCtx);
         if (run.gameStage === 'room') lifecycle.completeRoom();
+        // 结局出口的兜底同口径：切战斗 / 换商店房（completeRoom 已把阶段翻过去）
+        if (run.gameStage === 'battle') lifecycle.enterOutcomeBattle();
+        else if (run.gameStage === 'room' && run.currentRoom === 'shop') lifecycle.enterOutcomeRoom();
         lifecycle.arriveMapFloor();   // 兜底离房若推进了楼层，同样补爬升（幂等）
       } catch { /* 已经结算过/已离房：忽略 */ }
       runPresenter.clear();                     // 异常路径不补演出
@@ -114,9 +144,7 @@ export function createRunCutsceneFlows(ctx) {
       const meta = DIM_META[id] ?? { label: id };
       return {
         id,
-        // 不拼 glyph：字素（炎）与 label 首字同形，会连读成「炎火灵脉」错词；
-        // hint 行「突破火灵脉」即目标口径。
-        label: `${meta.label}`,//（等级 ${run.player.leino?.[id] ?? 0}）`,
+        label: meta.label,
         hint: `突破${meta.label}`,
       };
     }),
@@ -129,8 +157,7 @@ export function createRunCutsceneFlows(ctx) {
     }
     let text = `（${(DIM_META[id] ?? {}).label ?? id} 突破至 ${run.player.leino?.[id] ?? 0} 级：`
       + `生命回复 ${ASCENSION_PLACEHOLDER.healAmount} 点，魏启上限 +${ASCENSION_PLACEHOLDER.manaGain}。`;
-    // 首次点亮该维度：宣告体系赠礼（基石卡直入牌组 + 体系能力；种子包删除后
-    // 获赠展示挪到此处——原来是种子包面板的副标题）
+    // 首次点亮该维度：宣告体系赠礼（基石卡直入牌组 + 体系能力）
     if (run.player.leino?.[id] === 1) {
       const g = FIRST_ASCENSION_GRANT[id];
       if (g) {
@@ -144,7 +171,7 @@ export function createRunCutsceneFlows(ctx) {
   };
 
   /**
-   * 能力授予幕间（精英/大师能力，实装）：进阶结算挂起 ascensionOffer 时播。
+   * 能力授予幕间（精英/大师能力）：进阶结算挂起 ascensionOffer 时播。
    * 选项 = 候选能力（【精英】/【大师】前缀 + 名字与描述）+ 「暂且不取」；
    * 选定即 chooseAscensionAbility 同步结算（null = 跳过，能力池下次进阶还会再出）。
    */
@@ -276,13 +303,9 @@ export function createRunCutsceneFlows(ctx) {
 
   return {
     playEventScene, triggerEvent, leaveEvent,
-    playAscensionScene, chooseAscensionDimension, skipAscension,
-    // 静止态断言（quiescence.js 消费）：幕间流已指令化（*-flow 在队 = 队列忙，断言器自然不采样），
-    // 手写幕间锁已删——本域无剩余无界泄漏位。
-    quiescenceFailures: () => [],
+    playAscensionScene,
     intents: {
       triggerEvent: () => triggerEvent(),
-      leaveEvent: () => leaveEvent(),
       chooseAscensionDimension: (i) => chooseAscensionDimension(i.dimension),
       skipAscension: () => skipAscension(),
     },

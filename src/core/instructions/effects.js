@@ -10,8 +10,9 @@ export function effectOwner(unit, effectId) {
 // 首次获得效果时挂载其 subscriptions（window:'battle'，owner=单位+效果）；
 // 层数扣尽移除时按 owner 注销。本指令不做任何效果名特判。
 export class AddEffectInstruction extends BattleInstruction {
-  constructor({ target, effectId, stacks = 1 }, opts = {}) {
-    super(opts);
+  constructor({ target, effectId, stacks = 1, source = null }) {
+    super();
+    this.source = source;
     this.target = target;
     this.effectId = effectId;
     this.stacks = stacks;
@@ -48,7 +49,7 @@ export class AddEffectInstruction extends BattleInstruction {
       stacks: this.result.stacks,
       delta: this.payload.stacks, // 本次增减（标量过线）：行动姿态只在「获得/叠层」时摆——衰减/扣尽走通用脉冲
       // 效果类型（buff/debuff，标量过线）：舞台行动姿态分流——增强拔起 / 削弱佝偻
-      type: getEffectDefinition(this.effectId)?.type ?? 'buff',
+      type: getEffectDefinition(this.effectId).type,
     });
     return true;
   }

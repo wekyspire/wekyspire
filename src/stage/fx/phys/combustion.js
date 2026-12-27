@@ -2,16 +2,18 @@
 // 世界实例挂 scene.userData.combust（composeRoom 创建、update 驱动 step、BattleStage
 // 装配后 bindPool 接世界粒子池）。B.combustible 的 heat 事件把外温打进部件热量，
 // 点燃/火势/燃尽全部在 step 演化；火焰粒子走 fireProposals 的 GPU 提交通路
-// （材质 fragment 抢槽写位置——本文件只推 uniform，零 CPU 读回）。
+// （每部件一个 compute proposer 做几何表面采样写提案——本文件只推 uniform，
+// 零 CPU 读回）。
 //
 // 部件状态：heat（热量，事件注入 + 邻近辐射累积、随时间冷却）→ tier 0..3
-// （未燃/阴燃/明火/烈焰）。tier≥1 材质着火（uFire 火光 + 提案写端）+ uChar/uBurn
-// 缓慢碳化侵蚀；heat 破 burnoutAt → uGone 快速灰飞 + mesh.visible=false。
+// （未燃/阴燃/明火/烈焰）。tier≥1 材质着火（uFire 火光；proposer 读 uFire 按火势
+// 概率写提案）+ uChar/uBurn 缓慢碳化侵蚀；heat 破 burnoutAt → uGone 快速灰飞
+// + mesh.visible=false。
 // 点燃/烈焰/燃尽阈值 = 族系数 × 部件耐火随机（physProfile.flameResist）——
 // 「本不可燃物品在持续高热下也开始燃烧」：metal/stone 的 igniteAt 是 wood 的 ~3.5 倍。
 import * as THREE from 'three';
 import {
-  Fn, If, Discard, uniform, positionLocal, positionWorld, materialColor,
+  Fn, If, Discard, uniform, positionLocal, materialColor,
   vec2, vec3, vec4, mix, sin, dot, floor, fract, smoothstep, float,
 } from 'three/tsl';
 import { M } from '../../scenes/kit/materials.js';
@@ -105,7 +107,7 @@ export function createCombustion() {
   const world = {
     bindPool(p) {
       pool = p;
-      // 提案清零尾钩子（池 update 序列尾：spawn 读 → 清 → 渲染期物体写）
+      // 提案清零尾钩子（池 update 序列尾：前置 proposer 写 → spawn 读 → 清）
       if (p?.registerTail) p.registerTail(fireProposalClearNode);
       return world;
     },

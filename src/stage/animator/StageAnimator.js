@@ -1,5 +1,5 @@
-// StageAnimator（§4.5）。
-// 注册表 uniqueID → { object3D, state, currentTweens }。两态模型：
+// StageAnimator。
+// 注册表 uniqueID → { object3D, state, current }。两态模型：
 //   free（idle）    无租约——常驻驱动权归 HandSprings（朝 zone 静止位收敛）
 //   leased（animating | dragging）指令动画/玩家拖拽临时租借；租约结束
 //                    （onComplete 或被顶杀）自动回落 free，弹簧从当前姿态零速收养
@@ -12,7 +12,6 @@
 // 缺省取 onComplete（落地语义：被顶杀的动画就地硬化终态并回执）；需要区分
 // 「正常完成/被杀」的调用方显式传 onInterrupt。
 //
-// tween 工厂可注入（缺省 gsap timeline），node 单测用同步假 tween 验证状态机。
 // 完成回调链：BattleStage 在 animate() 的 onComplete 里回发 animation-instruction-finished。
 
 import gsap from 'gsap';
@@ -25,7 +24,7 @@ export const ANIMATOR_STATES = Object.freeze({
 
 const DEFAULT_EASE = 'power2.out';
 
-// 默认 tween：一条 timeline 同步推 position/scale/rotation，返回可 kill 句柄
+// gsap tween：一条 timeline 同步推 position/scale/rotation，返回可 kill 句柄
 // delayMs：延迟启动（用于"停留"节拍——保持某姿态一段时间再进下一步）
 // onUpdate(progress)：逐帧进度回调——只服务通用键补间（进度代理 {t:0→1}）。
 //   gsap 原生 onUpdate 不带实参，这里必须显式回传被补间键的当前值，
@@ -66,118 +65,82 @@ export function gsapTween(object3D, to, { durationMs, ease = DEFAULT_EASE, onCom
 }
 
 export class StageAnimator {
-  /**
-   * @param {object} options
-   *   tween: (object3D, to, opts) => { kill() }   缺省 gsap 实现
-   */
-  constructor({ tween = gsapTween } = {}) {
-    this._tween = tween;
-    this._registry = new Map(); // id -> { object3D, state, tweens: [] }
+  constructor() {
+    this._registry = new Map();
   }
 
   register(id, object3D) {
     if (id == null || !object3D) throw new Error('StageAnimator.register: id 与 object3D 必填');
-    this._killTweens(id);
-    this._registry.set(id, { object3D, state: ANIMATOR_STATES.IDLE, tweens: [] });
+    const old = this._registry.get(id);
+    this._registry.set(id, { object3D, state: ANIMATOR_STATES.IDLE, current: null });
+    this._replace(old, ANIMATOR_STATES.IDLE);
   }
 
   unregister(id) {
-    this._killTweens(id);
+    const old = this._registry.get(id);
     this._registry.delete(id);
+    this._replace(old, ANIMATOR_STATES.IDLE);
+  }
+
+  /** 拆台时静默取消。回调链不应再碰已经拆除的对象。 */
+  cancelAll() {
+    for (const entry of this._registry.values()) {
+      const old = entry.current;
+      entry.current = null;
+      old?.handle.kill();
+    }
+    this._registry.clear();
   }
 
   has(id) { return this._registry.has(id); }
-  getState(id) { return this._registry.get(id)?.state || null; }
-  getObject(id) { return this._registry.get(id)?.object3D || null; }
+  getState(id) { return this._registry.get(id)?.state ?? null; }
+  getObject(id) { return this._registry.get(id)?.object3D ?? null; }
 
-  enterIdle(id) {
-    const entry = this._registry.get(id);
-    if (!entry) return;
-    this._killTweens(id);
-    entry.state = ANIMATOR_STATES.IDLE;
-  }
+  enterIdle(id) { this._replace(this._registry.get(id), ANIMATOR_STATES.IDLE); }
+  enterDragging(id) { this._replace(this._registry.get(id), ANIMATOR_STATES.DRAGGING); }
 
-  enterDragging(id) {
-    const entry = this._registry.get(id);
-    if (!entry) return;
-    this._killTweens(id);
-    entry.state = ANIMATOR_STATES.DRAGGING;
-  }
-
-  /**
-   * 指令动画：推到指定变换。进入 animating（租约），完成后自动回落 idle。
-   * @returns 完成回调在 opts.onComplete
-   * opts.onInterrupt：补间被**他杀**（同 id 新动画/状态切换/unregister）时触发；
-   *   缺省取 onComplete（完成契约杀不死——见文件头）
-   */
   animate(id, to, opts = {}) {
+    return this._drive(id, this.getObject(id), to, opts);
+  }
+
+  /** 自管轨迹。onUpdate(t) 接收 0 到 1 的进度，同样按对象取得租约。 */
+  animateCustom(id, { durationMs = 300, ...opts } = {}) {
+    return this._drive(id, { t: 0 }, { t: 1 }, { durationMs, ...opts });
+  }
+
+  _drive(id, target, to, opts) {
     const entry = this._registry.get(id);
     if (!entry) {
-      // 未注册目标：立即完成而不是静默丢失（否则调用方的 finish 链会断，队列停摆）
       opts.onComplete?.();
       return null;
     }
-    this._killTweens(id);
-    entry.state = ANIMATOR_STATES.ANIMATING;
-    const { onInterrupt = null, ...tweenOpts } = opts;
-    const record = { handle: null, onInterrupt: onInterrupt ?? opts.onComplete ?? null, done: false };
-    const handle = this._tween(entry.object3D, to, {
-      ...tweenOpts,
-      onComplete: () => {
-        record.done = true;
-        const i = entry.tweens.indexOf(record);
-        if (i >= 0) entry.tweens.splice(i, 1);
-        entry.state = ANIMATOR_STATES.IDLE;
-        opts.onComplete?.();
-      },
+    const record = { handle: null, onInterrupt: opts.onInterrupt ?? opts.onComplete };
+    const release = () => {
+      if (entry.current !== record) return false;
+      entry.current = null;
+      entry.state = ANIMATOR_STATES.IDLE;
+      return true;
+    };
+    record.handle = gsapTween(target, to, {
+      ...opts,
+      onComplete: () => { if (release()) opts.onComplete?.(); },
     });
-    record.handle = handle;
-    if (!record.done) entry.tweens.push(record); // 同步假 tween 已完成的直接弃记录
-    return handle;
+    // ctx.kill() 直杀句柄时同步交还租约。协程的拒绝和收尾由剧本负责。
+    record.handle.eventCallback('onInterrupt', release);
+    this._replace(entry, ANIMATOR_STATES.ANIMATING, record);
+    return record.handle;
   }
 
-  /**
-   * 自定义演出动画：补间一个进度代理 t∈[0,1]，逐帧回调 onUpdate(t)——
-   * 曲线飞行/淡入淡出等自管轨迹的动画由此表达，同时保持租约语义
-   * （ANIMATING 期间弹簧让位，完成后自动回落 idle，kill 走注册表）。
-   * onUpdate 只在真 gsap 下逐帧触发；同步测试 tween 至少保证 onComplete
-   * （调用方在 onComplete 里硬化终态，使无 onUpdate 的路径也能落位）。
-   * onInterrupt 缺省取 onComplete（完成契约杀不死——见文件头）。
-   */
-  animateCustom(id, { durationMs = 300, ease, delayMs = 0, onUpdate = null, onComplete = null, onInterrupt = null } = {}) {
-    const entry = this._registry.get(id);
-    if (!entry) {
-      onComplete?.();
-      return null;
-    }
-    this._killTweens(id);
-    entry.state = ANIMATOR_STATES.ANIMATING;
-    const proxy = { t: 0 };
-    const record = { handle: null, onInterrupt: onInterrupt ?? onComplete, done: false };
-    const handle = this._tween(proxy, { t: 1 }, {
-      durationMs, ease, delayMs, onUpdate,
-      onComplete: () => {
-        record.done = true;
-        const i = entry.tweens.indexOf(record);
-        if (i >= 0) entry.tweens.splice(i, 1);
-        entry.state = ANIMATOR_STATES.IDLE;
-        onComplete?.();
-      },
-    });
-    record.handle = handle;
-    if (!record.done) entry.tweens.push(record);
-    return handle;
-  }
-
-  // 他杀补间：kill 句柄后回发 onInterrupt——gsap kill 不放 onComplete，
-  // fx 剧本协程的 ctx.tween/custom 靠它把挂起的 await 收掉（resolve 提前到位语义）
-  _killTweens(id) {
-    const entry = this._registry.get(id);
+  _replace(entry, state, next = null) {
     if (!entry) return;
-    for (const t of entry.tweens) {
-      try { t.handle.kill(); } catch (_) {}
-      try { t.onInterrupt?.(); } catch (_) {}
-    }
-    entry.tweens = [];
+    const old = entry.current;
+    // 先切换所有权再回执。回执可同步泵出下一拍，甚至给同一物体开新轨。
+    // 若旧记录此刻仍在表里，回调会递归杀自己，或者把刚拿到的新租约抹掉。
+    entry.current = next;
+    entry.state = state;
+    if (!old) return;
+    old.handle.kill();
+    try { old.onInterrupt?.(); }
+    catch (err) { console.error('[StageAnimator] 接管回调异常', err); }
   }
 }

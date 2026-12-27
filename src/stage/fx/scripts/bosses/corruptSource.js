@@ -23,6 +23,7 @@
 //   受击（它挨打）：木屑崩落 + 树汁 + 菌网一缩 + 独眼一眨
 //   死亡：眼熄 → 根网回收 → 树体灰塌（孢子一次性释放）
 import * as THREE from 'three';
+import { pinGpuResource, releaseGpuResource } from '../../../gpuResources.js';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
   Fn, uniform, uv as uvOf, mix, attribute, positionLocal,
@@ -88,8 +89,8 @@ function murkQuad({ shade, width, height, name, order = 24 }) {
     if (released) return;
     released = true;
     quad.parent?.remove(quad);
-    geo.dispose();
-    mat.dispose();
+    releaseGpuResource(geo);
+    releaseGpuResource(mat);
   };
   return { quad, release };
 }
@@ -110,7 +111,6 @@ async function tintPulse(ctx, unit, hex, ms = 340) {
 let _eyeTex = null;
 function eyeTexture() {
   if (_eyeTex) return _eyeTex;
-  if (typeof document === 'undefined') return null;
   const S = 128;
   const c = document.createElement('canvas');
   c.width = c.height = S;
@@ -132,6 +132,7 @@ function eyeTexture() {
   g.fillRect(6, 60, 116, 8);
   _eyeTex = new THREE.CanvasTexture(c);
   _eyeTex.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(_eyeTex, 'boss:corruptSource:eye');
   return _eyeTex;
 }
 
@@ -139,7 +140,6 @@ function eyeTexture() {
 let _splinterTex = null;
 function splinterTexture() {
   if (_splinterTex) return _splinterTex;
-  if (typeof document === 'undefined') return null;
   const S = 64;
   const c = document.createElement('canvas');
   c.width = c.height = S;
@@ -157,6 +157,7 @@ function splinterTexture() {
   g.beginPath(); g.moveTo(14, 28); g.lineTo(52, 14); g.stroke();
   _splinterTex = new THREE.CanvasTexture(c);
   _splinterTex.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(_splinterTex, 'boss:corruptSource:splinter');
   return _splinterTex;
 }
 
@@ -164,8 +165,8 @@ function splinterTexture() {
 // 地根网（常驻件 + 酝酿铺开）
 // ---------------------------------------------------------------------------
 
-// 9 条不对称主根的参数（构造期落常量）。len/amp 都以 UV 半幅为 1：
-// len 0.40 ≈ quad 边长的 0.20，铺满后恰好收在边缘熄灭带以内，不会被画布边切。
+// 12 条不对称主根的参数（构造期落常量）。len 以 UV 为单位（quad 全幅 = 1）：
+// len 最大 0.38，铺满后收在边缘熄灭带（半径 0.44 起）以内，不会被画布边切。
 const FIELD_ROOTS = (() => {
   const rnd = (i, k) => {
     const v = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453;
@@ -191,7 +192,7 @@ const FIELD_ROOTS = (() => {
   return out;
 })();
 
-// 地根网：平躺 quad，9 条根系从中心向四周爬。每条根 = 端点锚定双频 S 弯
+// 地根网：平躺 quad，12 条根系从中心向四周爬。每条根 = 端点锚定双频 S 弯
 // （世界单位振幅）+ 不规则粗细（低频鼓包 = 根瘤）+ 单侧湿亮边 + 稀疏霉斑；
 // 根锋是一个球状根瘤（不是行进亮点）。uS = (生长进度, 施法脉冲, 亮度, 时间)。
 function makeRootFieldShade() {
@@ -524,7 +525,7 @@ function makeRootBudShade() {
   });
 }
 
-export async function corruptRootBud(ctx, deps, { at, h = 13, w = 11, ms = 460, zOff = 1.3 }) {
+async function corruptRootBud(ctx, deps, { at, h = 13, w = 11, ms = 460, zOff = 1.3 }) {
   if (!at) return;
   const uS = uniform(new THREE.Vector4(0, 1, 0, 0));
   const uSeed = uniform(Math.random() * 6.28 + 0.01);
@@ -551,7 +552,7 @@ export async function corruptRootBud(ctx, deps, { at, h = 13, w = 11, ms = 460, 
 // ---------------------------------------------------------------------------
 // 根须疾走（3D 藤蔓）：世界空间真几何
 // ---------------------------------------------------------------------------
-// 贴地的花纹面片无论画多细都会读成「地上的线条」——根是立体的。改为沿路径扫掠的
+// 贴地的花纹面片无论画多细都会读成「地上的线条」——根是立体的，所以用沿路径扫掠的
 // 低面数根体：中心线水平蜿蜒、竖直起伏（一段没入土里、一段隆起露头），截面随根瘤
 // 鼓胀，主干上分叉出细根。生长 = 顶点沿路径向根锋收拢（aT 对头进度，根锋收成尖）。
 // 顶点烘焙成世界坐标（mesh 恒等变换）：真深度测试，不覆盖其它单位。
@@ -817,8 +818,8 @@ export function corruptVineRun(ctx, deps, { from, to, ms = 320, tendrils = 5, sp
     if (released) return;
     released = true;
     mesh.parent?.remove(mesh);
-    geo.dispose();
-    mat.dispose();
+    releaseGpuResource(geo);
+    releaseGpuResource(mat);
   };
   ctx.onKill(release);
   const promise = (async () => {
@@ -938,8 +939,8 @@ export function corruptRootEmergence(ctx, deps, { at, h = 13, w = 11, ms = 560 }
     if (released) return;
     released = true;
     mesh.parent?.remove(mesh);
-    geo.dispose();
-    mat.dispose();
+    releaseGpuResource(geo);
+    releaseGpuResource(mat);
   };
   ctx.onKill(release);
   const promise = (async () => {
@@ -1042,7 +1043,7 @@ export function corruptMiasma(ctx, deps, { from, to, ms = 820, width = null }) {
 
   const px = -uz, pz = ux;
   // 云队 = 沿路径固定间距的 7 处「喷团点」+ 2 个随锋线移动的前沿发射点。
-  // 喷团点在前锋经过时短促喷发（0.24s 高率），团粒长寿命滞留——路径被一团团
+  // 喷团点在前锋经过时短促喷发（0.26s 高率），团粒长寿命滞留——路径被一团团
   // 腐云依次填满，轮廓由团块交叠自然形成，不做任何带直边的云带面片。
   const CLOUDS = [
     { t: 0.10, side: -4.0, size: 42, color: 0x7d7562, alpha: 0.11 },
@@ -1112,7 +1113,7 @@ export function corruptMiasma(ctx, deps, { from, to, ms = 820, width = null }) {
           const x = from.x + ux * d + px * f.side;
           const z = (from.z ?? 0) + uz * d + pz * f.side;
           f.em?.setPosition?.(x, (from.y ?? 0) + 2.4, z);
-          if (f.em && frontD >= dist - 0.5) f.em.rate = 0;   // 抵达后锋线不再推进
+          if (f.em && frontD >= dist - 0.5) f.em.rate = 0;   // 抵达后前沿发射点停发
         }
         if (!burst && st.t >= 0.72) {
           burst = true;
@@ -1335,10 +1336,9 @@ export async function corruptLashScar(ctx, deps, { at, dir = 1, scale = 1, ms = 
 // ---------------------------------------------------------------------------
 
 /** 独眼（琥珀光斑，挂立牌局部坐标——随姿态/倾倒；tick 自愈跟随立绘宽度）。 */
-export function ensureEye(unit, onDispose = null) {
+function ensureEye(unit, onDispose = null) {
   if (unit._corruptEye) return unit._corruptEye;
   const tex = eyeTexture();
-  if (!tex) return null;
   const mat = new THREE.SpriteMaterial({
     map: tex, color: 0xffffff, transparent: true, depthWrite: false, depthTest: true,
     blending: THREE.AdditiveBlending, opacity: 0, fog: false,
@@ -1378,7 +1378,7 @@ export function ensureEye(unit, onDispose = null) {
       disposed = true;
       untick();
       sprite.parent?.remove(sprite);
-      mat.dispose();
+      releaseGpuResource(mat);
       if (unit._corruptEye === h) unit._corruptEye = null;
     },
   };
@@ -1402,7 +1402,7 @@ function enemyViews(deps) {
 }
 
 // 召唤数按 core 同口径推算：补到 3 友军，且活体不越过 maxEnemies（DEFAULT_MAX_ENEMIES）。
-// 尸体仍占投影槽位（不参与上限），故 ally/总数都按活体算，槽位预测另用全量 views。
+// 尸体仍占投影槽位（不参与上限），故 ally/总数都按活体算，槽位预测也只按活体占槽。
 function summonCount(deps, unit) {
   const views = enemyViews(deps);
   const aliveAllies = views.filter((v) => v !== unit && !v._dead).length;
@@ -1432,7 +1432,7 @@ function predictSummonSlots(deps, unit, n) {
 // ---------------------------------------------------------------------------
 
 async function corruptBrew({
-  ctx, args, cast, particles, shake, vignette, camera, onStageDispose, runScript, unitById, scene,
+  ctx, args, notify, cast, particles, shake, vignette, camera, onStageDispose, runScript, unitById, scene,
 }) {
   const unit = unitById?.(args?.unit);
   if (!unit) return;
@@ -1450,8 +1450,8 @@ async function corruptBrew({
 
   // 独眼 + 地根网（两者都挂舞台寿命）
   const eye = ensureEye(unit, disposeHook);
-  eye?.setLevel(1);
-  eye?.blink(1);
+  eye.setLevel(1);
+  eye.blink(1);
   const field = createRootField(unit, deps, { size: H * 2.2, level: 0.95, onDispose: disposeHook });
   unit._corruptField = field;
   field.setTarget(1);
@@ -1484,13 +1484,14 @@ async function corruptBrew({
         hit[i] = true;
         void tintPulse(ctx, unit, 0x2e2a1e, 280);
         field.pulse(0.7);
-        eye?.flare(0.5);
+        eye.flare(0.5);
       });
     },
   });
   unit.resetPose?.();
 
   // 雾起：三处低速腐雾（错峰）+ 腐沼光照（压暗偏熄火）
+  notify?.('phaseChange', { id: unit._defId });
   shake.impulse?.(0.22);
   vignette?.pulse?.(0.45);
   const MISTS = [
@@ -1810,10 +1811,10 @@ async function corruptHitBeat(ctx, deps, args) {
   deps.particles?.spawn(feet.x, feet.y + 0.5, {
     color: PX.soil, count: 7, speed: 7, size: 1.2, ttl: 0.6, gravity: -14, z: feet.z,
   });
-  lampPulse(ctx, deps, {
+  ctx.spawn(c => lampPulse(c, deps, {
     name: 'light:fx1', at: chest, color: [0.52, 0.46, 0.32],
     peak: tier === 'heavy' ? 620 : 360, attackMs: 60, decayMs: 260,
-  });
+  }));
   if (tier === 'heavy') {
     deps.shake?.impulse?.(1.1);
     await screenFlash(ctx, deps, { intensity: 0.10, ms: 180, color: 0xd8cdb2 });
@@ -1912,24 +1913,22 @@ export function registerCorruptSourceScripts(register) {
     });
     // 木屑：带湿棱的薄片旋转着崩出去
     const tex = splinterTexture();
-    if (tex) {
-      const n = Math.min(5, 2 + Math.round(dealt / 8));
-      for (let i = 0; i < n; i++) {
-        const side = Math.random() < 0.5 ? -1 : 1;
-        const rec = deps.particles?.spawnSprite?.(px + (Math.random() - 0.5) * H * 0.4, py, {
-          texture: tex,
-          width: 2.2 * s * rand(0.7, 1.2),
-          height: 1.5 * s * rand(0.7, 1.2),
-          z: pz + 2,
-          vx: side * rand(6, 14),
-          vy: rand(7, 15),
-          gravity: -30,
-          drag: 0.4,
-          ttl: rand(0.7, 1.1),
-          scalePop: 0.2,
-        });
-        if (rec) rec.sprite.material.rotation = Math.random() * Math.PI * 2;
-      }
+    const n = Math.min(5, 2 + Math.round(dealt / 8));
+    for (let i = 0; i < n; i++) {
+      const side = Math.random() < 0.5 ? -1 : 1;
+      const rec = deps.particles?.spawnSprite?.(px + (Math.random() - 0.5) * H * 0.4, py, {
+        texture: tex,
+        width: 2.2 * s * rand(0.7, 1.2),
+        height: 1.5 * s * rand(0.7, 1.2),
+        z: pz + 2,
+        vx: side * rand(6, 14),
+        vy: rand(7, 15),
+        gravity: -30,
+        drag: 0.4,
+        ttl: rand(0.7, 1.1),
+        scalePop: 0.2,
+      });
+      if (rec) rec.sprite.material.rotation = Math.random() * Math.PI * 2;
     }
   });
 }

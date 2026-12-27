@@ -3,33 +3,30 @@ import mitt from 'mitt';
 import AnimationSequencer from '../core/anim/sequencer.js';
 import DedicatedSequencer from '../core/anim/dedicatedSequencer.js';
 import Player, { PLAYER_BASE_HP, PLAYER_BASE_AP } from '../core/state/player.js';
-import { createSkillRuntime } from '../core/state/skillRuntime.js';
 import {
   createRun, enterBattle, finishBattle, completeRewards, completeRoom,
-  assembleBattle, isBossFloor, advanceFloor, TOTAL_FLOORS, FLOORS_PER_CHAPTER,
+  assembleBattle, isBossFloor, TOTAL_FLOORS, enterRoomFromPrep,
 } from '../core/run/runFlow.js';
+import { FIRST_CHAPTER_FLOORS } from '../core/run/towerLayout.js';
 import { chooseSkillReward, chooseRewardPack as chooseRewardPackCore } from '../core/run/rewards.js';
 import { restoreRunFromSave } from '../core/run/saveRestore.js';
-import { gatedPromotionTargets } from '../core/run/promotion.js';
-import { getSkillDefinition } from '../core/skills/registry.js';
 import { getEnemyDefinition } from '../core/enemies/registry.js';
 import { getRelicDefinition } from '../core/relics/registry.js';
 import { getAllyDefinition } from '../core/allies/registry.js';
 import { createBridge, EventNames } from '../bridge/index.js';
 import { BattleStage } from '../stage/stages/BattleStage.js';
 import { sceneIdForFloor } from '../stage/scenes/rooms/index.js';
-import { restRecipeFor, mergeRecipeOverride } from '../stage/scenes/rooms/presets.js';
+import { restRecipeFor } from '../stage/scenes/rooms/presets.js';
+import { battleRoomOverride } from './battleRoom.js';
 import { RoomStage } from '../stage/stages/RoomStage.js';
 import { EndStage } from '../stage/stages/EndStage.js';
 import { preloadBattleArt } from '../stage/art/preload.js';
-import { upgradableCards, beginTraining, trainUpgradeStart, trainUpgrade, trainDrawChoices, trainDraw, trainUpgradeModes } from '../core/run/rooms/training.js';
-import { campOptions, campRest, campRecoverRemi, campLocked as campGateLocked } from '../core/run/rooms/camp.js';
-import { SLOT } from '../core/run/rooms/slotMachine.js';
-import { eventView, resolveEvent } from '../core/run/rooms/event.js';
+import { beginTraining, trainUpgradeStart, trainUpgrade, trainDrawChoices, trainUpgradeModes } from '../core/run/rooms/training.js';
+import { campRest, campRecoverRemi, campLocked as campGateLocked } from '../core/run/rooms/camp.js';
 import { createRunContext } from '../core/run/runContext.js';
-import { playMusic, stopMusic, duckWind, playRoomAmbience, stopAmbience, stopAmbienceLayer, duckAmbienceLayer } from './audio.js';
+import { playMusic, stopMusic, duckWind, mixTowerWind, playRoomAmbience, stopAmbience, stopAmbienceLayer, duckAmbienceLayer } from './audio.js';
 import { createRunPresenter } from './runPresenter.js';
-import { ascensionReady, LEINO_DIMENSIONS } from '../core/run/ascension.js';
+import { ascensionReady } from '../core/run/ascension.js';
 import { equipRelic, unequipRelic, prepUseRelic, refreshRunModifiers } from '../core/run/prep.js';
 import { panelSnapshot, deckViewEntries } from '../core/run/panelSnapshot.js';
 import { createRunShowcase } from './runShowcase.js';
@@ -50,11 +47,7 @@ import { recordSave } from './saves.js';
 // run 层 Shell 编排器：Vue 薄壳与 core run 状态机之间的唯一通道。
 // run 本体经 reactive() 暴露（状态只存 id 与数字，代理安全）。
 
-// 起始卡组由开局路线授予（core/run/routes.js，D2）——不再有全局默认卡组。
-
-// PCG 房型开关：true = 战斗房间按章节/Boss 走配方层（scenes/rooms），
-// false = 全部回退手工大厅 dungeon（一键回滚，排查表现问题时用）
-const USE_PCG_ROOMS = true;
+// 起始卡组由开局路线授予（core/run/routes.js）。
 
 // 塔楼抵达节拍时长（ms）：指令 durationMs 与等待侧兜底共用同一数值源
 const FLOOR_ARRIVE_MS = 6000; // 抵达指令保险丝：≥ 爬升动画时长（5s）+ 揭幕余量
@@ -62,9 +55,8 @@ const FLOOR_ARRIVE_MS = 6000; // 抵达指令保险丝：≥ 爬升动画时长�
 /**
  * 等待塔楼抵达动画播完（塔楼高亮块"长出"）。
  *
- * **必须 resolve**：战后剧本与 notify（面板 / 金币 / 资源行刷新）都排在这一拍之后。
- * 早先这里漏了 resolve——网页端每次战后 notify 都不执行（奖励面板不出现、金币停在旧值），
- * 此前只有 Vue 面板靠 reactive 自行刷新才把它掩盖过去。
+   * **必须 resolve**：战后剧本与 notify（面板 / 金币 / 资源行刷新）都排在这一拍之后，
+   * 漏了 resolve 则它们全部不执行（奖励面板不出现、金币停在旧值）。
  *
  * 两道保险丝：① 指令自身 durationMs（队列节拍卫生）；② 等待侧 setTimeout——若指令因
  * 队列被堵而根本没启动，队列那个 durationMs 计时器压根不会被创建（计时器是在
@@ -108,17 +100,18 @@ export function awaitFloorArrive(sequencer, mapStage, { floor, totalFloors, ms =
 export function createRunController({ seed = (Date.now() >>> 0), stageManager = null, mapStage = null, save = null, storyMode = false, debugMode = false, route = 'body', onRestart = null } = {}) {
   // 双 sequencer（双轨拆分）：
   //   · battleSequencer（经典最小形态）= 后端单向数据流——bridge 把战斗 wire 指令排进它、
-  //     舞台演出完在 battleBus 上回执。S2 的「battle/room/tower/cutscene 共队列」就此废除：
-  //     终局→黑幕→塔楼的衔接改走事件/承诺（endBattle 本就等 bridge 收尾后才起幕间链）。
+  //     舞台演出完在 battleBus 上回执。终局→黑幕→塔楼的衔接走事件/承诺
+  //     （endBattle 本就等 bridge 收尾后才起幕间链）。
   //   · dedicatedSequencer（DedicatedSequencer，前端专属）= 房间/幕间/塔楼/问句呈现/
   //     流程指令壳的全部前端编排，持有前端词汇（onEnd/owner/cancelByOwner/tagAll）。
-  //   两实例各自的总线，动画执行器按指令来源分别回执；前端编排的混沌不再触及战斗节拍。
+  //   两实例各自的总线，动画执行器按指令来源分别回执；前端编排的混沌不会触及战斗节拍。
   const animBus = mitt();
   const dedicatedSequencer = new DedicatedSequencer({ bus: animBus, finishedEvent: EventNames.ANIMATION_INSTRUCTION_FINISHED });
   const battleBus = mitt();
   const battleSequencer = new AnimationSequencer({ bus: battleBus, finishedEvent: EventNames.ANIMATION_INSTRUCTION_FINISHED });
+  let closed = false;  // 离局或设备失效后，迟到的切幕、预载和演出回执不能再落盘或换台
   // run 级显示状态权威（与 dedicatedSequencer 对等的状态面）：被节拍逐步推进的前端真值，
-  // 跨场景存活（battle/room/tower），各 Stage 只是它的视图。Phase 1 收编卡牌注册表
+  // 跨场景存活（battle/room/tower），各 Stage 只是它的视图；目前只收编卡牌注册表
   const displayModel = new DisplayModel();
   const isStory = save?.storyMode ?? storyMode; // 读档优先用存档自身的模式
   // 调试局标记：读档以存档自身为准（造档工具产出的档自带 debugMode: true）
@@ -127,20 +120,13 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
     seed: save?.seed ?? seed,
     player: new Player({ maxHp: PLAYER_BASE_HP, maxMana: 3, maxActionPoints: PLAYER_BASE_AP }),
     route: save ? null : route,   // 读档恢复现场，不重复结算路线授予
-    // 生产版封顶第一章：11 层 Boss 打完即终局（胜利/失败）——
-    // 二章及以后的内容与数值还没到能见人的时候。dev 保持全程 44 层。
-    // totalFloors 走 core 的覆盖位：advanceFloor 的终局判定/塔楼高度/层数文案全部随之。
-    totalFloors: import.meta.env.PROD ? FLOORS_PER_CHAPTER : TOTAL_FLOORS,
+    // 肉鸽开放全塔，正式版故事模式仍在第一章结束。
+    totalFloors: import.meta.env.PROD && isStory ? FIRST_CHAPTER_FLOORS : TOTAL_FLOORS,
   }));
   if (save) restoreRunFromSave(run, save); // 恢复原语在 core（headless 工具共用同一份）
-  else {
-    // 调试模式（开始界面勾选 / ?debug=1，仅新开局生效）：直发 GM 卡「一拳」（999 群伤固有）
-    // ——爬塔流程验证工具；读档不吃（调试局的卡组本身已含此卡，随存档走）
-    if (isDebug) run.player.deck.push(createSkillRuntime('onePunch'));
-  }
   // 装备遗物的 run 级修正每次从基准重算（增删装备/读档后都对齐；杜绝逐战叠加）
   refreshRunModifiers(run);
-  run.storyMode = isStory; // 模式口径（扩）：剧情演出 + 瑞米（同伴出战/营地游荡/果实养成）只在故事模式；肉鸽模式无瑞米
+  run.storyMode = isStory; // 模式口径：剧情演出 + 瑞米（同伴出战/营地游荡/果实养成）只在故事模式；肉鸽模式无瑞米
   run.debugMode = isDebug; // 调试局：存档走 debug 槽（saves.modeOf）+ 面板可开
 
   let battleBridge = null;   // markRaw：战斗桥含 kernel/three 引用，不入响应式
@@ -159,7 +145,7 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
   // presenter 只排队，由 runShowcase.flushRunPresentations() 在安全时机（揭幕后）统一播。
   const runPresenter = createRunPresenter();
   const runCtx = createRunContext(run, { presenter: runPresenter });
-  // 显示标量通道（§4.6）：core 即时结算、显示值随队列节拍推进（金币演出首个消费者）。
+  // 显示标量通道：core 即时结算、显示值随队列节拍推进。
   // onApplied = 重推状态栏（落地/对账拍刷新读数）——syncMapStatus 晚绑定箭头。
   const scalars = createDisplayScalars({
     sequencer: dedicatedSequencer,
@@ -179,13 +165,12 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
   // 瑞米区视图（run 快照）：瑞米是故事模式同伴（肉鸽模式整区隐藏）；
   // 故事模式里被打跑 = 未出战整区隐藏；战斗外恒满血（营地语义：每场按满血出战）。
   // 满血值借 createUnit 读（内容定义无静态面板字段可查）。
-  // （攻/盾横幅已删 瑞米意图显示其行动）
   const remiMaxHp = getAllyDefinition('remi')?.createUnit().maxHp ?? null;
   const remiView = () => (!run.storyMode || !remiMaxHp || run.remi.drivenOff)
     ? { present: false }
     : { present: true, hp: remiMaxHp };
   const syncMapStatus = () => {
-    // money 走显示值（§4.6 通道：演出未落地的增量按住不放）；其余标量仍直读 core
+    // money 走显示值（显示标量通道：演出未落地的增量按住不放）；其余标量仍直读 core
     const money = scalars.read('money', run.player.money);
     const status = {
       ap: run.player.maxActionPoints, apMax: run.player.maxActionPoints,
@@ -198,7 +183,7 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
     };
     mapStage?.setStatus(status);
     roomStage?.setStatus(status);   // 场景式休息房：同一份数值推给房间舞台的状态栏/顶端资源行
-    // 金币/遗物在顶端资源行（状态栏不再显示）；战斗护盾不跨阶段残留
+    // 金币/遗物在顶端资源行（状态栏不显示）；战斗护盾不跨阶段残留
     battleStage?.topBar.setMoney(money);
     battleStage?.topBar.setRelics(equippedRelicViews());
     // 卡组 chip 张数 = run 牌组总量（与画廊条目同源；战斗中 run 牌组恒定，notify 落位即准——
@@ -214,19 +199,20 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
   // 调试局（debugMode，含"改过状态的普通局"）写独立的 debug 槽（saves.modeOf）——
   // 真实存档永不被调试动作污染，这是调试模式的安全边界。
   const persist = () => {
-    if (run.gameStage !== 'prep' && run.gameStage !== 'end') return;
+    if (closed || (run.gameStage !== 'prep' && run.gameStage !== 'end')) return;
     recordSave(run);
   };
   // 阶段落定效应：只看 gameStage 值的协议反应，挂在阶段真正落定的时刻——
   // transitionStage 中点（阶段迁移唯一入口）、swapAnyToMap（调试硬重置落定点）、
   // 构造初始（读档落位）。
   const settleStageEffects = () => {
+    if (closed) return;
     persist();   // 检查点：prep（层首）与 end（终局）落盘；战斗内退出 = 回到本层战前
     // prep 入场即预热下场战斗素材：遭遇已知（advanceFloor 已定）、卡组已定
     // （奖励选卡在 reward 阶段完成）——无 cutscene 的普通层也有整个战前准备
     // 阶段可用作加载窗口（幂等：共享缓存按 url 去重）。预热失败只损失加载窗
     //（陈年坏档的死键等），绝不让它炸穿构造/迁移链
-    if (run.gameStage === 'prep') {
+    if (run.gameStage === 'prep' && run.encounter?.length) {
       try { preloadBattleArt({ deck: run.player.deck, ...assembleBattle(run) }); }
       catch (err) { console.warn('[preload] 战前预热失败（照常运行）：', err?.message ?? err); }
     }
@@ -236,7 +222,7 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
   };
   // ---- 获得演出（遗物特写 / 老虎机 / 恶魔 roll / 售货机 / 离开安慰奖）----
   // 「到手那一拍」的编排整体在 runShowcase.js：core 结算已发生，那边只管时序与舞台。
-  // 遗物特写由授予源显式入队（presentRelic），不再 notify 差分。
+  // 遗物特写由授予源显式入队（presentRelic），不经 notify 差分。
   // 这里的引用全部**晚绑定**（箭头闭包捕获词法绑定，运行期才取值）：panelStage/notify 是
   // 本块之后才初始化的 const，slotTake/slotDecline/leaveRoom 是 hoisted function 声明——
   // 构造期不调用它们，初始化顺序安全。
@@ -249,7 +235,7 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
       leaveRoom: () => leaveRoom(),
     },
   });
-  // 问句呈现驱动（P2 问句协议的 shell 侧）：notify 拍差分 core 问句 → 驱动选卡呈现。
+  // 问句呈现驱动（问句协议的 shell 侧）：notify 拍差分 core 问句 → 驱动选卡呈现。
   // 放在 notify 定义之前（notify 体内调用它；引用全部晚绑定）
   const questions = createRunQuestions({
     run,
@@ -269,7 +255,7 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
   // 否则"选完奖励 → 进房"的瞬间塔楼会先铺一帧房间面板（营地/售货机/老虎机），幕间黑幕
   // 随后才盖住。用"待呈现/已呈现"两个条件判定，
   // 不用"有配方"直接推断——无舞台/占位路径仍要把面板留给塔楼层。
-  // 训练改版：**房内进阶**期间（gameStage 'ascension' 且 roomStage 存活——
+  // **房内进阶**期间（gameStage 'ascension' 且 roomStage 存活——
   // currentRoom/roomData 原地保留）也按"房间场景呈现中"处理——阶段模态面板（种子包九选三）
   // 画在 RoomStage 上，塔楼不得再建一份不可见的重复面板（指针已路由到 RoomStage，
   // 见 App.vue activeStage）。离房路径的 ascension 已清 currentRoom/roomStage，条件自然不成立。
@@ -290,6 +276,7 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
   // 紧跟直开选卡的快照新鲜度（选卡器读 panelHost._snap，分布被门控跳过 = 旧快照开卡；
   // 走问句驱动呈现的选卡无此问题——补发拍先分布再 drive）。
   const notify = (opts) => {
+    if (closed) return;
     // 谓词口径：pendingCount 含旁挂指令（battle-span 全程占队、scalar-hold 特写窗 ≤30s、
     // devour-tutor 让位窗）——「队列忙 = 演出在播」是近似而非等价。当前旁挂占队期间
     // 面板本就该静止（战斗期无 run 面板诉求 / 特写窗模态盖屏），近似成立是良性的；
@@ -311,8 +298,8 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
   };
 
   // 空闲沿家政（队列忙→空的每一次翻沿，稳定空闲语义见 dedicatedSequencer.onIdle）：
-  // ①显示标量对账（§4.6 自愈——cancel 不落载荷的孤儿增量贴回）→ ②notify 无条件补发
-  // （P4a 自愈语义：漏喊的刷新在排空拍对账；顺序在 drive 前 = 问句呈现读到新鲜快照）
+  // ①显示标量对账（自愈——cancel 不落载荷的孤儿增量贴回）→ ②notify 无条件补发
+  // （漏喊的刷新在排空拍对账；顺序在 drive 前 = 问句呈现读到新鲜快照）
   // → ③遗物特写队列补排（出货演出收尾拍/上一件被点掉后的下一件）。
   const offIdleHousekeeping = dedicatedSequencer.onIdle(() => {
     scalars.reconcile();
@@ -327,7 +314,7 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
   };
 
   // ---- cutscene（游戏流程手动驱动：对话剧本 + 幕间转场）----
-  // S3：剧本 step 编译为 run sequencer 指令——与战斗/房间/塔楼演出同一时钟。
+  // 剧本 step 编译为 run sequencer 指令——与房间/塔楼演出同一时钟。
   // **切幕器独立于内容播放器**：`sceneWipe` 由 cutscene 播放器驱动、
   // 由 App.vue 的 SceneWipeOverlay 渲染——黑幕的**目的地**可以是 3D 舞台，也可以是一段
   // cutscene 内容（事件房：切幕开始 → 对话/CG 就位 → 切幕结束）。
@@ -348,19 +335,20 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
   // 的 sceneTransition 调用全部走这一份。
   const rawSceneTransition = cutscene.sceneTransition.bind(cutscene);
   // async 转发 swap 的 Promise：wipe step 会 await atCover——黑幕保持到迁移兑现
-  //（battle-entry 的预载就绪揭幕依赖这条链；此前大括号箭头丢返回值，该行为被静默断掉）
+  //（battle-entry 的预载就绪揭幕依赖这条链；丢返回值则该行为被静默断掉）
   cutscene.sceneTransition = (swap = null, opts = undefined) =>
     rawSceneTransition(async () => {
+      if (closed) return;
       director.dismissModals();
       await swap?.();
     }, opts);
 
   /**
-   * transitionStage —— 「阶段迁移 + notify + 换台」的唯一入口（§4.4，P3）。
+   * transitionStage —— 「阶段迁移 + notify + 换台」的唯一入口。
    * 节拍 = 起幕 → 全黑中点：dismissModals（sceneTransition 包装层）→ migrate()
    * （core 迁移 + 舞台换装；可返回 Promise——黑幕保持到兑现，战斗预载就绪才揭幕；
    * 抛错自兜：揭幕照常，notify 不缺席）→ **notify（中点纪律）**：面板/状态栏/问句
-   * 呈现都在黑幕里就位，揭幕即新画面 → 揭幕。migrate 内部**不再手放 notify**。
+   * 呈现都在黑幕里就位，揭幕即新画面 → 揭幕。migrate 内部**不手放 notify**。
    * 单飞 = 'run:transition' 家族标签互等：转场全局串行（sceneTransition 不自带单飞，
    * 并发直调即调用方违约——背靠背转场在此被结构性堵住）。
    * 返回 Promise（揭幕拍 resolve）。
@@ -369,8 +357,9 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
    * 无舞台（headless）时 migrate + notify 同拍直落。
    */
   function transitionStage({ migrate = null, holdMs } = {}) {
+    if (closed) return Promise.resolve(false);
     return new Promise((resolve) => {
-      const enqueued = enqueueFlowInstruction(dedicatedSequencer, {
+      enqueueFlowInstruction(dedicatedSequencer, {
         tag: 'transition', meta: { event: 'run:transition' },
         entryOk: () => true,   // 状态门是外层流程的事（各自 entryOk）；本入口只管节拍纪律
         play: async (done) => {
@@ -435,7 +424,14 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
       // 也走这里：升层可能发生在幕间内部（onChoice 同步结算），爬升的排期点统一放在
       // 各条「揭幕回塔楼」的节拍上（1 层事件房升 2 层没有爬升）。
       arriveMapFloor: () => arriveMapFloor(),
+      playReplyFlight: (kind) => mapStage?.playReplyFlight?.(kind),
       exitSceneAfterCutscene: (fn) => exitSceneAfterCutscene(fn),
+      // 事件结局出口：挑战选打 → completeRoom（room→battle）在战斗切幕的
+      // 黑幕中点落（beforeSwap），一拍直达战斗台不回塔楼；购物选店 → completeRoom
+      // 换房后直接切商店房场景（maybeEnterRestScene 自带切幕与中点 notify）。
+      // 两者都由事件幕间流在结果页播完后调用（见 runCutsceneFlows）。
+      enterOutcomeBattle: () => startOutcomeBattle(),
+      enterOutcomeRoom: (fn) => { fn?.(); void maybeEnterRestScene(); },
     },
   });
 
@@ -457,7 +453,7 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
     playAscensionScene: (opts) => cutsceneFlows.playAscensionScene(opts),
   });
 
-  // ---- 静止态断言器（P0 防回归基建，见 quiescence.js 头注）----
+  // ---- 静止态断言器（防回归基建，见 quiescence.js 头注）----
   // 调试局安装；状态读口挂 window.__quiescence 供 soak 脚本强断言。只断言不修复。
   let quiescence = null;
   if (isDebug) {
@@ -472,8 +468,6 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
       ...(roomScenePending && !roomStage ? ['roomScenePending 悬空（无房间场景）'] : []),
       ...(pendingClearFx && run.gameStage !== 'reward' ? ['楼层通过素材残留'] : []),
     ]);
-    quiescence.add('machines', () => machines.quiescenceFailures());
-    quiescence.add('cutsceneFlows', () => cutsceneFlows.quiescenceFailures());
     // showcase 域不注册静止检查：其全部在途状态（出货指令/恶魔链/待播特写）都是
     // dedicatedSequencer 指令（在队 = 队列忙，断言器自然不采样）或 modal 内
     //（uiBusy = 采样窗口关闭）——静止断言管的是无界泄漏，这里没有无界簿记
@@ -483,14 +477,19 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
       if (!st?._endTurnRequested) return [];
       const key = `${st._snapshot?.turn?.side ?? '?'}:${st._snapshot?.turn?.count ?? -1}`;
       return key === st._endTurnLockKey ? ['结束回合锁未随新回合快照释放'] : [];
-    });
-    // 战斗卡死谓词（span 闸门保险丝本体）：活着却既不等输入也不推进，连续 3 拍才算
+    }, { persist: 3 });
+    // 战斗卡死谓词（span 闸门保险丝本体）：活着却既不等输入也不推进，连续 3 拍才算。
+    // ⚠ 玩家自由操作期是合法长寿命态：pendingInput 只表示结算期选牌/确认，普通玩家回合
+    // 内核在 PlayerTurnInstruction 里 WAIT、不挂 pendingInput——漏判会把「玩家思考」
+    // 当成卡死，6 秒后误杀 span 闸门。
     quiescence.add('battlePredicate', () => {
       const b = battleBridge;
       if (!b || b.isFinished()) return [];
+      const proj = b.getProjection();
+      if (proj?.turn?.side === 'player') return [];
       const stuck = battleQuiescent({
         alive: true,
-        pendingInput: b.getProjection()?.pendingInput != null,
+        pendingInput: proj?.pendingInput != null,
         queueCount: queueIdle() ? 0 : 1,
       });
       return stuck ? ['战斗活着但既不等输入也不推进（疑似卡死）'] : [];
@@ -513,9 +512,9 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
   let disarmSpanGate = null; // battle-span 闸门的生命周期句柄（armBattleSpanGate 返回）
 
   /**
-   * battle-span 闸门（幽灵指令，P1 词汇表的首个活体）：战斗开始入队、BATTLE_END
+   * battle-span 闸门（幽灵指令）：战斗开始入队、BATTLE_END
    * 回执（result 随回执带走）。tags 退出 'all'——战斗节拍不等它（否则全队死锁）；
-   * 「战中入账、战后播」的指令用 waitTags: ['all','battle-span'] 排队（P2+ 消费）。
+   * 「战中入账、战后播」的指令用 waitTags: ['all','battle-span'] 排队。
    * 保险丝 = 语义谓词（createPredicateFuse）：离战未收 → 清场收闸；战中卡死
    * （活着却既不等输入也无指令推进）→ timeout 引爆并计入 timeoutCount。
    */
@@ -542,9 +541,14 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
         if (run.gameStage !== 'battle') return true; // 离战而闸未收（调试硬重置/异常）：清场
         const b = battleBridge;
         if (!b || b.isFinished()) return false;
-        // 双 sequencer 后「无活动」须两队列同看：战斗节拍在 battleSequencer（敌方
+        const proj = b.getProjection();
+        // 玩家自由操作期 = 合法长寿命态（pendingInput 只覆盖结算期选牌/确认，
+        // 普通玩家回合在 PlayerTurnInstruction 里 WAIT）。把它当卡死 = 玩家思考
+        // 超过保险丝就误杀闸门。
+        if (proj?.turn?.side === 'player') return false;
+        // 双 sequencer 下「无活动」须两队列同看：战斗节拍在 battleSequencer（敌方
         // 回合演出期间 pendingInput 为空但队列在跑——漏看会把正常节拍误判成卡死）
-        return b.getProjection()?.pendingInput == null
+        return proj?.pendingInput == null
           && battleSequencer.pendingCount === 0
           && !dedicatedSequencer.findPending(i => i.id !== gateId);
       },
@@ -555,33 +559,36 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
     });
     return () => { stopFuse(); dedicatedSequencer.cancelByOwner(bridge); };
   }
-  function startBattle() {
-    if (run.gameStage !== 'prep') return;
-    if (dedicatedSequencer.findPending(i => i.meta?.event === 'run:battle-entry')) return;
+  // 战斗开场公共内核：装配（含素材预载）→ 黑幕中点建台换景 → 装闸门/监听 → 揭幕。
+  // 两条入口共用：prep 主按钮（startBattle，先 enterBattle）与挑战事件播完直开
+  // （startOutcomeBattle——core 已在 completeRoom 的 pendingOutcome 里把 room 切成 battle）。
+  function enqueueBattleEntry({ entryOk, beforeSwap = null }) {
     // 素材预载即刻发起（不等黑幕）：立绘/卡图进共享缓存，战前剧本（cutscene）
-    // 与黑幕转场的整段窗口都用于加载；BattleStage 建视图时同步命中，不再
+    // 与黑幕转场的整段窗口都用于加载；BattleStage 建视图时同步命中，不会
     // "占位后补挂"。assembleBattle 是纯读取（encounter/remi/种子派生），
-    // 可先于 enterBattle 调用，doSwap 复用同一份装配
-    const assembled = assembleBattle(run);
+    // 可先于阶段迁移调用，doSwap 复用同一份装配。挑战事件路径在 enqueue 时
+    // encounter 还没落（completeRoom 在切幕中点才写）——先借 pendingOutcome 装配。
+    const source = run.encounter?.length ? run : { ...run, encounter: run.roomData?.pendingOutcome?.battle };
+    let entryStage = null;
+    const assembled = assembleBattle(source);
     preloadBattleArt({ deck: run.player.deck, ...assembled });
     const doSwap = async () => {
-      enterBattle(run);
+      if (closed) return;
+      beforeSwap?.();
       const { enemies, allies, seed } = assembled;
+      battleBridge?.dispose();
       const bridge = createBridge({ runState: run, enemies, allies, seed, frontendBus: battleBus, sequencer: battleSequencer });
       battleBridge = markRaw(bridge);
       if (stageManager) {
         battleStage?.dispose(); // 上一场舞台即刻释放（场景图 + composer 渲染目标）
-        const sceneId = USE_PCG_ROOMS ? sceneIdForFloor(run.floor) : 'dungeon';
-        // Boss 房间覆写（敌人 def roomOverride）：Boss 把房间改成自己的
-        // 主题房——pyro 全场压暗 + 木质装饰品大增（转段「烧起来」的燃料与明暗落差）
-        const roomOverride = enemies.reduce(
-          (ovr, u) => mergeRecipeOverride(ovr, getEnemyDefinition(u.defId)?.roomOverride), null);
+        const sceneId = sceneIdForFloor(run.floor);   // 战斗房间按章节/Boss 走配方层（scenes/rooms）
         // 房间种子 = 战斗种子 + 层号派生：同层同种子恒定同布局，重打同层房间不变
         battleStage = new BattleStage({
           bridge, stageManager, displayModel, scene: sceneId, sceneSeed: `${seed}:room:${run.floor}`,
-          roomOverride,
+          roomOverride: battleRoomOverride(run.floor, run.seed, enemies, allies),
         });
         // 战后奖励面板落在战斗舞台上：意图出口与塔楼层同一套
+        entryStage = battleStage;
         battleStage.setPanelIntentHandler(dispatchPanelIntent);
         battleStage.setRunSequencer(dedicatedSequencer);   // 得卡演出的指令化挂点（与切幕/清层串行）
         stageManager.setStage(battleStage);
@@ -593,33 +600,83 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
       // 战斗生命周期监听：注册序即发射序——闸门先自收（result 落回执），endBattle 再做清场
       bridge.backendBus.on(EventNames.BATTLE_LOG, pushLog);
       bridge.backendBus.on(EventNames.BATTLE_END, ({ result }) => endBattle(result, bridge));
-      bridge.start();
-      // 黑幕后直接应用首帧投影：战斗演出指令排在队列中的 wipe 指令之后，揭幕前
-      // 不会启动——若等首拍 sync，整个黑幕期间场景是空的（单位/卡牌揭幕后才迟到的
-      // 根因）。先建好视图，whenReady 才能真实感知在途加载并保持黑幕到就绪；
-      // 队列随后重放的更早 sync 节拍（如 battleStart 的空手牌快照）被显示时刻
-      // 单调守卫丢弃，显示状态不会倒退（否则手牌"闪没又闪回"）
-      battleStage?.applyProjection(bridge.getProjection());
-      log.length = 0;
-      await battleStage?.whenReady(); // 预载完成信号（超时兜底）→ 揭幕（notify 由 transitionStage 在兑现后补）
+      // 切幕和战斗用不同队列。首绘编译可能已超过造牌的超时阈值，先挡住战斗节拍，
+      // 等黑幕下预载和首绘结束（whenReady 自带超时）再让第一段动画开始计时。
+      const readyId = battleStage ? battleSequencer.enqueueInstruction({ meta: { event: 'battle:first-frame' } }) : null;
+      try {
+        bridge.start();
+        // 直接建好首帧视图供预载。之后入队的旧快照会被显示时刻的单调守卫丢弃。
+        battleStage?.applyProjection(bridge.getProjection());
+        log.length = 0;
+        await battleStage?.whenReady();
+      } finally {
+        if (readyId != null) battleSequencer.finish(readyId);
+      }
     };
     enqueueFlowInstruction(dedicatedSequencer, {
       tag: 'battle-entry', meta: { event: 'run:battle-entry' },
-      entryOk: () => run.gameStage === 'prep',
+      entryOk,
       play: async (done) => {
         try {
-          await playPendingCutscenes(); // prep 阶段命中项（Boss 层 = preBoss）
-          await transitionStage({ migrate: doSwap, holdMs: 250 });
+          if (run.gameStage === 'prep') await playPendingCutscenes(); // prep 入口命中项（Boss 层 = preBoss）
+          const revealed = await transitionStage({ migrate: doSwap, holdMs: 250 });
+          if (revealed && !closed && entryStage && battleStage === entryStage) entryStage.onRevealed();
         } finally { done(); }
       },
     });
   }
 
-  // 退场（调整节拍）：**先落战后奖励、不切幕、也不换舞台** ——
+  function startBattle() {
+    if (closed) return;
+    if (run.gameStage !== 'prep') return;
+    if (!run.encounter?.length) return;   // 房间类层无遭遇：主按钮该走 enterRoom（防御迟到点击/旧面板）
+    if (dedicatedSequencer.findPending(i => i.meta?.event === 'run:battle-entry')) return;
+    enqueueBattleEntry({
+      entryOk: () => run.gameStage === 'prep' && !!run.encounter?.length,
+      beforeSwap: () => enterBattle(run),
+    });
+  }
+
+  /** 挑战事件播完直开战（core 已落 'battle' 或仍在 'room' 待 completeRoom 落 battle；
+   *  无 prep/战前剧本，幕间黑幕直接切入战斗——battle-entry 指令自带切幕与模态清算）。 */
+  function startOutcomeBattle() {
+    const ready = () => run.gameStage === 'battle' || (run.gameStage === 'room' && !!run.roomData?.pendingOutcome?.battle);
+    if (!ready()) return;
+    if (dedicatedSequencer.findPending(i => i.meta?.event === 'run:battle-entry')) return;
+    enqueueBattleEntry({
+      entryOk: ready,
+      beforeSwap: () => { if (run.gameStage === 'room') completeRoom(run); },
+    });
+  }
+
+  /**
+   * prep → 房间（房间类楼层的唯一进房入口；prep 是楼层统一入口）。
+   * core 迁移（enterRoomFromPrep：进房副作用 + currentRoom）→ 强制刷新（面板翻面）→
+   * 进房演出派发（事件幕间 / RoomStage 配方房 / 无配方占位面板）。
+   */
+  function enterRoomFromPrepFlow() {
+    if (run.gameStage !== 'prep') return;
+    if (dedicatedSequencer.findPending(i => i.meta?.event === 'run:room-entry-direct')) return;
+    enqueueFlowInstruction(dedicatedSequencer, {
+      tag: 'room-entry', meta: { event: 'run:room-entry-direct' },
+      entryOk: () => run.gameStage === 'prep',
+      play: async (done) => {
+        try {
+          enterRoomFromPrep(run);
+          roomScenePending = run.currentRoom === 'event' || !!restRecipeFor(run.currentRoom);
+          notify({ force: true });     // 面板即刻翻面（塔楼层不铺房间面板）
+          enterRoomPresentation();
+        } finally { done(); }
+      },
+    });
+  }
+
+  // 退场：**先落战后奖励、不切幕、也不换舞台** ——
   // 奖励 overlay 直接盖在**战斗房间**上（面板由战斗舞台承载，见 notify 的 reward 分支）；
   // 领完/跳过奖励后（claimReward → afterRewardToFloor）才切幕，并在**黑幕中点**把舞台
   // 换成塔楼层、播"楼层 clear（当前层高亮块长出）"动画。
   function endBattle(result, bridge) {
+    if (closed || battleBridge !== bridge) return;
     // 楼层通过演出的素材捕获（必须在 finishBattle 之前——此后 encounter/楼层语义翻篇）：
     // 胜利才演；编成名称反查定义表（encounter 元素可能是缩放描述符或裸 id）
     if (result === 'victory') {
@@ -642,10 +699,11 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
     if (result !== 'victory') stopMusic({ fadeOut: 2 }); // 战败即收战斗曲；胜利留到回塔（swapBattleToMap）再收
     disarmSpanGate?.();   // 闸门 onEnd（先注册）已自收带 result；此处停保险丝 + cancelByOwner 清残
     disarmSpanGate = null;
+    bridge.dispose();
     battleBridge = null;
     // 战斗落定即推状态栏：链条末尾的 notify 要等爬塔动画播完，战后血量/金币等不起。
     notify({ force: true });   // 推 reward 面板（契约：奖励 overlay 即刻可交互——不随门控推迟），背景仍是战斗房间
-    if (run.gameStage === 'end') void enterEndScreen();   // 败北线：finishBattle 落 'end'（notify 不再背终局路由）
+    if (run.gameStage === 'end') void enterEndScreen();   // 败北线：finishBattle 落 'end'（notify 不背终局路由）
   }
 
   /**
@@ -655,7 +713,7 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
    */
   async function afterRewardToFloor() {
     // ① 切幕：**黑幕中点**换舞台（战斗房 → 塔楼）+ 收起奖励 overlay、换上新阶段面板；
-    //    揭幕露出的是塔楼（此前战斗一结束就瞬切塔楼，奖励面板浮在塔楼前，节拍对不上）
+    //    揭幕露出的是塔楼
     await transitionStage({ migrate: swapBattleToMap });
     // ② 楼层通过：刚清掉那层的敌人残影逐个开裂→灰暗→崩解成灰（与爬升同拍起跑；
     //    本层有房间时 floor 未推进、相机原地不动——残影在静止取景里完整演完）
@@ -681,10 +739,16 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
       .map(([defId, count]) => ({ name: getEnemyDefinition(defId)?.name ?? defId, count }));
     kills.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh'));
     const victory = run.result === 'victory';
+    const stoppedAtClouds = victory && run.floor < run.totalFloors;
     return {
       result: run.result,
-      title: victory ? (import.meta.env.PROD ? '第一章·完' : '登顶成功') : '倒在了塔中',
-      subtitle: victory ? `通关全塔 ${run.totalFloors} 层` : `止步于第 ${run.floor} 层（共 ${run.totalFloors} 层）`,
+      floor: Math.min(run.floor, run.totalFloors), totalFloors: run.totalFloors,
+      stoppedAtClouds, carriesLetter: !!run.eventFlags?.cloudLetter,
+      weatherEntry: run.eventFlags?.weatherEntry ?? null,
+      title: !victory ? '倒在了塔中' : stoppedAtClouds ? '越过云海'
+        : run.totalFloors === FIRST_CHAPTER_FLOORS ? '第一章 完' : '登顶成功',
+      subtitle: !victory ? `止步于第 ${run.floor} 层（共 ${run.totalFloors} 层）`
+        : stoppedAtClouds ? `前三章通关 · 第 ${run.floor} 层` : `通关全塔 ${run.totalFloors} 层`,
       kills,
       deckCount: run.player.deck.length,
       goldEarned: run.stats?.goldEarned ?? 0,
@@ -708,7 +772,8 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
       battleStage?.dispose(); battleStage = null;
       roomStage?.dispose(); roomStage = null;
       endStage = markRaw(new EndStage({
-        stageManager, bus: animBus, view: endViewOf(),
+        view: endViewOf(),
+        onWeather: mixTowerWind,
         onAction: (action) => { if (action === 'restart') onRestart?.(); },
       }));
       endStage.attachInput({ stageManager, bus: animBus });
@@ -734,14 +799,13 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
     notify();
   }
   function claimReward(defId = null) {
+    if (closed) return;
     if (run.gameStage !== 'reward') return; // 防迟到重复点击
     chooseSkillReward(run, defId);
     completeRewards(run);
-    if (run.gameStage === 'end') { void enterEndScreen(); notify(); return; } // 登顶终局：直调结算屏路由（不再借 notify 触发），不回塔楼
-    if (run.gameStage === 'room') {
-      // 将要用幕间/房间场景呈现的房间：先置"待呈现"，notify 与切幕之间塔楼层不再铺房间面板
-      if (run.currentRoom === 'event' || restRecipeFor(run.currentRoom)) roomScenePending = true;
-    }
+    if (run.gameStage === 'end') { void enterEndScreen(); notify(); return; } // 登顶终局：直调结算屏路由（不借 notify 触发），不回塔楼
+    // 战斗层战后**直接下一层**（completeRewards 已推进），不进房——
+    // roomScenePending 只有 prep 进房路径（enterRoomFromPrepFlow）会置位。
     // 奖励环节结束 → （Boss 删卡机会就地弹选卡）→ 切幕回塔楼 → clear 动画 → 战后剧本 → 进房
     // 整条收尾 = 'run:reward-exit' 流程指令（队列单飞）：Boss 删卡是玩家节奏段，没落定
     // 不切幕（选卡不会被黑幕中途吞掉）；afterRewardToFloor 内部的切幕/剧本步骤排同一
@@ -758,16 +822,16 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
     });
   }
 
-  // ---- 舞台路由（stageDirector，§4.4）+ 场景式休息房（第一间 = 赌厅 casino）----
+  // ---- 舞台路由（stageDirector）+ 场景式休息房（第一间 = 赌厅 casino）----
   // panel/fx/input/dismiss 四个路由问题从 director 一处派生（引用晚绑定）：
   // 全屏选卡/选遗物/获得物特写画在**当前活动舞台**的 uiScene 上（只有活动舞台会被渲染）。
-  // ⚠ 不含 battle 曾是 bug：Boss 遗物在 finishBattle 即入账（gameStage 已是 'reward'），
-  // 特写差分播到未渲染的 mapStage 上被无声吞掉。
+  // ⚠ 必须含 battle：Boss 遗物在 finishBattle 即入账（gameStage 已是 'reward'），不含
+  // battle 时特写会画到未渲染的 mapStage 上被无声吞掉。
   const director = createStageDirector({
     battle: () => battleStage, room: () => roomStage,
     map: () => mapStage, end: () => endStage,
   });
-  const panelStage = director.panelStage;   // 本控制器内的既有消费面不动，指向一处派生
+  const panelStage = director.panelStage;   // 本控制器内的 panelStage 消费面都指向这一处派生
   // gameStage 落到 'room' 且该房类型有配方（restRecipeFor）时，用**幕间黑幕**切到房间场景
   // （RoomStage）；没有配方的房间类型继续走塔楼层 + 占位面板，不切场景。
   // 离开由玩家**主动**发起（房间右下角「继续前进」箭头）→ 同样走黑幕回塔楼。
@@ -779,6 +843,7 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
       roomStage = markRaw(new RoomStage({
         recipe,
         seed: `${seed}:rest:${run.floor}`,
+        floor: run.floor,
         stageManager,
         bus: animBus,
         snap: panelSnapshot(run, panelExtras()),
@@ -813,8 +878,9 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
   function enterRoomPresentation() {
     if (run.gameStage !== 'room') return;
     if (run.currentRoom === 'event') { void cutsceneFlows.playEventScene(); return; }   // 事件房风声由幕间流压暗
-    // 赌厅进房钩子：吞噬教学/恶魔解说的电平覆盖（正常触发在机器意图拍；这里兜恢复/重进）
-    if (run.currentRoom === 'slot') machines.onSlotRoomEntered();
+    // 商店房进房钩子（老虎机在商店房里）：吞噬教学/恶魔解说的电平覆盖（正常触发在
+    // 机器意图拍；这里兜恢复/重进/购物事件换房）
+    if (run.currentRoom === 'shop') machines.onSlotRoomEntered();
     // 无配方房（古尔帕斯）：留在塔楼画面 + 面板，但也不算塔楼层——同样压暗；
     // 有配方房的压暗在 enterRestRoomScene 换台那拍
     void maybeEnterRestScene().then((entered) => { if (!entered) duckWind(0); });
@@ -824,13 +890,13 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
    * 有配方且当前不在房间场景时进入（幂等：并发/重复调用只切一次）。
    * 单飞纪律归队列（'run:room-entry'）：进房切幕期间的重复触发排队尾，轮到时
    * roomStage 已就位（或局面翻篇）即自灭；返回 Promise 在流程收尾拍落定
-   * （消费方只有 duckWind 回落兜底，等真值不等切幕也行——但保持旧语义零漂移）。
+   * （消费方只有 duckWind 回落兜底，等真值不等切幕也行）。
    */
   function maybeEnterRestScene() {
     if (roomStage || run.gameStage !== 'room' || !restRecipeFor(run.currentRoom)) return Promise.resolve(false);
     if (dedicatedSequencer.findPending(i => i.meta?.event === 'run:room-entry')) return Promise.resolve(false);
     return new Promise((resolve) => {
-      const enqueued = enqueueFlowInstruction(dedicatedSequencer, {
+      enqueueFlowInstruction(dedicatedSequencer, {
         tag: 'room-entry', meta: { event: 'run:room-entry' },
         entryOk: () => !roomStage && run.gameStage === 'room' && !!restRecipeFor(run.currentRoom),
         play: async (done) => {
@@ -843,8 +909,8 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
   }
   /**
    * 离开房间场景：黑幕中点换回塔楼层。
-   * @param beforeSwap 在**黑幕盖住之后**执行（核心阶段迁移 + notify 都放这里）——这是用户
-   *   的节拍：先起幕间切幕演出，再同步 state、转移场景，最后揭幕。
+   * @param beforeSwap 在**黑幕盖住之后**执行（核心阶段迁移 + notify 都放这里）——节拍是
+   *   先起幕间切幕演出，再同步 state、转移场景，最后揭幕。
    *   在前端状态必然经历一瞬"旧场景 + 新快照"（面板突变/取景突变）的场合，只有把同步
    *   压进黑幕里才能让那些 invalid 中转帧完全不被看见。
    */
@@ -857,8 +923,8 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
     duckWind(1); // 回塔：风声床恢复全量
     if (stageManager && mapStage) mapStage.setFloor(run.floor, run.totalFloors); // 塔楼先摆到新层；抵达动画随后播
     // 先释放战斗舞台、**后**换台：BattleStage 无 onExit，全部清理在 dispose——其中
-    // shake.dispose 会把相机回基位。此前先 setStage 后 dispose，塔楼机位（onEnter 刚摆）
-    // 被回退到战斗基准机位：塔/雪原全在雾外，战后揭幕只剩天空穹的灰蓝。
+    // shake.dispose 会把相机回基位。若先 setStage 后 dispose，塔楼机位（onEnter 刚摆）
+    // 会被回退到战斗基准机位：塔/雪原全在雾外，战后揭幕只剩天空穹的灰蓝。
     // 换台发生在黑幕中点，先拆后换并不可见。
     battleStage?.dispose();
     battleStage = null;
@@ -872,7 +938,7 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
     stopAmbience(); // 房间氛围床随房收掉
     if (stageManager && mapStage) mapStage.setFloor(run.floor, run.totalFloors);
     // 先释放房间舞台、后换台（同 swapBattleToMap）：dispose→onExit 的基准机位还原
-    // 不得晚于塔楼 onEnter 的新机位——此前顺序反了，只靠随后的爬升 tween 逐帧覆写
+    // 不得晚于塔楼 onEnter 的新机位——顺序反了，只靠随后的爬升 tween 逐帧覆写
     // 相机侥幸掩盖。
     roomStage?.dispose();
     roomStage = null;
@@ -889,14 +955,14 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
   /**
    * **调试用**：把当前舞台无条件换回塔楼（战斗/房间舞台全拆，含各自的 uiScene 覆盖层）。
    * 不推进任何 core 阶段——core 状态由 runDebug 的原语负责，这里只管"画面别留在旧场景里"。
-   * 转场单飞已归队列：在途的转场指令自会走完/自灭（gameStage 翻篇后 entryOk 拒），
+   * 转场单飞归队列：在途的转场指令自会走完/自灭（gameStage 翻篇后 entryOk 拒），
    * 这里只复位面板抑制位与揭示横幅。
    */
   function swapAnyToMap() {
     duckWind(1); // 回塔楼画面即恢复风声（调试硬重置可能发生在战斗压暗态）
     stopAmbience(); // 调试硬重置可能发生在房间氛围态
     // 先清队列再对账：在队的飞行指令若不摘，落地拍会把已清零的 delta 顶成正
-    dedicatedSequencer.cancelAll();
+    cancelPresentation();
     scalars.reconcile(true);   // 显示标量强贴（世界拆除：演出中断不留永久不同步）
     battleStage?.dispose(); battleStage = null;
     roomStage?.dispose(); roomStage = null;
@@ -944,7 +1010,7 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
     return true;
   }
 
-  // ---- rooms（训练改版：训练必做且先于篝火；进阶在训练开始那一刻房内先行）----
+  // ---- rooms（训练必做且先于篝火；进阶在训练开始那一刻房内先行）----
   // 各入口先查 gameStage：连点/迟到点击会让核心变更先落地、completeRoom 再抛错，造成重复结算
   // 训练节拍：开始（beginTraining，达标则切 'ascension' 由进阶幕间接力播完自动回房）→
   // 可选段（4 选 1 抓一张 → 抓了就欠一次升级 pendingUpgrade）→ 篝火解锁（营地/训练各自一次）。
@@ -967,9 +1033,9 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
     if (ascensionDue) { void cutsceneFlows.playAscensionScene(); return; }
     notify();
   }
-  // 尾款升级自动链（交互迁移）：模式二选一（对话 overlay；只有一种可用直接定）
+  // 尾款升级自动链：模式二选一（对话 overlay；只有一种可用直接定）
   // → 全屏选卡（twoC 多选两张一次完，oneB 单选）。整条链在抓牌落地那拍自动唤起——
-  // 面板不再摆模式/升级按钮；overlay 被中途关掉时由问句驱动（runQuestions 在 notify 拍
+  // 面板不摆模式/升级按钮；overlay 被中途关掉时由问句驱动（runQuestions 在 notify 拍
   // diff trainingUpgrade 问句）自动重入本链，读档恢复同理（恢复即重发）。
   // 单飞纪律归队列（同 devour 形态）：流程 = 一条 'training-flow' 指令——退出 'all'
   //（流程内部还要往同一队列排 cutscene 剧本步骤，带 'all' 会互等死锁）+ 自家标签互等
@@ -1037,21 +1103,20 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
     if (run.roomData?.pendingUpgrade) notify();  // twoC 还剩一张：原地刷新候选
     else maybeLeaveRoom();
   }
-  // 可选段开局：掷四选一候选 → 问句驱动在 notify 拍自动开全屏 overlay（不再内嵌面板卡阵）。
-  // ⚠ 不查 trained——可选抓牌本来就发生在**训练完成之后**（曾因沿用旧「trained=已锁」
-  // 语义静默吞掉按钮点击，用户报「抓牌按钮没反应」）；core 守卫兜已开局/已收束。
+  // 可选段开局：掷四选一候选 → 问句驱动在 notify 拍自动开全屏 overlay。
+  // ⚠ 不查 trained——可选抓牌本来就发生在**训练完成之后**；core 守卫兜已开局/已收束。
   function trainingDrawRoll() {
     if (run.gameStage !== 'room' || run.roomData?.pendingUpgrade) return;
     trainDrawChoices(run);
     // force = 快照新鲜度契约：选卡器读 panelHost._snap，候选就在本次变更里；
-    // 开界面由 notify 尾的 questions.drive 统一负责（同源单份，不再手动直开）
+    // 开界面由 notify 尾的 questions.drive 统一负责（同源单份，不手动直开）
     notify({ force: true });
   }
   function trainingDraw(defId = null) {
     if (run.gameStage !== 'room' || !run.roomData?.drawChoices) return;
     answerQuestion(run, defId); // 欠升级态没有跳过出口，null 只会是放弃候选（picker 返回）
     // 尾款自动链与离房都由 notify/空闲沿的问句驱动接管（驱动 diff trainingUpgrade →
-    // openTrainingUpgradeFlow；无问句且单房做完 → maybeLeaveRoom），此处不再手动 kick
+    // openTrainingUpgradeFlow；无问句且单房做完 → maybeLeaveRoom），此处不手动 kick
     if (run.roomData?.pendingUpgrade) notify();
     else maybeLeaveRoom();
   }
@@ -1070,25 +1135,20 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
   function leaveRoom() {
     if (run.gameStage !== 'room') return;
     // 训练必做 + 尾款未清：不让走（核心同款硬门；这里先不给动作，提示交给房间义务门泡泡）
-    if (!run.roomData?.trained && (run.currentRoom === 'campTraining' || run.currentRoom === 'training')) return;
+    if (!run.roomData?.trained && run.currentRoom === 'campTraining') return;
     if (hasOpenQuestion(run)) return; // 问句义务门（包未开/产出未领/训练尾款未清/抓牌候选未决；答案可以是放弃，但必须玩家亲手给）
     // 兜底路径：训练开始时的房内进阶因异常漏播 → 离房时接棒（黑幕中点迁移 + 换台，
     // 揭幕揭开的就是进阶对话）。正常流程到这里 ascensionReady 必为 false。
-    if ((run.currentRoom === 'campTraining' || run.currentRoom === 'training') && ascensionReady(run)) {
+    if (run.currentRoom === 'campTraining' && ascensionReady(run)) {
       void cutsceneFlows.playAscensionScene({ fromRoom: true });
       return;
     }
     // 节拍：幕间黑幕先起 → 黑幕中点做阶段迁移（completeRoom）→ 揭幕时已是塔楼新层。
-    // 迁移若发生在黑幕之前，玩家会看到"营地面板/取景突然变成塔楼"的一帧（报过的突变）。
+    // 迁移若发生在黑幕之前，玩家会看到"营地面板/取景突然变成塔楼"的一帧。
     // 单飞纪律归队列（'run:room-exit'）：completeRoom 压在黑幕中点，上半段 wipe 期间
     // gameStage 还是 'room'——双击会排进第二次切幕/第二次 completeRoom；排队尾后
     // 轮到时阶段已翻篇即自灭。notify 由 transitionStage 中点纪律统一补。
     enqueueRoomExit(() => completeRoom(run));
-  }
-  function leaveSlot() {
-    if (run.gameStage !== 'room') return;
-    if (hasOpenQuestion(run)) return; // 问句义务门（产出未领/恶魔词条未选/安慰奖未领；答案可以是放弃，但必须玩家亲手给）
-    enqueueRoomExit(() => completeRoom(run));   // 同 leaveRoom：迁移压进黑幕
   }
   function enqueueRoomExit(beforeSwap) {
     if (dedicatedSequencer.findPending(i => i.meta?.event === 'run:room-exit')) return;
@@ -1104,7 +1164,7 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
 
   // ---- prep ----
   // prep 期的遗物操作即时落盘：消耗型（useRelic 烧 usesLeft）若只在阶段落定点存档，
-  // 退出重进可无限刷次数（旧 notify 每拍 persist 的行为在此路径上必须保留）
+  // 退出重进可无限刷次数。
   function equip(relicId) { equipRelic(run, relicId); notify(); persist(); }
   function unequip(relicId) { unequipRelic(run, relicId); notify(); persist(); }
   function useRelic(relicId) { prepUseRelic(run, relicId); notify(); persist(); }
@@ -1112,13 +1172,14 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
   // ---- 休息阶段面板：意图上行（表驱动）----
   // 意图表 = Stage 上报的 { action, ... } → 处理器：本地条目 + 各域模块自登记的 intents
   // （机器流 runMachines / 幕间流 runCutsceneFlows / 获得演出 runShowcase）。Stage 侧不判断
-  // 可用性（enabled 由快照下发），这里只把语义落到既有入口；未知 action 静默忽略（与旧
-  // if 链落空同语义）。加新机器/新幕间时在对应域模块里登记，本表不再生长。
+  // 可用性（enabled 由快照下发），这里只把语义落到既有入口；未知 action 静默忽略。
+  // 加新机器/新幕间时在对应域模块里登记，本表不生长。
   const panelIntentHandlers = {
     equip: (i) => equip(i.relicId),
     unequip: (i) => unequip(i.relicId),
     useRelic: (i) => useRelic(i.relicId),
     startBattle: () => startBattle(),
+    enterRoom: () => enterRoomFromPrepFlow(),   // 房间类层的主行动键
     chooseRewardPack: (i) => chooseRewardPack(i.packId),
     claimReward: (i) => claimReward(i.defId ?? null),
     trainingBegin: () => trainingBegin(),
@@ -1131,7 +1192,6 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
     trainingDraw: (i) => trainingDraw(i.defId ?? null),
     campChoose: (i) => campChoose(i.option),
     leaveRoom: () => leaveRoom(),
-    leaveSlot: () => leaveSlot(),
     // 卡组 build 画廊（「卡组」chip toggle）：开关是舞台本地交互态（不惊动 core），
     // 数据经 core 的 deckViewEntries 显式下发（Stage 不读 run）。战斗内敌方回合/
     // 演出期照常可用——chip 走舞台直达路由，画廊也不在 BattleStage reconcile 的
@@ -1150,9 +1210,24 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
   mapStage?.setPanelIntentHandler(dispatchPanelIntent);
   mapStage?.setRunSequencer(dedicatedSequencer);   // 「择卡得卡」演出的指令化挂点（同 battleStage/roomStage）
 
+  // 调试硬重置、离局与设备故障都会绕过 BATTLE_END，必须一并收掉战斗桥和闸门。
+  function cancelPresentation() {
+    battleBridge?.dispose();
+    battleBridge = null;
+    battleSequencer.cancelAll();
+    dedicatedSequencer.cancelAll();
+    cutscene.resetAfterCancel();
+    disarmSpanGate?.();
+    disarmSpanGate = null;
+  }
+
   // 离局清理（App.toTitle/newGame 调用）：战斗舞台释放 + 挂起演出瞬落
   // （动画不可序列化——重进/读档由检查点重建稳态）
   function dispose() {
+    if (closed) return;
+    closed = true;
+    offIdleHousekeeping();  // 先退订空闲沿，避免队列清空时旧局再补演出
+    cancelPresentation();
     stopAmbience();         // 房间氛围床随局收掉（模块级单例：不收会一路响进菜单/下一局）
     battleStage?.dispose();
     battleStage = null;
@@ -1165,10 +1240,7 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
     if (quiescence && typeof window !== 'undefined' && window.__quiescence === quiescence) {
       delete window.__quiescence; // 摘读口：回标题后旧断言器不可再被打到
     }
-    disarmSpanGate?.();     // battle-span 闸门保险丝（闸门本体随 cancelAll 摘除）
     runPresenter.clear();   // 挂起的表现意图属于这一局：离局即弃
-    offIdleHousekeeping();  // 先退订空闲沿：离局 cancelAll 不再触发对账/特写补排（舞台已拆）
-    dedicatedSequencer.cancelAll();
     scalars.reconcile(true);   // 显示标量强贴（离局：cancel 不落载荷，对账兜住按住的增量）
   }
 
@@ -1179,43 +1251,16 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
   settleStageEffects();
 
   return {
-    run, log, slot, cutscene, runCtx,
+    run, log, cutscene,
     sceneWipe,                      // 幕间切幕器（独立一层，App.vue 的 SceneWipeOverlay 渲染）
     sequencer: dedicatedSequencer, animBus, dispose,
-    LEINO_DIMENSIONS, SLOT,
-    slotView: () => machines.slotView(),
-    openDevourFlow: machines.openDevourFlow,
-    devourableRelics: () => machines.devourableRelics(),
-    devourableCards: () => machines.devourableCards(),
-    skillName: (id) => getSkillDefinition(id)?.name ?? id,
-    // 升级预览：该卡晋升后的目标定义（过等阶门禁，与 trainUpgrade 缺省取的第一个可用目标一致）
-    promoteTargetOf: (rt) => gatedPromotionTargets(run, getSkillDefinition(rt.defId))[0] ?? null,
-    // encounter 元素是楼层缩放 descriptor {defId,maxHp,attack}（兼容裸 id 字符串）
-    enemyName: (e) => {
-      const id = e?.defId ?? e;
-      return getEnemyDefinition(id)?.name ?? id;
-    },
-    isBossFloor,
-    upgradableCards: () => upgradableCards(run),
-    campOptions: () => campOptions(run),
     getBattleBridge: () => battleBridge,
     getBattleStage: () => battleStage,
     getRoomStage: () => roomStage,   // 场景式休息房舞台（App 的指针路由据此转发）
-    getEndStage: () => endStage,     // 终局结算舞台（App 的指针路由据此转发）
-    director,                        // 舞台路由一处派生（App.activeStage 等消费）
-    scalars,                         // 显示标量通道（§4.6；调试/测试读口）
-    enterEndScreen,                  // 显式进入结算屏（读档恢复到 'end' 时用；正常路径由 endBattle/claimReward 直调，settleStageEffects 兜杂径）
-    enterRestRoomScene,              // 显式进入场景式休息房（读档/调试/测试用；正常路径由 claimReward 触发）
-    startBattle, claimReward, chooseRewardPack,
-    trainingBegin, trainingUpgrade, trainingDrawRoll, trainingDraw,
-    campChoose, leaveRoom, bankDo: machines.bankDo, gurpasDo: machines.gurpasDo, spin: machines.spin, leaveSlot, triggerEvent: cutsceneFlows.triggerEvent, leaveEvent: cutsceneFlows.leaveEvent,
-    playEventScene: cutsceneFlows.playEventScene,                 // 显式播事件幕间（正常路径由进房自动触发；幂等）
-    enterRoomPresentation,          // 进房演出派发（事件幕间 / 房间场景；测试与调试可用）
-    eventView: () => eventView(run, runCtx),                 // 事件读取（内容与逻辑在 core；测试/调试可用）
-    resolveEvent: (id) => resolveEvent(run, id, runCtx),     // 事件结算（只允许一次；效果由内容主动施加）
-    chooseAscensionDimension: cutsceneFlows.chooseAscensionDimension, skipAscension: cutsceneFlows.skipAscension,
-    playAscensionScene: cutsceneFlows.playAscensionScene,             // 进阶幕间（正常路径由 leaveRoom 接棒；调试/测试可用）
-    equip, unequip, useRelic,
+    director,                        // 舞台路由一处派生（App.activeStage 消费）
+    startBattle, claimReward,
+    leaveRoom, leaveEvent: cutsceneFlows.leaveEvent,
+    enterRoomPresentation,          // 进房演出派发（读档恢复/调试重放时由 App 与调试面板调用）
     debug: runDebug,               // 调试模式门面（面板/脚本唯一入口；普通局也可开，改动即转调试局）
   };
 }

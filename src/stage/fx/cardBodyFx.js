@@ -1,12 +1,11 @@
-// 卡牌本体特效（C0 牌面着色层）——WebGPU 迁移 TSL 版（原 onBeforeCompile 字符串补丁重写）。
-// 范式与 unitBodyFx.js 同源（W3 立，细则见该文件头注）：uniform = TSL uniform() 节点
-// （`.value` 推值口径不变，CardFxLayer/CardObject 调用点零改动）；着色链 = TSL Fn 组合；
+// 卡牌本体特效（C0 牌面着色层，TSL）。
+// 范式与 unitBodyFx.js 同源（细则见该文件头注）：uniform = TSL uniform() 节点
+// （`.value` 推值）；着色链 = TSL Fn 组合；
 // colorNode 全量接管 diffuse（base = materialColor）；牌面纹理经
 // _setBakedFace 异步落地 → 落地后 rec.rebind() 建链。
 // ⚠ TSL 的 materialColor 已含 map（MaterialNode.COLOR = color × map）——
-// 再乘一次 texture(map) = tex²，中调被平方压暗（战斗画面偏暗根因，
-// 实测板面 0.251²=0.063 与 FB 读数逐位吻合）；GLSL 版补丁作用于 map 之后无此坑。
-// 效果语义与 GLSL 版逐式一致（视觉零回归）：
+// 再乘一次 texture(map) = tex²，中调被平方压暗。
+// 效果语义：
 //   uBurn      0..1  焚毁吞蚀（离场演出）：自底向上噪声火线 + 炭化预热 + 逐格 discard；
 //                    uBurn=0 时前沿线在牌面下方界外，天然无效果
 //   uSeed            焚毁/啃食噪声种子（每张卡咬边形状不同，点燃/开啃时写入）
@@ -29,7 +28,7 @@
 //   uTime            秒计时（CardFxLayer 的层内统一钟推进）
 // 纪律：
 //   · 只动 rgb，不碰 alpha——命中热区/透明度语义零影响；
-//   · HDR 约定：焚毁火线峰 ~2.05 与徽章辉光 ×3.4、反应受益配方过 uiScene bloom 阈 1.45
+//   · HDR 约定：焚毁火线峰 ~2.05 与徽章辉光 ×4、反应受益配方过 uiScene bloom 阈 1.45
 //     （刻意保留）；状态档（dim/highlight）与副作用反应全部压阈下——状态是读数不是演出；
 //   · 合成顺序固定：状态档 → 徽章辉光 → 反应 → 焚毁（焚毁最大，盖过一切状态）。
 import {
@@ -70,8 +69,8 @@ const cbfShade = Fn(([base, uDim, uHighlight, uTime]) => {
 });
 
 // 反应配方 mode 词汇（uReactKind 取值）：体系 × 极性。体系归属 = 卡 type
-// （fire/wood/air…）优先，type 'normal' 的体系卡按 subsystem 归宗（刀/拳/格挡——
-// 体修 series 已拆链级，桶语义在 subsystem）。
+// （fire/wood/air…）优先，type 'normal' 的体系卡按 subsystem 归宗（刀/拳/格挡，
+// 桶语义在 subsystem）。
 export const CARD_REACT_MODES = {
   fire: { benefit: 1, backfire: 2 },
   blade: { benefit: 3, backfire: 4 },
@@ -271,6 +270,3 @@ export function attachCardBodyFx(material) {
   if (material.map) rec.rebind();
   return rec;
 }
-
-/** 取已挂的记录（未挂 → null）。 */
-export function cardBodyFxOf(material) { return material.userData[PATCH_KEY] ?? null; }

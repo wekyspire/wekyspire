@@ -3,16 +3,16 @@
 // 双纹理按 wipe 前锋分区同屏渲染，落幕一刻才 `applyBakedFace` 换脸——
 // 叠层全程盖在牌面上（z=3，压过 veil/edge 一切特效层），底层脸不动，零切换跳变。
 // 模式注册表 CARD_TRANSFORM_MODES：新模式 = 加一个函数 + 调用点传 mode。
-//   charReveal（默认，用户稿）：从上到下 ① 旧脸焦化变黑 → ② 焦化锋后拖燃烧尾迹
+//   charReveal（默认）：从上到下 ① 旧脸焦化变黑 → ② 焦化锋后拖燃烧尾迹
 //     （HDR 火线吃 uiScene bloom）→ ③ 烧过区在白光中显出新脸。双前锋结构：
 //     焦化锋在前（快），显形锋滞后 0.22——火线即显形锋的刃口。
-//   pulse（旧版留档）：瞬时换脸 + 金色迸发 + 放缩（调用方自行补放缩/粒子）。
+//   pulse：瞬时换脸 + 金色迸发 + 放缩（调用方自行补放缩/粒子）。
 // 生命周期纪律：演出挂在 view._transformCancel 上——视图销毁/二次变换时先掐死在途
 //  tween（含预烘焙新纹理销毁），不泄漏不悬空；落幕正常换脸后纹理所有权移交牌面。
-// WebGPU 迁移（原裸 GLSL 内嵌 shader 重写为 TSL）：范式与 fx/unitBodyFx.js
-// 同源——uniform = TSL uniform() 节点（tween onUpdate 推 `.value` 口径不变）；着色链 =
-// TSL Fn 组合（本式纯算式无控制流，不必进 If）；双纹理采样 texture(map, uv())；
-// 材质改 MeshBasicNodeMaterial，colorNode 全量接管输出（vec4 的 a 通道即片元透明度）。
+// 范式与 fx/unitBodyFx.js 同源——uniform = TSL uniform() 节点（tween onUpdate 推 `.value`）；
+// 着色链 = TSL Fn 组合（本式纯算式无控制流，不必进 If）；双纹理采样 texture(map, uv())；
+// 材质 = MeshBasicNodeMaterial，colorNode 全量接管输出（vec4 的 a 通道即片元透明度）。
+import { releaseGpuResource } from '../gpuResources.js';
 import * as THREE from 'three';
 import gsap from 'gsap';
 import {
@@ -34,7 +34,7 @@ const vnoise = Fn(([p]) => {
 const fbm = Fn(([p]) =>
   vnoise(p).mul(0.6).add(vnoise(p.mul(2.17).add(vec2(5.3, 8.1))).mul(0.4)));
 
-// charReveal：双纹理 wipe（原 FRAG_CHAR_REVEAL 逐式平移）。uProg 0→1 从上往下；
+// charReveal：双纹理 wipe。uProg 0→1 从上往下；
 // n 噪声扰动前锋线（犬牙交错的烧蚀感）。oldC/newC = 采样好的 vec4（调用点传入）。
 const crShade = Fn(([oldC, newC, uProg, uTime]) => {
   const y = oneMinus(uv().y);                                     // 从上往下 0→1
@@ -91,13 +91,13 @@ function charReveal(view, cardData, { bakeFace, onDone }) {
   const cleanup = (applyFace) => {
     tween?.kill();
     view.remove(overlay);
-    geo.dispose();
-    mat.dispose();
+    releaseGpuResource(geo);
+    releaseGpuResource(mat);
     if (view._transformCancel === cancel) view._transformCancel = null;
     if (applyFace) {
       view.applyBakedFace(cardData, bakedNew); // 落幕换脸：纹理所有权移交牌面
     } else {
-      bakedNew.texture.dispose(); // 中止：预烘焙纹理无人接盘，就地销
+      releaseGpuResource(bakedNew.texture); // 中止：预烘焙纹理无人接盘，就地销
     }
   };
   const cancel = () => cleanup(false);
@@ -114,7 +114,7 @@ function charReveal(view, cardData, { bakeFace, onDone }) {
   return DUR * 1000;
 }
 
-/** 旧版留档：瞬时换脸（放缩/金光由调用方自理）。 */
+/** 瞬时换脸（放缩/金光由调用方自理）。 */
 function pulse(view, cardData, { onDone }) {
   view.setCard(cardData);
   onDone?.();

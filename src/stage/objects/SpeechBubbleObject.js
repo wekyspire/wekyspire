@@ -14,13 +14,14 @@
 // 美术：`assets/ui/bubble_speech|bubble_thought.webp`（椭圆 + 尾巴），两张图的主椭圆几何一致。
 // 图版与文本各自一个 plane：图版贴共享纹理（按说话者染色，描边是近黑所以染色后仍是描边），
 // 文本用**自烘 canvas**（纯文本，不做富文本）——按主椭圆内接矩形贪心折行 + 自动缩字号。
-// 美术未就绪（或 headless 无 document）时退化为一块深色底板 + 文本，不影响模块可用。
+// 美术未就绪时退化为一块深色底板 + 文本，不影响模块可用。
 
 import * as THREE from 'three';
 import { sharedUiArtCache, BUBBLE_ART } from '../art/bubbleArt.js';
 import { UI_FONT_BODY } from '../richtext/uiFont.js';
+import { releaseGpuResource, replaceGpuResource } from '../gpuResources.js';
 
-// 两张图共用同一主椭圆（实测自 512×512 素材）：中心/半轴（归一化到图宽）
+// 两张图共用同一主椭圆（素材 512×512）：中心/半轴（归一化到图宽）
 const ELLIPSE = { cx: 0.506, cy: 0.462, rx: 0.365, ry: 0.187 };
 // 内接矩形取半轴的 0.70 倍（(0.7)²+(0.7)² = 0.98 ≤ 1，最大面积内接矩形的近似）
 const BOX = { w: ELLIPSE.rx * 2 * 0.70, h: ELLIPSE.ry * 2 * 0.70 };
@@ -66,7 +67,7 @@ function wrapPlain(text, measure, maxWidth) {
  * @returns {{ texture: THREE.CanvasTexture|null, width: number, height: number }}
  */
 function bakeBoxedText(text, { boxW, boxH, color = '#141821', stroke = null }) {
-  if (typeof document === 'undefined' || !text) return { texture: null, width: boxW, height: boxH };
+  if (!text) return { texture: null, width: boxW, height: boxH };
   const S = 3;
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(boxW * S));
@@ -219,10 +220,10 @@ export class SpeechBubbleObject extends THREE.Group {
   dispose() {
     this.hide();
     for (const mesh of [this._plate, this._fallback, this._text]) {
-      mesh.geometry.dispose();
+      releaseGpuResource(mesh.geometry);
       // ⚠ 图版贴的是**共享**美术纹理（进程级单例）——只丢自烘的文本图，绝不能 dispose 共享纹理
-      if (mesh === this._text) mesh.material.map?.dispose?.();
-      mesh.material.dispose();
+      if (mesh === this._text) releaseGpuResource(mesh.material.map);
+      releaseGpuResource(mesh.material);
     }
   }
 
@@ -244,8 +245,7 @@ export class SpeechBubbleObject extends THREE.Group {
   }
 
   _bakeText(text) {
-    this._text.material.map?.dispose?.();
-    this._text.material.map = null;
+    replaceGpuResource(this._text.material, 'map', null);
     this._text.visible = false;
     if (!text) return;
     const w = this._w ?? this._width;
@@ -279,7 +279,7 @@ export class SpeechBubbleObject extends THREE.Group {
     return true;
   }
 
-  /** 美术未就绪（含 headless）：一块深色底板兜底，保证文本可读。 */
+  /** 美术未就绪：一块深色底板兜底，保证文本可读。 */
   _applyFallback() {
     if (this._artKey) return;
     this._fallback.material.color.set(this._tint ?? 0x2a3040);

@@ -1,26 +1,26 @@
-// 环身舔舐火（L1 贴体层，burn 主题件，VFX 结构大更新 Phase 2 第四版）：
-// 簇式火舌方案废弃——散布的独立小火 quad 读作「角色下方那三坨火焰」（验收原话，
-// 廉价感来源 = 火与身体是分离的贴片）。本版让火**长在身体上**：
+// 环身舔舐火（L1 贴体层，burn 主题件）：
+// 散布的独立小火 quad 会读作「角色下方那三坨火焰」（廉价感来源 = 火与身体是分离的
+// 贴片），所以火必须**长在身体上**：
 //   · 共享本体几何 + 采样同一张立绘 alpha（stasisShell 同源手法）——
 //     火焰噪声以剪影为掩膜：体内底旺上弱（贴肉燃烧）+ 剪影外沿一圈舔火
 //     （多环 alpha 邻域采样出「外溢带」，火窜出轮廓、头顶上方也有火）；
-//   · **挂 _standee 不挂 billboard 分组**（系统性修正，用户验收：
-//     「播放动画时底部火焰没有跟随」）——姿态通道（squash/widen/lean/呼吸）打在
+//   · **挂 _standee 不挂 billboard 分组**（否则「播放动画时底部火焰没有跟随」）
+//     ——姿态通道（squash/widen/lean/呼吸）打在
 //     _standee 上，采样本体剪影的件必须与本体同一变换空间；每帧拷贝 bodyMesh 位置；
 //   · 前后两层（后层 z −0.30 被本体剪影遮挡、透明区透出 → 火绕到身后，环绕感）；
 //   · level 除了总强度还抬火舌高度（rise 指数随 level 放平——低层只烧腿，高层没过头顶）；
 //   · uCalm（火焰亲和）：滚动减速、摇曳收敛——可控的火（与 L0 同源）。
 // HDR 纪律：芯部白黄峰值过世界 bloom 阈 1.45（火是发光体），暗部压回阈下。
 // 总控一个标量 setLevel(0..1)；uTime 共用 L0 的钟（同源同帧）；dispose 由宿主层统一调。
-// —— WebGPU 迁移 TSL 版（原裸 GLSL 片元重写）：
+// —— TSL 着色链：
 //   · MeshBasicNodeMaterial + colorNode 全量接管输出（vec4 rgb=火色, a=alpha），
-//     additive/transparent/depthWrite 语义照旧；无 map 时透明黑占位纹理 + uHasBody=0
-//     → f 处处归零逐格 discard，与旧 GLSL 空采样器 × uHasBody 的退化路径等价；
-//   · 立绘后到：TextureNode.value 换纹理即可（swap 不重建链，等价旧 tBody.value 赋值）；
+//     additive/transparent/depthWrite；无 map 时透明黑占位纹理 + uHasBody=0
+//     → f 处处归零逐格 discard；
+//   · 立绘后到：TextureNode.value 换纹理即可（swap 不重建链）；
 //   · uCalm/uTime 直接引用 L0 的 uniform 节点实例（unitFxLayer.body 共享件——
-//     同源同帧不再需要逐帧拷值）；旧版无 bloom offset 通道（火靠 HDR 色本体过阈），保持；
-//   · If/Discard 待在 Fn 栈内；剪影邻域采样用 TextureNode.sample(uv.add(offset))
-//     逐式对应旧 GLSL 的 tBody 偏移采样。
+//     同源同帧，无需逐帧拷值）；本件不挂 bloom offset 通道，火靠 HDR 色本体过阈；
+//   · If/Discard 待在 Fn 栈内；剪影邻域采样用 TextureNode.sample(uv.add(offset))。
+import { releaseGpuResource } from '../gpuResources.js';
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
@@ -38,7 +38,7 @@ PLACEHOLDER.needsUpdate = true;
 // 剪影 alpha 平滑版（羽化阈值化，与 stasisShell 同口径）——t 为共享 TextureNode，uvp 采样位
 const bfSolid = Fn(([t, uvp]) => smoothstep(0.3, 0.65, t.sample(uvp).a));
 
-// 火形噪声的基元 fbm（三频：0.55/0.30/0.15——与 L0 ubfFbm 的常数不同，逐式保留本件数值）；
+// 火形噪声的基元 fbm（三频：0.55/0.30/0.15——与 L0 ubfFbm 的常数不同，本件用自己的数值）；
 // hash/value-noise 与 L0 同式，直接复用 unitBodyFx 导出的共享件
 const bfFbm = Fn(([p]) =>
   ubfNoise(p).mul(0.55)
@@ -47,7 +47,7 @@ const bfFbm = Fn(([p]) =>
 
 /**
  * 火幕着色链（单 sheet 的 colorNode）。u = { uTexel, uLevel, uTime, uSeed, uCalm, uHasBody, uTheme }
- * （TSL uniform 节点集合；t 为共享本体纹理 TextureNode）。公式与 GLSL 版逐式一致。
+ * （TSL uniform 节点集合；t 为共享本体纹理 TextureNode）。
  */
 function buildFlameColorNode(t, u) {
   return Fn(() => {
@@ -94,10 +94,9 @@ function buildFlameColorNode(t, u) {
  * 在宿主单位的 _standee 上建环身舔舐火（前后两层；随姿态通道变形——采样本体剪影的件
  * 必须与本体同一变换空间，挂 billboard 分组会在位移动画时脱锚）。
  * @param {UnitFxLayer} layer 单位特效宿主（unitFxLayer.js）
- * @returns {{ group, setLevel(0..1), dispose } | null}（headless 无画布 → null）
+ * @returns {{ group, setLevel(0..1), dispose }}
  */
 export function makeBodyFlames(layer, { color = 0xff8a3a } = {}) {
-  if (typeof document === 'undefined') return null;
   const unit = layer.unit;
   const bodyMesh = unit._body;
   // 本体纹理节点（两 sheet 共享）：占位纹理起步，立绘就位 syncMap 换 .value 即可
@@ -133,7 +132,7 @@ export function makeBodyFlames(layer, { color = 0xff8a3a } = {}) {
   const syncMap = () => {
     const map = bodyMesh.material.map;
     if (map?.image) {
-      t.value = map; // TextureNode 换纹理（等价旧 tBody.value 赋值，swap 不重建链）
+      t.value = map; // TextureNode 换纹理（swap 不重建链）
       for (const s of sheets) {
         s.u.uHasBody.value = 1;
         s.u.uTexel.value.set(1 / map.image.width, 1 / map.image.height);
@@ -157,7 +156,7 @@ export function makeBodyFlames(layer, { color = 0xff8a3a } = {}) {
   const dispose = () => {
     untick();
     group.parent?.remove(group);
-    for (const s of sheets) s.mat.dispose(); // 几何是本体共享引用，不销
+    for (const s of sheets) releaseGpuResource(s.mat); // 几何是本体共享引用，不销
   };
   return {
     group,

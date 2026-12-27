@@ -42,7 +42,6 @@ export function createRunDebug(ctx) {
   }
 
   const inBattle = () => run.gameStage === 'battle';
-  const busy = () => !!ctx.getBattleStage();   // 战斗舞台存活（含战后奖励面板期间）
 
   /** 统一包装：guard → core op → 刷新 → 人话回执（异常转成人话，不炸面板）。 */
   function act(label, guard, fn, after = null) {
@@ -55,8 +54,7 @@ export function createRunDebug(ctx) {
       notify?.();
       ctx.settleStageEffects?.();   // 调试改状态也是阶段内变更：prep 期的检查点/战前预热随 act 刷新
       // 战斗内改动（上限类字段等）补一次战斗投影同步：run 级 notify 触不到 bridge 的
-      // 标脏链，投影只在战斗指令事件时重拉——否则珠子/将弃预告停更到下一条指令
-      //（qa 实测修复）。
+      // 标脏链，投影只在战斗指令事件时重拉——否则珠子/将弃预告停更到下一条指令。
       const bridge = ctx.getBattleBridge?.();
       if (bridge) { bridge.markDirty?.(); bridge.syncIfIdle?.(); }
       say(msg ?? label);
@@ -87,7 +85,7 @@ export function createRunDebug(ctx) {
   // ---- 遗物 ----
   const addRelic = (relicId) => act('加遗物', battleGuard('改遗物'), () => {
     ops.grantRelicById(run, relicId);
-    ctx.presentRelic?.(relicId);   // 授予源显式特写（内容触发下沉后差分兜底已撤）
+    ctx.presentRelic?.(relicId);   // 授予源显式特写
   });
   const addRandomRelic = (rarity = null) => act('随机遗物', battleGuard('改遗物'), () => {
     // 前后留影捕获起草结果（core 内部 draft，返回值不定）：新增即授予源特写
@@ -124,7 +122,6 @@ export function createRunDebug(ctx) {
     ctx.swapAnyToMap?.();
     return msg;
   });
-  const grantRandomRelicRarity = (r) => addRandomRelic(r);
 
   /** 触发进阶事件（走正式幕间：真实结算 + 真进阶结果；currentRoom 为空时会推进楼层）。 */
   const triggerAscension = () => act('触发进阶', null, () => ops.startAscensionEvent(run),
@@ -181,7 +178,6 @@ export function createRunDebug(ctx) {
     if (!ctx.getBattleStage?.()) { say('当前没有战斗舞台可重置'); return false; }
     ctx.swapAnyToMap?.();
     run.gameStage = 'prep';
-    run.encounter = run.encounter ?? null;
     markDirty();
     syncMapStatus?.();
     notify?.();
@@ -192,19 +188,18 @@ export function createRunDebug(ctx) {
   return {
     // 面板用：是否调试会话（决定显示"本局为调试局"）
     get session() { return !!run.debugMode; },
-    get dirtied() { return dirtied; },
     messages,                        // 回执历史（reactive，面板直接渲染）
     setToast: (fn) => { toastFn = fn; },   // 可选：同时喂全局 toast（面板注入）
     note: (text) => say(text),        // 面板自己的提示出口（如 JSON 解析失败）
     markDirty,                       // 手动路径用（走 act 的已自动标）
-    inBattle, busy,
+    inBattle,
     packIds: () => ops.packIds(run),
 
     setField, setLeino, setInvulnerable, clearDebuffs, addEffect,
     addCard, removeCard, promoteCard, resetDeck,
     addRelic, addRandomRelic, removeRelic, equip, unequip,
     setFloor, nextFloor, reloadFloor, enterRoom,
-    startReward, grantRandomRelicRarity,
+    startReward,
     triggerAscension, skipCutscene,
     // 战斗页
     killAllEnemies, killEnemy, healFull, gainManaInBattle, gainApInBattle, gainShieldInBattle,

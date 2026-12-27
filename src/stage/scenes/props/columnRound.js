@@ -1,6 +1,6 @@
 // 石立柱（CATALOG #9）：「圆柱身+柱头柱础，三段式」——smallWall 宿主类（纯 stone 单族）。
 // 原点=底面中心（y=0 落地）；默认柱身 30，产物顶面 topY=33.2（=础 1.65+柱身 30+柱头 1.55），
-// 陶瓮/烛台等柱顶小件按此高度准入（CATALOG §1.2 宿主层级）。变体走 build(opts)：柱身高/缺角。
+// 陶瓮/烛台等柱顶小件按此高度准入。变体走 build(opts)：柱身高/缺角。
 
 import * as THREE from 'three';
 import { P, K, shade } from '../kit/index.js';

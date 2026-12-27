@@ -1,4 +1,4 @@
-// run 层显示标量通道（handoffs/RUN_FLOW_REFACTOR_RESEARCH §4.6）——「core 值即时结算，
+// run 层显示标量通道（handoffs/RUN_FLOW_REFACTOR_RESEARCH）——「core 值即时结算，
 // 显示值在队列节拍推进」（与战斗「卡牌飞进坟堆计数才 +1」同一条规则）。
 //
 // 形态：display = core + delta。方向约定——core 在结算拍就变（+N），演出起拍先
@@ -6,10 +6,10 @@
 // 多奖励排队天然按序折叠（delta 累加、飞行 FIFO）。
 //
 // **空闲对账（自愈）**：队列排空时 delta 清零（显示贴回 core）——演出中断（切幕
-// 强杀/流程中止）不留永久不同步。触发点：每次 notify（syncMapStatus 前查一次）+
+// 强杀/流程中止）不留永久不同步。触发点：队列排空的空闲沿（onIdle）+
 // 世界拆除（dispose/调试硬重置，force 直贴）。
 //
-// 边界（§4.6 与 P4b 的分界）：本通道只管「叶子值 + HUD 计数类控件」（当前 money）；
+// 边界：本通道只管「叶子值 + HUD 计数类控件」（当前 money）；
 // 面板/场景复合重建不进此通道（维持 notify + transitionStage）。按演出需求拉动逐个迁，
 // 不预先全量铺。
 
@@ -48,7 +48,7 @@ export function createDisplayScalars({ sequencer, onApplied }) {
     },
   };
   /**
-   * 按住拍：把「特写播放窗」的按住挂进队列（§4.2.4 边界——payload 只管队列内指令：
+   * 按住拍：把「特写播放窗」的按住挂进队列（payload 只管队列内指令：
    * 按住不在队 = 空闲对账会把它当场冲掉）。旁挂形态（tagAll:false + 不等任何人，
    * 也不被任何人等——特写是玩家节奏段，不能拦后续指令）；durationMs 保险丝 =
    * 特写异常没收时按住也不锁死（保险丝过后下一次空闲对账贴回）。
@@ -68,8 +68,8 @@ export function createDisplayScalars({ sequencer, onApplied }) {
   /**
    * 飞行拍：定时指令携带显示增量，onEnd（apply-point 'end'）释放。**正常完成走
    * start 内的 manual 回执**（定时到点 finish），durationMs 放大成真保险丝——只兜
-   * 卡死，不污染 timeoutCount/finishReasons（正常路径烧保险丝 = 最强回归信号失真，
-   * P3 审查实证抓回）。返回 Promise（落地拍 resolve）。
+   * 卡死，不污染 timeoutCount/finishReasons（正常路径烧保险丝 = 最强回归信号失真）。
+   * 返回 Promise（落地拍 resolve）。
    */
   api.flight = ({ scalar, amount, ms = SCALAR_FLIGHT_MS } = {}) => new Promise((resolve) => {
     sequencer.enqueueInstruction({

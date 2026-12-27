@@ -3,7 +3,7 @@
 // 同 chandelierChain 约定）。链=交替 90° 小环；链底锥形吊罩经三斜杆分力到炉口沿；炉=敞口
 // 碗形（lathe 收张轮廓 + 加固沿口），炉膛香炭微光=unlit 冷白幽火（candleStand 同语言），
 // 炉口升起缕烟=玻璃族半透明细柱两段错摆（S 曲线读作青烟）。炉体绕挂点微歪出 lean 读作摆。
-// 布光职责：tags 声明 lightSource 即"这里有光"——不私设 PointLight（CATALOG §6）。
+// 布光职责：tags 声明 lightSource 即"这里有光"——不私设 PointLight。
 // 变体走 build(opts)：链长 chainLen / 链环数 links / 摆角 lean / 烟缕数 wisps / 香炭燃否。
 
 import * as THREE from 'three';

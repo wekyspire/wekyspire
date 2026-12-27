@@ -1,4 +1,4 @@
-// 房型配方层 地形分区 v2（heightmap 管线，取代矩形分区）：
+// 房型配方层 地形分区（heightmap 管线）：
 //   perlin 值噪声 fbm 高度场 → 单位占位 control（keepout 距离场 blend，站位区强制归零）
 //   → 分类图（高台/低谷/平坦量化 + 连通域 + 分区 flatten）→ 裂缝 carving（ridge 噪声窄带）
 //   → 靠墙斜坡 carve → 0.5 量化 → 体素柱几何（kit 顶点色合批口径）。
@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import { P, K, shade } from '../kit/index.js';
 import { FLOOR_X0, FLOOR_X1, FLOOR_Z0, FLOOR_Z1 } from './walls.js';
 
-const CELL = 4;                 // 高度图格宽（世界单位）——体素柱 read  chunky 房间美学
+const CELL = 4;                 // 高度图格宽（世界单位）——体素柱读作粗块状的房间美学
 const QUANT = 0.5;              // 高度量化步长（台阶感）
 const FLAT_LO = -1.8;           // 分类阈值：低于 → 低谷候选
 const FLAT_HI = 2.0;            // 高于 → 高台候选
@@ -82,7 +82,7 @@ export function generateTerrain(rng, recipe, keepout, anchors = [], bounds = {})
     }
   }
 
-  // ---- 2) 单位占位 control：站位区/战线走廊距离场把高度压回 0（：站位留空水平）----
+  // ---- 2) 单位占位 control：站位区/战线走廊距离场把高度压回 0（站位留空水平）----
   // 内缘 +2 起压、外缘 +16 全放开；构图锚点 8 内压平
   for (let j = 0; j < nz; j++) {
     for (let i = 0; i < nx; i++) {
@@ -96,7 +96,7 @@ export function generateTerrain(rng, recipe, keepout, anchors = [], bounds = {})
     }
   }
 
-  // ---- 3) 靠墙斜坡 carve（：斜坡必须靠着墙体生成）----
+  // ---- 3) 靠墙斜坡 carve（斜坡必须靠着墙体生成）----
   // 在墙根 carve 线性坡：坡顶贴墙（H），坡脚朝室内延伸到 rampLen 归零；体素柱天然成坡。
   const rampCount = cfg.slopes ?? 1;
   const rampWalls = ['left', 'back'].slice(0, Math.max(0, rampCount));
@@ -148,7 +148,7 @@ export function generateTerrain(rng, recipe, keepout, anchors = [], bounds = {})
     }
   }
   // 裂缝连贯化：剔除孤立格（8 邻域内裂缝邻居 <2 的散格溶解为平地）——ridge 细线被 keepout
-  // 斩断后残留的孤立黑方块读作随机污渍而非地裂（报障：地板体素黑得异常）
+  // 斩断后残留的孤立黑方块读作随机污渍而非地裂。
   for (let j = 1; j < nz - 1; j++) {
     for (let i = 1; i < nx - 1; i++) {
       const k = at(i, j);
@@ -230,6 +230,15 @@ export function generateTerrain(rng, recipe, keepout, anchors = [], bounds = {})
   for (const [t, d, lv] of [['basin', 1, 1], ['fissure', 1, 1], ['platform', 1, 1]]) skirt(t, d, lv);
   for (const [t, d, lv] of [['basin', 2, 0.5], ['fissure', 2, 0.5], ['platform', 2, 0.5]]) skirt(t, d, lv);
 
+  // 坡脚和裂口外沿在噪声之后生成。要塞的展台、立柱、火盆和演员脚下再次压平到整格边界。
+  if (recipe.layout) for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    const k = at(i, j);
+    if (!h[k] && cat[k] === 'flat') continue;
+    if (keepout.hard.some(r => rectDist(cx(i), cz(j), r) <= CELL * Math.SQRT1_2)) {
+      cat[k] = 'flat';
+      h[k] = 0;
+    }
+  }
   // ---- 6) 0.5 量化（台阶体素感）----
   for (let k = 0; k < h.length; k++) h[k] = Math.round(h[k] / QUANT) * QUANT;
 
@@ -292,7 +301,7 @@ export function generateTerrain(rng, recipe, keepout, anchors = [], bounds = {})
 }
 
 // ---- 几何：体素柱地形（每格一根柱，顶 = 高度；风格匹配：体素块 + 块间细缝 + 逐块调色）----
-// 统一签名 (top, tone)：调用方传 (top, colTone)——曾把 top 当 tone 传入致 shade 过曝发白
+// 统一签名 (top, tone)：调用方传 (top, colTone)——参数传反（把 top 当 tone）会让 shade 过曝发白
 const CAT_COLOR = {
   flat: (hh, tone) => shade(P.floor, tone),
   platform: (hh, tone) => shade(P.stone, 0.04 + tone * 0.5), // 石质台面（P.slab 过亮会发光）
@@ -303,10 +312,11 @@ const CAT_COLOR = {
 };
 const colTone = (i, j) => ((((i * 73 + j * 151) % 17) + 17) % 17) / 17 * 0.1 - 0.05; // 确定性逐块调色
 
-export function buildTerrain(grid) {
+export function buildTerrain(grid, paving = null) {
   const { nx, nz, cell, x0, z0, h, cat } = grid;
-  const gap = 0.18; // 块间细缝：顶视读出体素拼砌（缝底是柱侧阴影，不用额外几何）
-  const size = cell - gap;
+  const gap = paving ? 0.095 : 0.18;
+  // 相同高度、相同材质的邻格可以共用一块条石。保留原来的高度查询和断层轮廓。
+  const used = paving && new Uint8Array(nx * nz);
   const solid = new THREE.Group();
   solid.name = 'terrain';
   // 统一深基柱：每格柱从 BASE 直通顶面——裂缝/坑格是真洞（顶面深、
@@ -315,16 +325,35 @@ export function buildTerrain(grid) {
   for (let j = 0; j < nz; j++) {
     for (let i = 0; i < nx; i++) {
       const k = j * nx + i;
-      const top = h[k];
-      const c = cat[k];
-      const x = x0 + (i + 0.5) * cell; const z = z0 + (j + 0.5) * cell;
-      const H = top - BASE; // 顶面恒在 BASE 之上（最深裂缝 -11.5 > BASE）
-      const color = (CAT_COLOR[c] || CAT_COLOR.flat)(top, colTone(i, j));
-      solid.add(K.put(K.box({ color, size: [size, H, size] }), x, (top + BASE) / 2, z));
+      if (used?.[k]) continue;
+      const top = h[k], c = cat[k];
+      let w = 1, d = 1;
+      if (paving && c === 'flat') {
+        const fits = n => !used[n] && h[n] === top && cat[n] === c;
+        const span = 2 + Math.floor(paving() * 3);
+        while (w < span && i + w < nx && fits(k + w)) w++;
+        if (j + 1 < nz && paving() < 0.76) {
+          let u = 0;
+          while (u < w && fits(k + nx + u)) u++;
+          if (u === w) d++;
+        }
+        used.fill(1, k, k + w);
+        if (d === 2) used.fill(1, k + nx, k + nx + w);
+      }
+      const x = x0 + (i + w * 0.5) * cell, z = z0 + (j + d * 0.5) * cell;
+      const H = top - BASE;
+      const tone = paving ? (paving() - 0.79) * 0.041 : colTone(i, j);
+      const color = (CAT_COLOR[c] || CAT_COLOR.flat)(top, tone);
+      const tile = K.box({ color, size: [cell * w - gap, H, cell * d - gap] });
+      if (paving && c === 'flat') {
+        if (paving() < 0.27) K.chip(tile, { corner: [paving() < 0.5 ? 1 : -1, 1, 1], amount: 0.029 });
+        K.gradeY(tile, color, shade(P.stone, -0.58));
+      }
+      solid.add(K.put(tile, x, (top + BASE) / 2, z));
     }
   }
   // 底衬板：封住块间细缝与洞底的视线（缝底/洞底见它而非夜空穹顶）——相机浅角度从缝穿过去
-  // 会瞄到穹顶亮部，读出"缝会发光"的亮边（报障）；必须在最深柱底之下
+  // 会瞄到穹顶亮部，读出"缝会发光"的亮边；必须在最深柱底之下
   const span = [(grid.x1 ?? FLOOR_X1) - FLOOR_X0 + 8, (grid.z1 ?? FLOOR_Z1) - FLOOR_Z0 + 8];
   solid.add(K.put(
     K.plate({ color: shade(P.stone, -0.48), w: span[0], d: span[1], th: 0.4 }),

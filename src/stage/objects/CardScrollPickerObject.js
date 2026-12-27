@@ -23,12 +23,12 @@ export class CardScrollPickerObject extends ScrollPickerObject {
   /**
    * @param {object} options
    *   bakeFace: 卡面烘焙（与战场同源）
-   *   bakeText / bakeButton: 文本与按钮烘焙
+   *   bakeText: 文本烘焙（按钮烘焙走 ButtonObject 自带实现）
    *   bus: 事件总线（tooltip 出口；缺省不发 tooltip）
    *   onConfirm(selectedIds) / onCancel(): 宿主回调（确认/返回）
    */
-  constructor({ bakeFace = null, bakeText = null, bakeButton = null, bus = null, onConfirm = null, onCancel = null } = {}) {
-    super({ bakeText, bakeButton, bus, onConfirm, onCancel });
+  constructor({ bakeFace = null, bakeText = null, bus = null, onConfirm = null, onCancel = null } = {}) {
+    super({ bakeText, bus, onConfirm, onCancel });
     this._bakeFace = bakeFace;
   }
 

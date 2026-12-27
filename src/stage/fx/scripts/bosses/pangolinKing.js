@@ -20,6 +20,7 @@
 //
 // 机位纪律同 pyro：按舞台真 fov 反解，不写死距离；转段全程不切特写。
 import * as THREE from 'three';
+import { pinGpuResource, releaseGpuResource } from '../../../gpuResources.js';
 import { duelPose } from '../../camera.js';
 import { groundRing, screenFlash, lampPulse } from '../../spells/blocks.js';
 import { registerEnemyHitBeat, registerEnemyLunge, enemyImpactBeat } from '../../spells/enemyHitFx.js';
@@ -65,6 +66,7 @@ function ringTexture(thin = true) {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   _ringTex.set(key, tex);
+  pinGpuResource(tex, `boss:pangolin:ring${key}`);
   return tex;
 }
 
@@ -88,6 +90,7 @@ function streakTexture() {
   g.fillRect(0, 0, 128, 128);
   _streakTex = new THREE.CanvasTexture(c);
   _streakTex.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(_streakTex, 'boss:pangolin:streak');
   return _streakTex;
 }
 
@@ -147,6 +150,7 @@ function slabTexture() {
   g.restore();
   _slabTex = new THREE.CanvasTexture(c);
   _slabTex.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(_slabTex, 'boss:pangolin:slab');
   return _slabTex;
 }
 
@@ -171,6 +175,7 @@ function shardTexture() {
   g.beginPath(); g.moveTo(64, 4); g.lineTo(70, 26); g.lineTo(58, 26); g.closePath(); g.fill();
   _shardTex = new THREE.CanvasTexture(c);
   _shardTex.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(_shardTex, 'boss:pangolin:shard');
   return _shardTex;
 }
 
@@ -203,6 +208,7 @@ function spikeTexture() {
   }
   _spikeTex = new THREE.CanvasTexture(c);
   _spikeTex.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(_spikeTex, 'boss:pangolin:spike');
   return _spikeTex;
 }
 
@@ -229,6 +235,7 @@ function clawTexture() {
   g.beginPath(); g.moveTo(14, 51); g.quadraticCurveTo(128, 14, 246, 26); g.stroke();
   _clawTex = new THREE.CanvasTexture(c);
   _clawTex.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(_clawTex, 'boss:pangolin:claw');
   return _clawTex;
 }
 
@@ -288,6 +295,7 @@ function crackTexture() {
   g.fillRect(0, 0, S, S);
   _crackTex = new THREE.CanvasTexture(c);
   _crackTex.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(_crackTex, 'boss:pangolin:crack');
   return _crackTex;
 }
 
@@ -432,8 +440,8 @@ function spawnCrackDecal(ctx, scene, onStageDispose, at, H) {
   scene.add(mesh);
   onStageDispose?.(() => {
     scene.remove(mesh);
-    geo.dispose();
-    mat.dispose();
+    releaseGpuResource(geo);
+    releaseGpuResource(mat);
   });
   return { mat };
 }
@@ -456,7 +464,7 @@ function restoreSrc(src, sx, sy, sz) {
 
 function pangolinLunge() {
   return {
-    async approach(ctx, deps, { src, sx, sy, sz, ux, uz, reach, dist, unit }) {
+    async approach(ctx, deps, { src, sx, sy, sz, ux, uz, reach, dist, unit, tier }) {
       const H = unitH(src);
       const mode = src._pkLunge ?? ((src._bossPhase ?? 0) >= 2 ? 'burrow' : 'claw');
       ctx.onKill(() => restoreSrc(src, sx, sy, sz));
@@ -512,6 +520,14 @@ function pangolinLunge() {
           },
         });
       } else {
+        // 途中犁出裂隙。命中由 approach 完成驱动，倍速/掉帧下不再另等固定时间。
+        const lines = tier === 'rapid' ? 1 : 3;
+        const targetH = unitH(unit);
+        for (let l = 0; l < lines; l++) {
+          const off = (l - (lines - 1) / 2) * targetH * 0.16;
+          clawFurrow(ctx, deps, { x: sx - uz * off, y: sy, z: sz + ux * off },
+            { x: unit.position.x - uz * off * 0.4, z: unit.position.z + ux * off * 0.4 }, targetH);
+        }
         // 爪击短扑：贴地前压，前爪在途中刮地（尘从脚边翻起）
         const travel = Math.min(reach, 8);
         grit(deps.particles, sx, sy + 0.4, sz, { n: 8, speed: 9, vy: 10, size: 1.3, ttl: 0.6, gravity: -14, spread: H * 0.7 });
@@ -854,7 +870,6 @@ async function pangolinHitBeat(ctx, deps, args) {
 
   if (mode === 'burrow') {
     // 命中拍在潜地突袭的破土帧开演（approach 末尾）
-    await ctx.wait(900);
     const mom = boss?._pkMomentum ?? 0;
     const n = 8 + Math.min(5, Math.round(mom / 5));
     spikeErupt(deps.particles, feet, H, n);
@@ -871,23 +886,6 @@ async function pangolinHitBeat(ctx, deps, args) {
   }
 
   // P1 爪击：短扑抵近后撕三道（normal/rapid 按档缩尺寸）。
-  // 先沿地面犁出裂隙（三线 = 单次重爪，单线 = 连耙的每一段），把远场的 Boss
-  // 与玩家连起来——命中拍起跑时短扑也在同一刻进行（approach 170ms）。
-  if (boss) {
-    const src = { x: boss.position.x, y: boss.position.y, z: boss.position.z };
-    const dx = feet.x - src.x;
-    const dz = feet.z - src.z;
-    const len = Math.hypot(dx, dz) || 1;
-    const nx = -dz / len;
-    const nz = dx / len;
-    const lines = args.fx.tier === 'rapid' ? 1 : 3;
-    for (let l = 0; l < lines; l++) {
-      const off = (l - (lines - 1) / 2) * H * 0.16;
-      clawFurrow(ctx, deps, { x: src.x + nx * off, y: src.y, z: src.z + nz * off },
-        { x: feet.x + nx * off * 0.4, z: feet.z + nz * off * 0.4 }, H);
-    }
-  }
-  await ctx.wait(heavy ? 160 : 140);
   clawRake(deps.particles, at, H, {
     scale: heavy ? 1.0 : (args.fx.tier === 'rapid' ? 0.62 : 0.8),
     heavy,
@@ -906,7 +904,7 @@ async function pangolinHitBeat(ctx, deps, args) {
 // ---------------------------------------------------------------------------
 
 async function pangolinKingP2({
-  ctx, args, cast, particles, shake, vignette, camera, scene, uiScene,
+  ctx, args, notify, cast, particles, shake, vignette, camera, scene, uiScene,
   onStageDispose, runScript, unitById,
 }) {
   const unit = unitById(args.unit);
@@ -1038,6 +1036,7 @@ async function pangolinKingP2({
   particles?.spawn?.(ux, chest.y, { count: 44, color: 0x9a8468, speed: 44, size: 2.2, ttl: 0.9, gravity: -14, z: uz });
   particles?.spawn?.(ux, chest.y, { count: 22, color: 0xd8c8a8, speed: 66, size: 1.4, ttl: 0.7, gravity: -10, z: uz });
   particles?.spawn?.(ux, chest.y, { count: 16, color: 0x8a7458, speed: 20, size: 2.6, ttl: 1.5, gravity: -6, z: uz });
+  notify?.('phaseChange', { id: unit._defId });
   shake.impulse(7.2);
   vignette?.pulse?.(3);
   // 镜头被崩甲顶一下（FOV 收窄再放开 —— 只动偏移通道）

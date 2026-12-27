@@ -1,7 +1,6 @@
-// GM 卡（调试模式）：开始界面勾选「调试模式」后，新开局直发一张；调试面板也能随时再发。
+// GM 卡（调试模式）：只经调试面板发放。
 // 不进任何卡包/奖励池（canSpawnAsReward:false 声明；池过滤按注册表判归属，本卡
-// type:normal 会被 packOf 归入基础包——r19 马拉松实测漏出即此路径），唯一发放点在
-// runController 建局（debugMode 分支）与调试面板，因此正常游玩永远不会见到它。
+// type:normal 会被 packOf 归入基础包），唯一发放点是调试面板，因此正常游玩永远不会见到它。
 import { registerSkill } from '../skills/registry.js';
 import { aoeAttack, dealDamage, resolvedDamageText } from './cardKit.js';
 

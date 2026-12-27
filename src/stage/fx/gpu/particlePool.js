@@ -1,35 +1,34 @@
-// 粒子池 v2（PARTICLE_SYSTEM_V2 定稿的 P0 落地）——模块化 compute 粒子底座。
-// 旧池（gpuParticles.js）已随燃烧火星迁入 custom 类型通道（burnSparks.js）
-// 而删除，本池是唯一 GPU 粒子底座。
+// 粒子池 v2（PARTICLE_SYSTEM_V2 定稿）——模块化 compute 粒子底座。
+// 本池是唯一 GPU 粒子底座。
 //
-// 结构（文档 §一-§六）：
+// 结构：
 //   · L0 运行时壳：每粒子 state 2×vec4（pos.xyz+age01 / vel.xyz+seed）
 //     + payload 2×vec4（anchorIdx+domainU+domainV+dist0 / progress+arrived+ttlActual+speed0）
 //     三个 storage buffer；渲染色/尺寸走 STORAGE|VERTEX 双用途 attribute
-//     （aColor/aMisc——fragment 直读 storage 返回黑的后端怪癖已定案，旧池同法）。
+//     （aColor/aMisc——fragment 直读 storage 返回黑的后端怪癖）。
 //   · L2 pass 链：uber update（spawn+积分+目的地转向一体，一条 dispatch 罩全部 uber 段）
 //     → custom 类型各自 dispatch（kind 标志排除在 uber 扫描外）→ present（渲染色回填，
 //     统一一条）。renderer.compute 单次提交保序（跨 dispatch 才有可靠 RAW）。
-//   · 类型表：32 行 × 12 vec4（布局见 T_STRIDE 注释），CPU 每帧整表重写（6KB，不做脏账）。
+//   · 类型表：64 行 × 12 vec4（布局见 T_STRIDE 注释），CPU 每帧整表重写（12KB，不做脏账）。
 //   · 锚点表：32 槽 × 2 vec4（线段/实心矩形/实心圆，求值器见 anchorPoint），
 //     CPU 管理器增删改，每帧整表重写。粒子存域内参数不存世界点——锚点移动 = 行更新，
 //     目标点每帧现算，平滑追踪零跳变。
-//   · alive 计数：u32 × 32 atomic buffer（spike-atomic.mjs 已验证语义）——
+//   · alive 计数：u32 × 64 atomic buffer——
 //     出生 atomicAdd(count, wasAlive?0:1)（环形覆盖净零）、死亡跃迁 atomicSub(count,1)；
 //     onDrained 经 getArrayBufferAsync 节流读回驱动效果生命周期。
-// 渲染件同旧池范式：Sprite + InstancedBufferGeometry + PointsNodeMaterial
-//   （sizeNode × uProj11 重演旧点径公式）+ additiveLight + bloom offset + BLOOM_LAYER。
-// custom 类型契约（复杂粒子通道；首个实例 = burnSparks.js 燃烧火星）：
+// 渲染件：Sprite + InstancedBufferGeometry + PointsNodeMaterial
+//   （sizeNode × uProj11 重演点径公式）+ additiveLight + bloom offset + BLOOM_LAYER。
+// custom 类型契约（复杂粒子通道；实例见 burnSparks.js 等件）：
 //   desc.custom.build(ctx) → { update: ComputeNode, tick?: () => 前置节点[],
 //   api?: 运行期 API（可带 dispose()，池 reset/dispose 时调） }。
 //   ctx = { globalIdx, segCap, row(vec4Idx), stateS, payloadS, tS, anchorsS, aliveS,
 //   uDt, uTime, uFrame, rowIdx, anchorPoint, spawnWindow, aliveAdd, aliveSub }。
 //   池 dispatch 序 = [...各 customTick() 前置节点, uberUpdate, ...customPasses, present]；
 //   custom 段被 uber 扫描排除（r0.z kind=1），present 仍统一罩染（aColor/aMisc 照回填）。
-// 降级：非 WebGPU 后端一律返回 null（compute 是 WebGPU 专属；UI/世界 = 同类两实例）。
+// 前置条件：renderer 的后端必须是 WebGPU（compute 是 WebGPU 专属），否则建池即抛错；
+// UI/世界 = 同类两实例。
 import * as THREE from 'three';
 import { StorageBufferAttribute, PointsNodeMaterial } from 'three/webgpu';
-import { DEFERRED_ON, gbufSoftFadeFactor } from '../../post/gbufDepth.js';
 import {
   Fn, If, Loop, uniform, storage, select, uv,
   float, int, uint, vec3, vec4,
@@ -39,10 +38,11 @@ import {
 import { additiveLight } from '../../post/passes.js';
 import { windField } from './wind.js';
 import { bloomPassFlag, setBloomWriter } from '../bloomOffset.js';
+import { GpuResourceScope } from '../../gpuResources.js';
 import { getParticleType, releaseIdleParticleTypes } from './particleTypes.js';
 
 const POOL_N = 16384; // 粒子上限（Σ 类型 cap 超此值 = 分配时报错，容量账摆明处）
-const MAX_T = 64;     // 类型表行数 / alive 计数槽数（2026-10-02 32→64：Boss 长战多种爆发组合打满过，夜测 1002 [r2路8]）
+const MAX_T = 64;     // 类型表行数 / alive 计数槽数（32 行会被 Boss 长战的多种爆发组合打满）
 const MAX_ANCHOR = 32; // 锚点槽数
 const T_STRIDE = 12;  // 每类型行 12 vec4：
 //  r0: start, cap, kind(0 uber/1 custom), used（shader 归属判据；spawnActive 纯 CPU 侧）
@@ -107,36 +107,39 @@ function anchorPoint(anchorsS, aIdx, u, v, domainMode) {
 }
 
 /**
- * 建粒子池。非 WebGPU 后端返回 null。
+ * 建粒子池。renderer 的后端不是 WebGPU 时抛错。
  * @param {THREE.WebGPURenderer} renderer
- * @param {{ space?: 'world'|'ui', name?: string }} opts
+ * @param {{ space?: 'world'|'ui', name?: string, gbufDepth?: object }} opts
  *   space 只是登记守卫（类型 desc 的 space 必须匹配池），坐标口径由挂载场景决定。
  */
-export function createParticlePool(renderer, { space = 'world', name = 'particlePoolV2' } = {}) {
-  if (renderer?.backend?.isWebGPUBackend !== true) return null;
+export function createParticlePool(renderer, { space = 'world', name = 'particlePoolV2', gbufDepth = null } = {}) {
+  if (renderer?.backend?.isWebGPUBackend !== true) {
+    throw new Error(`particlePool: 粒子池依赖 WebGPU compute，renderer 后端须为 WebGPU（space=${space}）`);
+  }
+  const gpu = new GpuResourceScope(`particles:${space}`);
 
   // ---- 状态 buffer（每粒子 2×vec4；初始 age01 = -1 死槽）----
   const stateArr = new Float32Array(POOL_N * 2 * 4);
   for (let i = 0; i < POOL_N; i++) { stateArr[i * 8 + 3] = -1; stateArr[i * 8 + 7] = -1; }
-  const stateAttr = new StorageBufferAttribute(stateArr, 4);
+  const stateAttr = gpu.create(() => new StorageBufferAttribute(stateArr, 4), 'state');
 
   // ---- payload buffer（每粒子 2×vec4：P0 = anchorIdx+domainU+domainV+dist0，
   //      P1 = progress+arrived+ttlActual+speed0；出生帧盖定，域内参数永不重抽）----
   const payloadArr = new Float32Array(POOL_N * 2 * 4);
   for (let i = 0; i < POOL_N; i++) payloadArr[i * 8] = -1; // anchorIdx 缺省关
-  const payloadAttr = new StorageBufferAttribute(payloadArr, 4);
+  const payloadAttr = gpu.create(() => new StorageBufferAttribute(payloadArr, 4), 'payload');
 
   // ---- 类型表 / 锚点表 / alive 计数 ----
   const tArr = new Float32Array(MAX_T * T_STRIDE * 4);
-  const tAttr = new StorageBufferAttribute(tArr, 4);
+  const tAttr = gpu.create(() => new StorageBufferAttribute(tArr, 4), 'typeRows');
   const anchorArr = new Float32Array(MAX_ANCHOR * A_STRIDE * 4);
-  const anchorAttr = new StorageBufferAttribute(anchorArr, 4);
+  const anchorAttr = gpu.create(() => new StorageBufferAttribute(anchorArr, 4), 'anchors');
   const aliveArr = new Uint32Array(MAX_T);
-  const aliveAttr = new StorageBufferAttribute(aliveArr, 1);
+  const aliveAttr = gpu.create(() => new StorageBufferAttribute(aliveArr, 1), 'alive');
 
   // ---- 渲染 attribute（present pass 写、顶点/片元读，STORAGE|VERTEX 双用途）----
-  const renderColorAttr = new THREE.InstancedBufferAttribute(new Float32Array(POOL_N * 4), 4);
-  const renderMiscAttr = new THREE.InstancedBufferAttribute(new Float32Array(POOL_N * 4), 4);
+  const renderColorAttr = gpu.create(() => new THREE.InstancedBufferAttribute(new Float32Array(POOL_N * 4), 4), 'renderColor');
+  const renderMiscAttr = gpu.create(() => new THREE.InstancedBufferAttribute(new Float32Array(POOL_N * 4), 4), 'renderMisc');
 
   const stateS = storage(stateAttr, 'vec4', POOL_N * 2);
   const payloadS = storage(payloadAttr, 'vec4', POOL_N * 2);
@@ -151,7 +154,7 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
   const uFrame = uniform(0);
 
   // ---- uber update pass（spawn + 积分 + 目的地转向一体）----
-  // 纪律（旧池踩坑沉淀）：If/Loop 全在 Fn 栈内；跨 If/Else 兄弟块的 storage 读一律
+  // 纪律：If/Loop 全在 Fn 栈内；跨 If/Else 兄弟块的 storage 读一律
   // 重新内联；需要跨块携带的可变量一律在 Fn 根部 toVar 声明（根部声明的 var 任意嵌套
   // 块内读写合法，块内声明的 var 跨兄弟块引用会静默错位）。
   const updateFn = Fn(() => {
@@ -289,7 +292,7 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
               If(P1.y.lessThan(0.5), () => {
                 // 汇聚：steerDelay 后 ramp 渐入。arrival 行为——目标速度取
                 // min(steerK, dist×arriveGain)：远端恒 steerK 巡航，近端线性减速指数收敛，
-                // 根治「恒定速率冲过目标点再被拉回」的绕目标震荡（// 验收：粒子在卡缘反复抖动——60fps 下 steerK120 一帧 2 单位，
+                // 根治「恒定速率冲过目标点再被拉回」的绕目标震荡（粒子在卡缘反复抖动：60fps 下 steerK120 一帧 2 单位，
                 // arriveR 2.4 的死亡球被一步跨过）。gain 缺省 8 = 收敛时间常数 ~0.13s，
                 // 高速汇聚类（资源扣费）按类型抬高。
                 const dirN = toT.div(max(distV, 1e-4));
@@ -327,7 +330,7 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
           // 积分 + 寿命
           posV.addAssign(velV.mul(uDt));
           ageV.addAssign(uDt.div(ttlA));
-          If(ageV.greaterThanEqual(1.0), () => killV.assign(int(1))); // ttl 保险丝
+          If(ageV.greaterThanEqual(1.0), () => { killV.assign(int(1)); }); // ttl 保险丝
           // 进度：mode 0 = ageProgress；mode 1 = distanceProgress（1 - dist/dist0）
           const ageProg = clamp(ageV, 0.0, 1.0);
           const distProg = oneMinus(clamp(distV.div(max(P0.w, 0.001)), 0.0, 1.0));
@@ -347,10 +350,10 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
       });
     });
   });
-  const updateNode = updateFn().compute(POOL_N, [64]);
+  const updateNode = gpu.own(updateFn().compute(POOL_N, [64]), 'particleUpdate');
 
   // ---- present pass（统一渲染色/尺寸回填；custom 段同罩——custom 类型要自定义
-  //      外观时后续加「自写 present」开关，本期统一公式）----
+  //      外观时加「自写 present」开关，现统一公式）----
   // rgb = mix(color, colorEnd, progress) × heat；a = alpha × (1 - ageProgress)
   // （透明度淡出恒走 age 口径——distanceProgress 下驻留粒子 progress=1 不该隐形）。
   const presentFn = Fn(() => {
@@ -398,14 +401,14 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
     renderColorS.element(idx).assign(col);
     renderMiscS.element(idx).assign(misc);
   });
-  const presentNode = presentFn().compute(POOL_N, [64]);
+  const presentNode = gpu.own(presentFn().compute(POOL_N, [64]), 'particlePresent');
 
-  // ---- 渲染件（旧池范式：Sprite + InstancedBufferGeometry + PointsNodeMaterial）----
+  // ---- 渲染件（Sprite + InstancedBufferGeometry + PointsNodeMaterial）----
   const stateV = storage(stateAttr, 'vec4', POOL_N * 2);
   const uProj11 = uniform(1.8);
 
-  const quad = new THREE.PlaneGeometry(1, 1);
-  const geo = new THREE.InstancedBufferGeometry();
+  const quad = gpu.create(() => new THREE.PlaneGeometry(1, 1), 'quad');
+  const geo = gpu.create(() => new THREE.InstancedBufferGeometry(), 'geo');
   geo.index = quad.index;
   geo.setAttribute('position', quad.attributes.position);
   geo.setAttribute('uv', quad.attributes.uv);
@@ -417,15 +420,15 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
   const aliveV = pA.w.greaterThanEqual(0.0).and(pA.w.lessThan(1.0));
   const aMiscV = instancedBufferAttribute(geo.attributes.aMisc, 'vec4');
 
-  const pointsMat = new PointsNodeMaterial({
+  const pointsMat = gpu.create(() => new PointsNodeMaterial({
     transparent: true,
     depthWrite: false,
     // UI 池关深度测试：粒子 z 取自卡牌锚点（与卡面同平面），深度相等被卡面
-    // 恰好挡住（验收：汇聚粒子总被压在卡牌下）。uiScene 全是
+    // 恰好挡住（否则汇聚粒子总被压在卡牌下）。uiScene 全是
     // 屏幕空间件，关深度由 renderOrder 定序即可；世界池保留（要被场景正确遮挡）。
     depthTest: space !== 'ui',
     fog: false,
-  });
+  }), 'material');
   pointsMat.positionNode = select(aliveV, pA.xyz, vec3(0.0, -100000.0, 0.0));
   pointsMat.sizeNode = select(aliveV, aMiscV.x.mul(uProj11), float(0.0));
   const d = length(uv().sub(0.5));
@@ -439,8 +442,8 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
   additiveLight(pointsMat);
   // deferred 路径：世界池粒子对 G-buffer 深度软衰减（soft particle，渐隐带 2 世界单位）；
   // UI 池不接（uiScene 无场景深度语义）；非 deferred 局不接入节点（前向零开销）
-  if (space === 'world' && DEFERRED_ON) {
-    pointsMat.colorNode = gbufSoftFadeFactor(2.0).mul(pointsMat.colorNode);
+  if (space === 'world' && gbufDepth) {
+    pointsMat.colorNode = gbufDepth.softFade(2.0).mul(pointsMat.colorNode);
   }
 
   const points = new THREE.Sprite(pointsMat);
@@ -453,8 +456,8 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
   const _projSizeV = new THREE.Vector2();
   points.onBeforeRender = (_rend, _scene, camera) => {
     const e = camera.projectionMatrix.elements;
-    // 点径公式分相机（PointsNodeMaterial 源码实读）：透视机 = sizeNode × DPR ×
-    // (drawH逻辑/2) ÷ 视深（衰减内建），uProj11 只补 proj[1][1]（同旧池）；
+    // 点径公式分相机：透视机 = sizeNode × DPR ×
+    // (drawH逻辑/2) ÷ 视深（衰减内建），uProj11 只补 proj[1][1]；
     // 正交机（UI 池）**无任何衰减**——sizeNode 直接是像素口径，要补
     // 「世界单位 → 像素」换算 = (drawH逻辑/2) × proj[5]（正交 NDC.y = y×proj[5]）。
     uProj11.value = camera.isOrthographicCamera
@@ -469,16 +472,22 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
     used: false, typeId: -1, start: 0, cap: 0, kind: 0,
     cursor: 0, prevCursor: 0, spawnActive: 0, rateScale: 1,
     spawnPos: [0, 0, 0], spawnAnchorIdx: -1, destAnchorIdx: -1,
-    desc: null, customTick: null, api: null,
+    desc: null, customTick: null, customPass: null, api: null,
     retireAt: 0,   // >0 = 退役中：停发等粒子 ttl 走完，到期回收（见 allocate 的惰性扫）
   }));
   let nextSlot = 0;
   const freeRanges = [];   // 已回收段 {start, cap}：allocate 优先等容复用（非等容留存碎片，走 nextSlot 兜底）
-  const customPasses = []; // 复杂类型各自 dispatch（allocate 时 build 产出）
+  const customPasses = new Set(); // 保持分配顺序，段退役时同步从派发列表摘下。
 
   function freeRow(i) {
     const r = rows[i];
+    if (!r.used) return;
+    if (r.customPass) {
+      customPasses.delete(r.customPass);
+      gpu.release(r.customPass);
+    }
     r.api?.dispose?.();
+    r.customPass = r.customTick = r.api = r.desc = null;
     r.used = false;
     r.retireAt = 0;
     if (r.cap > 0) freeRanges.push({ start: r.start, cap: r.cap });
@@ -559,9 +568,10 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
         aliveSub: () => atomicSub(aliveS.element(uint(t)), uint(1)),
       };
       const built = desc.custom.build(ctx);
-      if (built?.update) customPasses.push(built.update);
-      if (built?.tick) r.customTick = built.tick;
-      r.api = built?.api ?? null;
+      r.customPass = gpu.own(built.update, 'particleCustom');
+      customPasses.add(r.customPass);
+      r.customTick = built.tick ?? null;
+      r.api = built.api;
     }
     return t;
   }
@@ -573,8 +583,7 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
   }
 
   /**
-   * burst helper（过渡件——GPU 化 spawn 请求队列排下期，届时本函数整体替换，
-   * 行为栈无感）。opts.at = 出生点 [x,y,z]；opts.spawnAnchor = 出生锚 idx（优先于 at）；
+   * burst helper。opts.at = 出生点 [x,y,z]；opts.spawnAnchor = 出生锚 idx（优先于 at）；
    * opts.to = 目的锚 idx（undefined = 保持，-1 = 关闭）。
    */
   function burst(typeId, n, { at = null, spawnAnchor = undefined, to = undefined } = {}) {
@@ -681,7 +690,7 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
     }).catch(() => {}).finally(() => { drainReading = false; });
   }
 
-  // ---- 表回填（每帧整表重写：32×12 + 32×2 vec4 ≈ 7KB，不做脏标记账）----
+  // ---- 表回填（每帧整表重写：64×12 + 32×2 vec4 ≈ 13KB，不做脏标记账）----
   function packTypes() {
     for (let t = 0; t < MAX_T; t++) {
       const r = rows[t];
@@ -726,8 +735,8 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
   }
 
   let t = 0, frame = 0;
-  let drawAll = true;   // 空转藏绘状态（无注册类型 = 无 FX 可出生 → drawRange 归零）
-  function update(dt) {
+  const passName = 'particles.' + space;
+  function update(dt, commands) {
     t += dt; frame += 1;
     // 回收泵（2s 节流）：摸活行（在用 = 不许闲置回收）→ 释放闲置可回收登记 →
     // 扫退役/已死行还池。多池各自泵幂等；登记表是全局共享的，谁先泵到都一样。
@@ -747,25 +756,22 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
       anyRows = true;
       // prevCursor = 上次 update 结尾的游标（burst 在两帧之间累加进 cursor，
       // 窗口 [prevCursor, cursor) 天然含 burst——若在此刻同步 prevCursor=cursor
-      // 会把 burst 跳变整个吞掉，spike-particles2 实测全灭）
+      // 会把 burst 跳变整个吞掉）
       if (r.spawnActive && r.desc.spawn.rate > 0) {
         r.cursor += r.desc.spawn.rate * r.rateScale * dt;
       }
     }
-    // 空转藏绘：无任何注册类型时 drawRange 归零——死粒子虽被 shader 挪出视锥且
-    // size=0，主渲/两条偏移链仍各付 16K 顶点的空转着色；compute 模拟与
-    // onBeforeRender 不受影响（drawRange 只裁 draw），类型一注册即恢复。
-    if (anyRows !== drawAll) {
-      drawAll = anyRows;
-      points.geometry.setDrawRange(0, anyRows ? Infinity : 0);
-    }
+    // 空池不挂绘制，也不进辉光预填。尚未分配过粒子段时跳过整池模拟。
+    // 已退役的段仍需 aging，存在读回或尾钩子时也必须继续提交。
+    points.visible = anyRows;
+    if (!anyRows && !nextSlot && !watchers.length && !tailNodes.length) return;
     packTypes();
     packAnchors();
     for (const r of rows) { if (r.used) r.prevCursor = r.cursor; }
     uDt.value = dt; uTime.value = t; uFrame.value = frame;
-    // 单次提交保序：复杂类型前置（如燃烧条目压缩）→ uber update → 复杂类型
-    // 各自 dispatch → present（读本帧终态）→ 尾钩子（场景火焰提案清零——
-    // 读后清，渲染期物体材质再写新提案，下帧 spawn 读到的是本帧写入）
+    // 单次提交保序：复杂类型前置（如燃烧条目压缩、场景火焰 proposer 写提案）→ uber
+    // update → 复杂类型各自 dispatch（spawn 读提案/条目）→ present（读本帧终态）→
+    // 尾钩子（场景火焰提案清零——读后清，下帧前置节点写新提案）
     const pre = [];
     for (const r of rows) {
       if (r.used && r.kind === 1 && r.customTick) {
@@ -775,7 +781,7 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
     }
     const tails = [];
     for (const fn of tailNodes) { const n = fn(); if (n) tails.push(n); }
-    renderer.compute([...pre, updateNode, ...customPasses, presentNode, ...tails]);
+    commands.compute(passName, [...pre, updateNode, ...customPasses, presentNode, ...tails]);
     pollDrained(dt);
   }
 
@@ -785,10 +791,9 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
 
   /** 全释放：段全释放、游标/锚点/计数归零、粒子全灭（类型登记不受影响；退役态一并清）。 */
   function reset() {
-    for (const r of rows) { r.api?.dispose?.(); r.used = false; r.retireAt = 0; }
+    for (let i = 0; i < rows.length; i++) freeRow(i);
     nextSlot = 0;
     freeRanges.length = 0;
-    customPasses.length = 0;
     watchers.length = 0;
     for (const a of anchors) a.used = false;
     for (let i = 0; i < POOL_N; i++) {
@@ -827,15 +832,9 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
   }
 
   function dispose() {
-    for (const r of rows) r.api?.dispose?.();
-    stateAttr.dispose();
-    payloadAttr.dispose();
-    tAttr.dispose();
-    anchorAttr.dispose();
-    aliveAttr.dispose();
-    geo.dispose();
-    quad.dispose();
-    pointsMat.dispose();
+    for (let i = 0; i < rows.length; i++) freeRow(i);
+    watchers.length = tailNodes.length = 0;
+    gpu.dispose();
     points.parent?.remove(points);
   }
 
@@ -845,7 +844,5 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
     retireType,
     useType, typeApi, addAnchor, moveAnchor, removeAnchor, onDrained, registerTail,
     debugReadCounts, debugReadState,
-    get allocatedSlots() { return nextSlot; },
-    space,
   };
 }

@@ -1,5 +1,6 @@
 import BattleInstruction, { WAIT } from '../kernel/BattleInstruction.js';
 import { resetTurnHistory, aliveAllies, aliveEnemies } from '../state/battleState.js';
+import { resetGuards } from '../state/guard.js';
 import { DrawCardsInstruction, DiscardOverflowInstruction } from './cards.js';
 import { effectiveHandCount, handLimitOf } from '../skills/helpers.js';
 import { AddEffectInstruction } from './effects.js';
@@ -13,16 +14,16 @@ import { getEnemyDefinition } from '../enemies/registry.js';
 // ---- 回合标记指令：本身无结算，是效果订阅的挂载点（回合开始/结束效果 = 其 POST 订阅） ----
 
 export class TurnStartInstruction extends BattleInstruction {
-  constructor(side, opts = {}) {
-    super(opts);
+  constructor(side) {
+    super();
     this.side = side;   // 燃烧等效果按 side 过滤（自己的回合开始才 tick）
   }
   execute() { return true; }
 }
 
 export class TurnEndInstruction extends BattleInstruction {
-  constructor(side, opts = {}) {
-    super(opts);
+  constructor(side) {
+    super();
     this.side = side;
   }
   execute(ctx) {
@@ -33,16 +34,16 @@ export class TurnEndInstruction extends BattleInstruction {
 }
 
 export class PlayerTurnStartInstruction extends TurnStartInstruction {
-  constructor(opts = {}) { super('player', opts); }
+  constructor() { super('player'); }
 }
 export class EnemyTurnStartInstruction extends TurnStartInstruction {
-  constructor(opts = {}) { super('enemy', opts); }
+  constructor() { super('enemy'); }
 }
 export class PlayerTurnEndInstruction extends TurnEndInstruction {
-  constructor(opts = {}) { super('player', opts); }
+  constructor() { super('player'); }
 }
 export class EnemyTurnEndInstruction extends TurnEndInstruction {
-  constructor(opts = {}) { super('enemy', opts); }
+  constructor() { super('enemy'); }
 }
 
 // 咏唱触发挂载点（battle.md P5「主角咏唱卡触发」）：本身无结算，激活咏唱卡的
@@ -52,16 +53,15 @@ export class ChantTriggerInstruction extends BattleInstruction {
   execute() { return true; }
 }
 
-// ---- 玩家回合：阶段机（battle.md §3.1 七阶段映射）----
+// ---- 玩家回合：阶段机（battle.md §3.1 阶段映射）----
 // P1 回合开始 → P2 冷却推进 → P3 抽牌 → P4 WAIT 玩家操作 → P5 咏唱触发
 // → P7 盟友行动 → P6/P8 回合结束结算（主角回合结束与"回合结束类触发"合并为一枚指令：
 //   现有机械内容——滞气递减、短暂回库、turn 窗口清扫——全部属于 P8；P6 在本实现里
 //   只是"玩家操作结束"的边界，由 P7 之前的位置天然表达）
 // → P9 清理段（超载尾弃：超出容量的手牌从尾部弃回牌库底，激活咏唱豁免）
-// 注意：盟友在玩家操作**之后**行动（旧实现的"盟友先行动"已废弃）。
 export class PlayerTurnInstruction extends BattleInstruction {
-  constructor(opts = {}) {
-    super(opts);
+  constructor() {
+    super();
     this.endRequested = false;   // 玩家点"结束回合"时由流程层置位
   }
 
@@ -70,13 +70,14 @@ export class PlayerTurnInstruction extends BattleInstruction {
       case 0:
         ctx.battleState.turn.side = 'player';
         ctx.battleState.turn.count += 1;
+        resetGuards(ctx.battleState.enemies);
         resetTurnHistory(ctx.battleState);
         // 护盾重置不在这里——它由 battleRoot 注册的订阅在**回合开始效果结算之后**执行
         // （先清盾会让燃烧等固定伤害永远吃不到护盾——顺序敏感，勿调换）
         ctx.player.actionPoints = ctx.player.maxActionPoints;
         // 魏启自然恢复：每回合开始 +1（battle.md §6；走指令——上限截断与 PRE 修饰同管线）
         // 银行机恶魔词条（无梦/噩梦/失眠）在指定回合内暂停自动回复
-        if (!((ctx.battleState.debuffs?.noManaRegenTurns ?? 0) > 0)) {
+        if (ctx.battleState.debuffs.noManaRegenTurns <= 0) {
           ctx.kernel.submitInstruction(new GainManaInstruction({ amount: 1 }), this);
         }
         ctx.kernel.submitInstruction(new PlayerTurnStartInstruction(), this);
@@ -100,10 +101,11 @@ export class PlayerTurnInstruction extends BattleInstruction {
         // 首回合不抽牌：起手牌由 PreBattle 的 initialDraw 发放
         if (ctx.battleState.turn.count > 1) {
           const d = ctx.battleState.debuffs;
-          const penalty = ctx.battleState.turn.count <= (d?.drawPenaltyTurns ?? 0) ? 1 : 0;
+          // 这是剩余次数，回合末已经递减。监察在敌方行动时施加，下一回合立即生效。
+          const penalty = d.drawPenaltyTurns > 0 ? 1 : 0;
           // 抽到**手牌容量**（加权口径，两级手牌制）：留手 = 放弃等额新牌，
           // 囤牌自动被课税。config.drawPerTurn 是"每回合抽牌数上限"调参旋钮——
-          // 99 ≈ 必抽满（新制），调小退化为"固定抽 N"旧制，A/B 试玩同一条代码路径
+          // 99 ≈ 必抽满，调小则每回合最多抽 N 张
           const room = handLimitOf(ctx) - effectiveHandCount(ctx);
           // turnDrawBonus：遗物/效果给的「下回合抽牌 +N」（囤囤鼠之宝藏：尾手自由牌 ≤2 时记 1），
           // 加在 room 上 = 可以顶过容量抽（占用超载空间、当回合有效），随取用清零
@@ -118,6 +120,8 @@ export class PlayerTurnInstruction extends BattleInstruction {
         }
         return false;
       case 3:
+        // 起手补牌、弃牌和额外回合会改变按留牌或本回合出牌数计算的意图。
+        refreshIntentions(ctx);
         if (this._stunned) return false;   // 晕眩：跳过行动段（P5 咏唱/P7 盟友/P8 照常）
         if (this.endRequested) return false;
         return WAIT;
@@ -137,21 +141,19 @@ export class PlayerTurnInstruction extends BattleInstruction {
         // 以及「前 N 回合」类计数的递减（在回合末推进，下一回合开始即生效）
         const d = ctx.battleState.debuffs;
         const t = ctx.battleState.turn.count;
-        if (d?.dotFromTurn && t >= d.dotFromTurn.turn) {
+        if (d.dotFromTurn && t >= d.dotFromTurn.turn) {
           ctx.kernel.submitInstruction(new DealDamageInstruction({
             target: ctx.player, amount: d.dotFromTurn.amount, tags: ['demonDot'], type: 'minor',
           }), this);
         }
-        if (d?.deathAtTurnEnd && t === d.deathAtTurnEnd) {
+        if (d.deathAtTurnEnd && t === d.deathAtTurnEnd) {
           // 绝望：第 N 回合结束时死亡——穿透一切（护盾/防御都不该救）
           ctx.kernel.submitInstruction(new DealDamageInstruction({
             target: ctx.player, amount: 9999, pierce: true, tags: ['despair'], type: 'minor',
           }), this);
         }
-        if (d) {
-          if (d.drawPenaltyTurns > 0) d.drawPenaltyTurns -= 1;
-          if (d.noManaRegenTurns > 0) d.noManaRegenTurns -= 1;
-        }
+        if (d.drawPenaltyTurns > 0) d.drawPenaltyTurns -= 1;
+        if (d.noManaRegenTurns > 0) d.noManaRegenTurns -= 1;
         ctx.kernel.submitInstruction(new PlayerTurnEndInstruction(), this);
         return false;
       }
@@ -172,6 +174,7 @@ export class EnemyTurnInstruction extends BattleInstruction {
     switch (this._stage) {
       case 0:
         ctx.battleState.turn.side = 'enemy';
+        resetGuards(ctx.battleState.enemies);
         // 行动者快照在回合开始效果**之前**取：EnemyTurnStart
         // 的订阅链会复活单位（腐败根须 reviveKit）——刚复活的敌人不得卷入本回合
         // 行动（与召唤尾插同语义：本回合出现的单位下回合起参战）。
@@ -179,6 +182,8 @@ export class EnemyTurnInstruction extends BattleInstruction {
         ctx.kernel.submitInstruction(new EnemyTurnStartInstruction(), this);
         return false;
       case 1:
+        // 短暂牌、尾弃、复苏与回合初持续伤害都可能改招。起手演出也读这次刷新。
+        refreshIntentions(ctx);
         // 快照里的单位此刻可能已死（回合开始效果的极端情况）——行动前再验活
         for (const e of this._actors) {
           if (e.isDead()) continue;

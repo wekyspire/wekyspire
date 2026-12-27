@@ -11,6 +11,7 @@
 // 常驻雷暴由 bossStateFx 导演按 rage 层数推 level；件挂 _rig（跟随、yaw 对镜头），
 // 剧本点放走 burst()/pulse()。
 import * as THREE from 'three';
+import { pinGpuResource } from '../../../gpuResources.js';
 import { duelPose } from '../../camera.js';
 import { registerEnemyHitBeat } from '../../spells/enemyHitFx.js';
 import { registerEnemyAct } from '../enemyAct.js';
@@ -44,6 +45,7 @@ function streakTexture() {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   _streakTex = tex;
+  pinGpuResource(tex, 'boss:kardas:streak');
   return tex;
 }
 
@@ -118,7 +120,7 @@ const sstep = (x) => x * x * (3 - 2 * x);
 // ---------------------------------------------------------------------------
 // 转阶段：蓄电 → 三雷劈体 → 雷环 + 体表雷爆
 // ---------------------------------------------------------------------------
-async function kardasP2({ ctx, args, cast, particles, shake, vignette, camera, renderCamera, scene, uiScene, onStageDispose, unitById }) {
+async function kardasP2({ ctx, args, notify, cast, particles, shake, vignette, camera, renderCamera, scene, uiScene, onStageDispose, unitById }) {
   const unit = unitById(args.unit);
   if (!unit) return;
   unit._bossPhase = 2;
@@ -172,7 +174,7 @@ async function kardasP2({ ctx, args, cast, particles, shake, vignette, camera, r
   });
   unit.resetPose?.();
 
-  // —— 三道天雷劈体：每道一记硬直（scale 抖动由姿态通道表达）+ 白闪 + 震屏 ——
+  // —— 三道天雷劈体：每道一记白闪 + 震屏 + 常驻雷暴脉冲 ——
   for (let i = 0; i < 3; i++) {
     skyBolt(ctx, deps, {
       at: chest, height: H * (5.2 + i * 0.5), ms: 200, energy: 1.45, spread: H * 0.4,
@@ -214,6 +216,7 @@ async function kardasP2({ ctx, args, cast, particles, shake, vignette, camera, r
   particles?.spawn?.(ux, chest.y, {
     color: 0xbfe6ff, count: 26, speed: 44, ttl: 0.6, size: 0.9, gravity: 2, z: uz,
   });
+  notify?.('phaseChange', { id: unit._defId });
   shake.impulse(6);
   vignette?.pulse?.(2.4);
   ctx.spawn((c) => screenFlash(c, deps, { intensity: 0.2, ms: 220, color: 0xcfe6ff }));
@@ -470,7 +473,7 @@ export function registerKardasScripts(register) {
   register('bosses/kardasP2', kardasP2);
   registerEnemyHitBeat('kardas', kardasHitBeat);
   registerEnemyAct('kardas', kardasAct);
-  // 常驻雷暴导演：rage 层数 → 活弧数/重抽率/亮度；P2 起 0.3 地板（觉醒后永远带电）
+  // 常驻雷暴导演：rage 层数 → 活弧数/重抽率/亮度；P2 起 0.5 地板（觉醒后永远带电）
   registerBossStateFx('kardas', (obj, unitProj, ctx) => {
     if (unitProj.isDead) return;
     const rage = unitProj.effects?.find((e) => e.effectId === 'rage')?.stacks ?? 0;

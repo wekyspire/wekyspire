@@ -4,17 +4,16 @@
 // 环），数字面片在组内再 z+0.5 盖住盾面（状态层法则：z painter 序即层级，
 // 见 PlayerStatusObject.statusifyPanel）。
 // 结构：Group
-//   ├─ shield: 盾形 plane（浏览器程序化烘焙：纹章盾形 + 蓝渐变 + 内亮描边；
-//   │          node 单测退化为圆角蓝方块色块）
+//   ├─ shield: 盾形 plane（程序化烘焙：纹章盾形 + 蓝渐变 + 内亮描边）
 //   └─ num:    盾值数字 plane（bakeBoldText 粗体烘焙，签名不变不重烘）
 // 0 盾淡出隐藏，>0 淡入；淡入淡出由宿主逐帧 update(dt) 驱动。
 
 import * as THREE from 'three';
 import { bakeBoldText } from './textBakers.js';
+import { releaseGpuResource, replaceGpuResource } from '../gpuResources.js';
 
 const RATE = 8;          // 出现/消失透明度趋近速率（/s）
 const SNAP_EPS = 0.01;
-const BLUE = 0x4a8ed8;   // node 退化色（与烘焙渐变基色一致）
 // 盾值字号随盾高（≈盾高七成的大号粗体数字；盾面尺寸由宿主按面板缩放传入）
 const NUM_FONT_PER_H = 5;
 const _numColor = new THREE.Color(0xffffff);
@@ -22,26 +21,19 @@ const _numColor = new THREE.Color(0xffffff);
 export class ShieldBadgeObject extends THREE.Group {
   /**
    * @param {object} options
-   *   bakeLabel: (text) => { texture, width, height }   node 单测注入的数字烘焙兜底
    *   width/height: 盾牌世界尺寸
    */
-  constructor({ bakeLabel = null, width = 3.2, height = 3.7 } = {}) {
+  constructor({ width = 3.2, height = 3.7 } = {}) {
     super();
-    this._bakeLabel = bakeLabel || defaultBake;
     this._width = width;
     this._height = height;
 
-    const baked = typeof document !== 'undefined' ? bakeShieldFace(width * 10, height * 10) : null;
     this._shieldMaterial = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0 });
+    this._shieldMaterial.map = bakeShieldFace(width * 10, height * 10);
+    this._shieldMaterial.color.set(0xffffff);
+    this._shieldMaterial.needsUpdate = true;
     this._shield = new THREE.Mesh(new THREE.PlaneGeometry(width, height), this._shieldMaterial);
     this._shield.name = 'shield';
-    if (baked) {
-      this._shieldMaterial.map = baked;
-      this._shieldMaterial.color.set(0xffffff);
-    } else {
-      this._shieldMaterial.color.set(BLUE); // node 退化：蓝盾色块
-    }
-    this._shieldMaterial.needsUpdate = true;
     this.add(this._shield);
 
     this._numMaterial = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0 });
@@ -64,17 +56,12 @@ export class ShieldBadgeObject extends THREE.Group {
     const sig = `${this._value}`;
     if (sig === this._sig) return false;
     this._sig = sig;
-    // 概念图大号粗体盾值（白字+深描边，按烘焙实尺寸铺面片）；node 走注入 baker 兜底
-    const { texture, width, height } = typeof document !== 'undefined'
-      ? bakeBoldText(sig, { fontPx: Math.round(this._height * NUM_FONT_PER_H) })
-      : this._bakeLabel(sig);
-    const old = this._numMaterial.map;
-    this._numMaterial.map = texture;
+    // 概念图大号粗体盾值（白字+深描边，按烘焙实尺寸铺面片）
+    const { texture, width, height } = bakeBoldText(sig, { fontPx: Math.round(this._height * NUM_FONT_PER_H) });
+    replaceGpuResource(this._numMaterial, 'map', texture);
     this._numMaterial.color.copy(_numColor);
     this._numMaterial.needsUpdate = true;
-    old?.dispose?.();
-    this._num.geometry.dispose();
-    this._num.geometry = new THREE.PlaneGeometry(width / 10, height / 10);
+    replaceGpuResource(this._num, 'geometry', new THREE.PlaneGeometry(width / 10, height / 10));
     return true;
   }
 
@@ -92,12 +79,12 @@ export class ShieldBadgeObject extends THREE.Group {
   }
 
   dispose() {
-    this._shield.geometry.dispose();
-    this._shieldMaterial.map?.dispose?.();
-    this._shieldMaterial.dispose();
-    this._num.geometry.dispose();
-    this._numMaterial.map?.dispose?.();
-    this._numMaterial.dispose();
+    releaseGpuResource(this._shield.geometry);
+    releaseGpuResource(this._shieldMaterial.map);
+    releaseGpuResource(this._shieldMaterial);
+    releaseGpuResource(this._num.geometry);
+    releaseGpuResource(this._numMaterial.map);
+    releaseGpuResource(this._numMaterial);
   }
 }
 
@@ -149,10 +136,4 @@ function bakeShieldFace(wPx, hPx) {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
   return texture;
-}
-
-function defaultBake() {
-  const texture = new THREE.Texture({ width: 1, height: 1 });
-  texture.needsUpdate = true;
-  return { texture, width: 1, height: 1 };
 }

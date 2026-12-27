@@ -1,6 +1,6 @@
 // 楼层通过演出（战斗胜利回塔楼那一拍）：刚清掉的楼层敌人预览残影——
 // 逐个**开裂 → 灰暗 → 崩解成灰随风散**（灰由 GPU 池 floorAsh 承载）。
-// 版式与 EnemyPreviewObject 同一份排版常量；立绘走 unitArt 共享缓存（战斗刚渲染过必命中）。
+// 版式与 FloorPreviewObject 同一份排版常量；立绘走 unitArt 共享缓存（战斗刚渲染过必命中）。
 // 逐敌时间线（uClear 0→1 内部分相）：
 //   0.00~0.38 开裂（山脊噪声双层裂纹自中心扩开 + 前沿一闪）
 //   0.22~0.62 灰暗（去饱和 + 压暗成冷灰）
@@ -15,13 +15,14 @@ import gsap from 'gsap';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
   Fn, uniform, uv, texture,
-  vec2, vec3, vec4, float,
+  vec2, vec3, vec4,
   mix, dot, exp, abs, length, smoothstep, oneMinus,
 } from 'three/tsl';
 import { TextBlockObject } from '../objects/TextBlockObject.js';
-import { PREVIEW_LAYOUT, previewShadowTexture } from '../objects/EnemyPreviewObject.js';
+import { PREVIEW_LAYOUT, previewShadowTexture } from '../objects/FloorPreviewObject.js';
 import { ubfFbm } from './unitBodyFx.js';
 import { FLOOR_ASH, ashErodeField } from './gpu/floorAsh.js';
+import { releaseGpuResource } from '../gpuResources.js';
 
 const ENTER_DUR = 0.28;      // 残影亮相淡入（揭幕黑场刚收，快速浮现一拍）
 const HOLD = 0.14;           // 亮相后定格（玩家认出「这是刚打过的那批」）
@@ -147,8 +148,6 @@ export function playFloorClearRow({ chrome, marker, encounter, boss = false, uni
   const handle = {
     done: false,
     total: entries.length,
-    _entries: entries,   // 探针面（验收断言读 rec.clear/fade；生产不消费）
-    _group: group,
     _t: 0,
     // 视觉落定回执（末敌崩解完，不含灰尾）：爬升指令的节拍闸——本层有房间时
     // 相机不爬，靠它把「房间切幕」压到崩解演完之后
@@ -208,13 +207,18 @@ export function playFloorClearRow({ chrome, marker, encounter, boss = false, uni
     dispose: () => {
       for (const tw of tweens) tw.kill();
       if (!handle._visualDone) { handle._visualDone = true; handle._visualResolve?.(); }
-      if (ash) { pool.setTypeRateScale(FLOOR_ASH, 0); pool.setTypeActive(FLOOR_ASH, 0); }
+      if (ash) {
+        pool.setTypeRateScale(FLOOR_ASH, 0);
+        pool.setTypeActive(FLOOR_ASH, 0);
+        // 停发后池仍派发更新，先解除最后一张敌人贴图的采样绑定。
+        ash.drive();
+      }
       for (const e of entries) {
-        e.tex.dispose();
-        e.mat.dispose();
-        e.mesh.geometry.dispose();
-        e.shadow.geometry.dispose();
-        e.shadow.material.dispose();   // 影纹理是共享烘焙，只弃材质
+        releaseGpuResource(e.tex);
+        releaseGpuResource(e.mat);
+        releaseGpuResource(e.mesh.geometry);
+        releaseGpuResource(e.shadow.geometry);
+        releaseGpuResource(e.shadow.material);   // 影纹理是共享烘焙，只弃材质
         e.label.dispose?.();
       }
       group.removeFromParent();

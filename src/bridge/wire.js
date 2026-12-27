@@ -1,34 +1,30 @@
 // wire：bridge 事件流 ↔ 直播传输格式的转换层（tools/broadcast.mjs 服务端推流、
 // src/bridge/remoteBridge.js 浏览器端重放共用同一份实现，两端不会漂移）。
 //
-// ⚠ 本地词汇纪律（重构设计 handoffs/RUN_FLOW_REFACTOR_RESEARCH §4.2）：指令的 owner /
-// finish-result / apply-point（onEnd 载荷）/ tagAll 四个词**不过线**（tagAll=false 的
-// 指令若带 wire，重放端会被补回 'all'——把不阻塞指令重建成阻塞指令）——wire 是入队
-// 时刻的单向 tap，完成事件在线上不存在（broadcast.mjs 用本地定时器补回执）。战斗侧
-// 一旦让这些词参与节拍定序，观战重放将静默分叉；届时必须先扩本协议再使用。
+// ⚠ 本地词汇纪律（重构设计 handoffs/RUN_FLOW_REFACTOR_RESEARCH）：指令的 owner /
+// finish-result / apply-point（onEnd 载荷）三个词**不过线**——wire 是入队时刻的单向
+// tap，完成事件在线上不存在（broadcast.mjs 用本地定时器补回执）。战斗侧一旦让这些词
+// 参与节拍定序，观战重放将静默分叉；届时必须先扩本协议再使用。
 //
 // 传输的基本单位是**指令描述符**（可序列化）：{ event, payload }。
 // 为什么描述符够用：presenter 的每条指令都是
 //   { tags, waitTags, durationMs, meta:{event,payload} }
 //   start: ({id, meta, emit}) => emit(meta.event, {...meta.payload, _animId:id})
-// —— start 只依赖放进去的数据（presenter.js:25-50），所以浏览器端能原样重建
+// —— start 只依赖放进去的数据（enqueueAnimInstruction），所以浏览器端能原样重建
 // 一条新指令（_animId 由本地 sequencer 生成、本地回执闭环），旧 id 无需跨网同步。
 //
 // payload 过线的清洗（toWire）：presenter 把 core 的调用参数原样塞进 payload，
-// 里面有 Unit 实例 / 技能定义对象 / live 卡 runtime——带原型方法、且是活引用。
-// 本地 Stage 只从 payload 取 uniqueID 与标量（BattleStage.js:1258-1266 寻址、
-// :902-908 读数值），数值面一律以 sync 快照为准，所以按 id 压平即可：
+// 里面有 Unit 实例 / 技能定义对象——带原型方法、且是活引用。
+// 本地 Stage 只从 payload 取 uniqueID 与标量，数值面一律以 sync 快照为准，所以按 id 压平即可：
 //   Unit        → { uniqueID, name, defId, hp, maxHp, shield }
 //   技能定义    → { id, name, tier }
-//   卡牌运行时  → { uniqueID, defId, isActivated, remainingUses }
-//   （本项一般不会触发：live runtime 本身是纯数据对象，见下）
 //   函数一律丢弃；普通对象/数组递归（带深度上限与环路保护）。
 //
 // **只压缩「活对象」，纯数据一律原样透传**——判据是「非普通对象（class 实例，
 // 带原型方法）」或「自带函数字段（技能定义）」：
-//   投影产物（projectUnit/projectCardFull）也是含 uniqueID+defId 的纯对象，
-//   若一并按 id 压平，name/hp/maxHp/shield/text/cost/… 会被整片抹掉
-//   （sync 快照里单位与卡面就全丢字段了——踩过）。
+//   投影产物（projectUnit/projectCardFull）与卡牌运行时（skillRuntime.js 的字面量对象）
+//   也是含 uniqueID+defId 的纯对象，若一并按 id 压平，name/hp/maxHp/shield/text/cost/…
+//   会被整片抹掉（sync 快照里单位与卡面就全丢字段了）。
 
 import { ANIM_TIMING, EventNames } from './events.js';
 
@@ -69,7 +65,7 @@ export function toWire(value, depth = 0, seen = null) {
     return out;
   }
 
-  // —— 活对象才压缩（顺序敏感：Unit 有 hp/maxHp 无 defId，卡 runtime 有 defId）——
+  // —— 活对象才压缩（Unit 认 hp/maxHp，技能定义认 describe/use 方法）——
   if (!isPlainObject(value) || hasFunctionProp(value)) {
     // 战斗单位（Unit class 实例，unit.js:8-30）
     if (typeof value.uniqueID === 'string' && 'hp' in value && 'maxHp' in value) {
@@ -86,15 +82,6 @@ export function toWire(value, depth = 0, seen = null) {
     if (typeof value.id === 'string' && typeof value.name === 'string'
       && (typeof value.describe === 'function' || typeof value.use === 'function')) {
       return { id: value.id, name: value.name, tier: value.tier ?? null };
-    }
-    // 卡牌运行时（带方法的变体；纯数据 runtime 走下面的普通递归，字段全保留）
-    if (typeof value.uniqueID === 'string' && typeof value.defId === 'string') {
-      return {
-        uniqueID: value.uniqueID,
-        defId: value.defId,
-        isActivated: value.isActivated ?? false,
-        remainingUses: value.remainingUses ?? null,
-      };
     }
   }
 

@@ -3,6 +3,7 @@
 // 摆在顶部资源行右侧（MapStage 每帧/每重排下发摆位）。签名驱动（used/total 不变不重烘）。
 import * as THREE from 'three';
 import { TextBlockObject } from './TextBlockObject.js';
+import { releaseGpuResource, replaceGpuResource } from '../gpuResources.js';
 
 const BAR = { w: 13, h: 1.5 };   // 条体（世界单位）
 const LABEL_GAP = 1.0;
@@ -11,7 +12,6 @@ const LABEL_GAP = 1.0;
 let _gritImg = null;
 let _gritReady = false;
 function ensureGrit(onReady) {
-  if (typeof document === 'undefined') return;
   if (_gritImg) { if (_gritReady) onReady?.(); return; }
   _gritImg = new Image();
   _gritImg.onload = () => { _gritReady = true; onReady?.(); };
@@ -19,10 +19,9 @@ function ensureGrit(onReady) {
 }
 
 export class RelicSlotMeterObject extends THREE.Group {
-  constructor({ bakeText = null } = {}) {
+  constructor() {
     super();
     this.name = 'relicSlotMeter';
-    this._bakeText = bakeText;
     this._used = 0;
     this._total = 0;
     this._fill = 0;
@@ -30,10 +29,10 @@ export class RelicSlotMeterObject extends THREE.Group {
     this._pop = 0;
 
     // 标签 + 读数（文本烘焙）
-    this._label = new TextBlockObject({ bakeText, fontPx: 12, tint: '#8f8f8f' });
+    this._label = new TextBlockObject({ fontPx: 16, tint: '#d5d9e0' });
     this._label.setText('遗物槽');
     this.add(this._label);
-    this._count = new TextBlockObject({ bakeText, fontPx: 12, tint: '#c2c2c2' });
+    this._count = new TextBlockObject({ fontPx: 16, tint: '#efece4' });
     this.add(this._count);
 
     // 轨道（含分隔刻线，setSlots 重烘）
@@ -56,7 +55,7 @@ export class RelicSlotMeterObject extends THREE.Group {
 
   /** 填充纹理：粗粝白纹平铺（未就绪时保持纯色回落）。 */
   _rebakeFill() {
-    if (!_gritReady || typeof document === 'undefined') return;
+    if (!_gritReady) return;
     const S = 3, Wpx = Math.round((BAR.w - 0.24) * 20), Hpx = Math.round((BAR.h - 0.26) * 20);
     const c = document.createElement('canvas');
     c.width = Wpx * S; c.height = Hpx * S;
@@ -66,16 +65,13 @@ export class RelicSlotMeterObject extends THREE.Group {
     g.fillRect(0, 0, c.width, c.height);
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
-    const old = this._fillMat.map;
-    this._fillMat.map = tex;
+    replaceGpuResource(this._fillMat, 'map', tex);
     this._fillMat.color.set(0xffffff);
     this._fillMat.needsUpdate = true;
-    old?.dispose?.();
   }
 
   /** 轨道重烘：分隔刻线随槽位总数（签名驱动）。 */
   _rebakeTrack() {
-    if (typeof document === 'undefined') return;
     const segs = Math.max(1, this._total);
     const S = 3, Wpx = Math.round(BAR.w * 20), Hpx = Math.round(BAR.h * 20);
     const c = document.createElement('canvas');
@@ -95,11 +91,9 @@ export class RelicSlotMeterObject extends THREE.Group {
     }
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
-    const old = this._trackMat.map;
-    this._trackMat.map = tex;
+    replaceGpuResource(this._trackMat, 'map', tex);
     this._trackMat.color.set(0xffffff);
     this._trackMat.needsUpdate = true;
-    old?.dispose?.();
   }
 
   /** 槽位读数：used/total 变化才重烘轨道与读数；填充走 update 缓动。 */
@@ -131,8 +125,8 @@ export class RelicSlotMeterObject extends THREE.Group {
 
   dispose() {
     for (const child of [...this.children]) {
-      child.traverse?.((o) => { o.geometry?.dispose(); if (o !== child) o.material?.dispose?.(); });
-      if (child.material && child.isMesh) child.material.dispose?.();
+      child.traverse?.((o) => { releaseGpuResource(o.geometry); if (o !== child) releaseGpuResource(o.material); });
+      if (child.material && child.isMesh) releaseGpuResource(child.material);
       child.dispose?.();
       child.parent?.remove(child);
     }

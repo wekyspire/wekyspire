@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { renderRichTextBlock } from '../richtext/texture.js';
 import { UI_FONT } from '../richtext/uiFont.js';
+import { GpuResourceScope } from '../gpuResources.js';
 
 const SPRITE_DEFAULTS = Object.freeze({
   vx: 0,
@@ -27,6 +28,7 @@ const SPRITE_DEFAULTS = Object.freeze({
 
 export function createFloatFx({ maxSprites = 64, pixelsPerWorld = 10 } = {}) {
   const ppw = pixelsPerWorld;
+  const gpu = new GpuResourceScope('floatFx');
 
   // ---- Sprite 池（world / ui 两套，空间分流）----
   const buildSpriteGroup = (n) => {
@@ -35,7 +37,7 @@ export function createFloatFx({ maxSprites = 64, pixelsPerWorld = 10 } = {}) {
     group.userData.free = [];
     for (let i = 0; i < n; i++) {
       // fog:false——精灵是演出读数，不吃场景雾的压暗
-      const mat = new THREE.SpriteMaterial({ transparent: true, depthWrite: false, fog: false });
+      const mat = gpu.create(() => new THREE.SpriteMaterial({ transparent: true, depthWrite: false, fog: false }), 'spriteMat');
       const sprite = new THREE.Sprite(mat);
       sprite.visible = false;
       group.add(sprite);
@@ -60,7 +62,7 @@ export function createFloatFx({ maxSprites = 64, pixelsPerWorld = 10 } = {}) {
     const o = { ...SPRITE_DEFAULTS, ...rest };
     const freeList = o.space === 'ui' ? spriteUIFree : spriteFree;
     const sprite = freeList.pop();
-    if (!sprite) { o.disposeTexture && texture?.dispose?.(); return null; } // 池满静默丢弃
+    if (!sprite) { o.disposeTexture && gpu.release(texture); return null; } // 池满静默丢弃
     sprite.material.map = texture;
     sprite.material.opacity = o.fadeIn ? 0 : 1;
     sprite.material.needsUpdate = true;
@@ -85,15 +87,18 @@ export function createFloatFx({ maxSprites = 64, pixelsPerWorld = 10 } = {}) {
    */
   function spawnText(x, y, text, options = {}) {
     const { fontSize = 32, color = '#ffffff', fontWeight = 'normal', ...physics } = options;
-    const { texture, width, height } = bakeText(text, { fontSize, color, fontWeight });
+    const baked = gpu.createWith(
+      () => bakeText(text, { fontSize, color, fontWeight }),
+      (b) => b.texture,
+      'text',
+    );
     const rec = spawnSprite(x, y, {
-      texture,
-      width: width / ppw,
-      height: height / ppw,
+      texture: baked.texture,
+      width: baked.width / ppw,
+      height: baked.height / ppw,
       disposeTexture: true,
       ...physics,
     });
-    if (rec) rec.text = text; // 测试/调试可断言
     return rec;
   }
 
@@ -103,7 +108,7 @@ export function createFloatFx({ maxSprites = 64, pixelsPerWorld = 10 } = {}) {
       p.life += dt;
       if (p.life >= p.ttl) {
         p.sprite.visible = false;
-        if (p.disposeTexture) p.sprite.material.map?.dispose?.();
+        if (p.disposeTexture) gpu.release(p.sprite.material.map);
         p.sprite.material.map = null;
         (p.space === 'ui' ? spriteUIFree : spriteFree).push(p.sprite);
         spritePool.splice(k, 1);
@@ -129,20 +134,22 @@ export function createFloatFx({ maxSprites = 64, pixelsPerWorld = 10 } = {}) {
     p.sprite.scale.set(p.w * s, p.h * s, 1);
   }
 
+  /** 舞台拆除：在场文本纹理、全部 SpriteMaterial、两组容器一并回收。 */
+  function dispose() {
+    spritePool.length = 0;
+    gpu.dispose();
+    sprites.removeFromParent();
+    spritesUI.removeFromParent();
+  }
+
   return {
-    spawnSprite, spawnText, update,
+    spawnSprite, spawnText, update, dispose,
     sprites, spritesUI,
-    get activeSpriteCount() { return spritePool.length; },
   };
 }
 
-// 文本烘焙：RichTextEngine；非浏览器（无 canvas）退化为 1x1 占位
+// 文本烘焙：RichTextEngine
 function bakeText(text, { fontSize, color, fontWeight }) {
-  if (typeof document === 'undefined') {
-    const texture = new THREE.Texture({ width: 1, height: 1 });
-    texture.needsUpdate = true;
-    return { texture, width: 1, height: 1 };
-  }
   return renderRichTextBlock(text, {
     style: { fontSize, color, fontWeight, lineHeight: Math.ceil(fontSize * 1.3), fontFamily: UI_FONT }, // 行高随字号，防大字号裁剪
     scale: 2,
