@@ -6,6 +6,7 @@
 // atan/length）；depthTest 开着插进敌阵被立牌切割——「场景里的物件」而非贴屏面片。
 // 运动全在 shader 的单一 uSweep 标量（0→2：[0,1] reveal、[1,2] erase），几何静态。
 // TSL 纪律：颜色烘常量 vec3、项式平铺 add、smoothstep 正向（反边一律 oneMinus 包裹）。
+import { releaseGpuResource } from '../../gpuResources.js';
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import { Fn, uniform, uv, float, vec3, vec4, clamp, smoothstep, oneMinus, sin } from 'three/tsl';
@@ -93,8 +94,8 @@ export function buildMoonMesh({
     if (released) return;
     released = true;
     mesh.parent?.remove(mesh);
-    geo.dispose();
-    mat.dispose();
+    releaseGpuResource(geo);
+    releaseGpuResource(mat);
   };
   return { mesh, uSweep, release };
 }

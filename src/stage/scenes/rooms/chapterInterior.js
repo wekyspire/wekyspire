@@ -7,11 +7,11 @@ import { chapterOf, kindStaticOf } from '../../../core/run/towerLayout.js';
 import { inkStrokes } from '../../fx/inkGeometry.js';
 import { sharedTowerArtCache } from '../../art/towerArt.js';
 import { createRng } from '../kit/scatter.js';
-import { FLOOR_Y } from './walls.js';
+import { FLOOR_Y, FLOOR_X0 } from './walls.js';
 
 const TAU = Math.PI * 2;
 const PALETTE = [
-  { fog: 0x182535, sky: 0x516178, pool: 0xa2b6cb, pin: 0xc4e2f4 },
+  { fog: 0x343e4a, sky: 0x66717d, pool: 0xb1bbc3, pin: 0xc4e2f4 },
   { fog: 0x202039, sky: 0x545675, pool: 0x98a7d2, pin: 0xff9961 },
   { fog: 0x28393a, sky: 0x485f5d, pool: 0x8eb8bc, pin: 0xf3c577 },
   { fog: 0x111a33, sky: 0x434d70, pool: 0x909fd2, pin: 0x78dafa },
@@ -38,7 +38,7 @@ function halo(diameter, color, strength) {
 }
 
 // 雾只在中后景穿行。纵向两条噪声带随横风错开，明暗从脚下堆起，不是盖屏滤镜。
-function fogBank(group, clock, z, height, strength) {
+function fogBank(group, clock, z, height, strength, color = vec3(0.24, 0.38, 0.39)) {
   const p = uv();
   const phase = p.x.mul(6).add(z);
   const a = mx_noise_float(vec3(phase.sub(clock.mul(0.067)), p.y.mul(2), clock.mul(0.042)));
@@ -48,7 +48,7 @@ function fogBank(group, clock, z, height, strength) {
   const alpha = smoothstep(0, 0.74, thickness.sub(p.y.mul(0.8))).mul(edge)
     .mul(smoothstep(0, 0.22, p.y)).mul(float(1).sub(smoothstep(0.56, 1, p.y))).mul(strength);
   const mat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false });
-  mat.colorNode = vec4(vec3(0.24, 0.38, 0.39), alpha);
+  mat.colorNode = vec4(color, alpha);
   const o = mount(group, new THREE.Mesh(new THREE.PlaneGeometry(192, height), mat), -6, height * 0.47, z);
   o.renderOrder = 2;
   return o;
@@ -131,18 +131,20 @@ function orrery(group, tick, rng, floor, boss) {
 }
 
 // 挂件在钉子处绕轴摆动。贴图到达前不画白片，绳索与灯光跟着同一个摆轴。
-function hanging(group, tick, rng, name, x, y, z, height, swing, light) {
+function hanging(group, tick, rng, name, x, y, z, height, swing, light, bracket = false) {
   const hook = mount(group, new THREE.Group(), x, y, z);
   hook.rotation.y = 0.47;
-  const cord = inkStrokes();
-  cord.stroke([[0, -0.4], [0, 42]], 0.38, 0x2b2721, 0);
-  hook.add(cord.mesh());
+  if (!bracket) {
+    const cord = inkStrokes();
+    cord.stroke([[0, -0.4], [0, 42]], 0.38, 0x2b2721, 0);
+    hook.add(cord.mesh());
+  }
   const pivot = new THREE.Group();
   hook.add(pivot);
   const sheet = new THREE.Mesh(
     new THREE.PlaneGeometry(1, 1).translate(0, -0.5, 0),
     new THREE.MeshBasicMaterial({
-      color: light ? 0xfff3da : 0xb9aeaa, transparent: true, side: THREE.DoubleSide, depthWrite: false, fog: false,
+      color: light ? 0xfff3da : bracket ? 0x999eab : 0xb9aeaa, transparent: true, side: THREE.DoubleSide, depthWrite: false, fog: false,
     }),
   );
   sheet.material.forceSinglePass = true;
@@ -163,7 +165,7 @@ function hanging(group, tick, rng, name, x, y, z, height, swing, light) {
   syncImage();
   const phase = rng() * TAU;
   const rate = 1.32 + 0.64 * rng();
-  const glow = light && mount(pivot, halo(height * 2.3, light.color, 0.55), 0, -0.53 * height, 0.2);
+  const glow = light && mount(pivot, halo(height * 2.3, light.color, light.halo ?? 0.55), 0, -0.53 * height, 0.2);
   const period = 9 + rng() * 7;
   tick.push((t, shock, sway) => {
     if (!sheet.visible) syncImage();
@@ -175,10 +177,10 @@ function hanging(group, tick, rng, name, x, y, z, height, swing, light) {
       const power = (1 + Math.sin(t * 7.86 + phase) * 0.035 + Math.cos(t * 4.2) * 0.06 - dim * 0.81)
         * (1 - shock * 0.87);
       glow.scale.setScalar(power);
-      sheet.material.color.setScalar(0.22 + power * 0.76);
+      sheet.material.color.setScalar(0.22 + power * (light.gain ?? 0.76));
       if (light.pool) {
-        light.pool.position.x = x + Math.sin(pivot.rotation.z) * height * 0.53;
-        light.pool.intensity *= 14 * power;
+        light.pool.position.x = x + (light.offset ?? 0) + Math.sin(pivot.rotation.z) * height * 0.53;
+        light.pool.intensity *= (light.power ?? 14) * (light.floor ? light.floor + power * (1 - light.floor) : power);
       }
     }
   });
@@ -202,31 +204,59 @@ function rainPools(group, tick, rng) {
   }
 }
 
-export function createChapterInterior({ recipe, lighting, seed }) {
+export function createChapterInterior({ recipe, lighting, seed, marks, gate }) {
   const floor = recipe.towerFloor;
-  const chapter = chapterOf(floor), boss = kindStaticOf(floor) === 'boss';
+  const chapter = chapterOf(floor);
+  const boss = recipe.fortress ? recipe.fortress.kind === 'keep' : kindStaticOf(floor) === 'boss';
   const rng = createRng(seed + ':indoor:' + floor);
   const palette = PALETTE[chapter];
   const group = new THREE.Group();
   group.name = 'chapterInterior';
   group.position.y = FLOOR_Y;
   const tick = [], clock = uniform(0);
-  const { hemi, fill, bounceA, centerFill, battleGlow } = lighting.structure;
+  const { hemi, fill, bounceA, bounceB, centerFill, battleGlow } = lighting.structure;
   hemi.color.lerp(new THREE.Color(palette.sky), 0.4);
   fill.color.lerp(new THREE.Color(palette.pool), 0.55);
   battleGlow.color.lerp(new THREE.Color(palette.pool), 0.32);
   centerFill.color.lerp(new THREE.Color(palette.pool), 0.55);
   if (recipe.fog) recipe.fog = { ...recipe.fog, color: palette.fog, near: Math.min(recipe.fog.near, 154) };
   const cool = chapter === 3 || (chapter === 2 && floor % 2);
-  const lamp = cool ? 0x76d6ff : 0xffaa55;
-  const hookY = 32 + rng() * 5;
+  const shell = recipe.layout?.shell;
+  const lamp = shell ? 0xffdab0 : cool ? 0x76d6ff : 0xffaa55;
+  const hook = shell?.lamp ?? { x: -66, y: 32 + rng() * 5, z: -34, height: 16 };
   bounceA.color.setHex(lamp);
-  bounceA.position.set(-66, FLOOR_Y + hookY - 12, -32);
-  hanging(group, tick, rng, cool ? '冷灯' : '暖灯', -66, hookY, -34, 16, 0.086, { color: lamp, pool: bounceA });
+  bounceA.position.set(hook.x, FLOOR_Y + hook.y - 0.75 * hook.height, hook.z + 2);
+  hanging(group, tick, rng, cool ? '冷灯' : '暖灯', hook.x, hook.y, hook.z, hook.height, shell ? 0.047 : 0.086,
+    { color: lamp, pool: bounceA, ...(shell ? { gain: 0.44, halo: 0.22, power: 7.6, floor: 0.52, offset: 7.4 } : {}) }, !!shell);
   let flash = 0, next = 3 + rng() * 5;
-  if (chapter === 0) {
+  const hall = recipe.fortress;
+  const haze = hall && uniform(0.09 * hall.wind);
+  if (shell) {
+    // 门内只留一灯。将原有的反弹光移到横梁下方，灯灭时仍能看清空位与台阶。
+    const { east, z, banner } = shell;
+    if (banner) hanging(group, tick, rng, hall.banner, banner.x, banner.y, banner.z,
+      hall.kind === 'collapse' ? 11.5 : 14, 0.027 * hall.wind, null, true);
+    // 台面离开左廊时，反光点随主展品移走。斜光下要能分辨展品，不给每件展品开一盏灯。
+    const main = recipe.layout.exhibit?.pieces[0];
+    if (main) bounceB.position.set(main.x + 8, FLOOR_Y + 24, main.z + 9);
+    else bounceB.position.set(east + 2, FLOOR_Y + 25, z + 20);
+    const steel = hall.guardian === 'mefm1';
+    const rot = hall.guardian === 'corruptSource';
+    const forge = hall.guardian === 'pyro';
+    bounceB.color.setHex(steel ? 0xaacde6 : rot ? 0xb8c991 : forge ? 0xe5ab80 : 0xb6c4ce);
+    if (boss) {
+      bounceB.position.set((east + shell.west) / 2 + 6, FLOOR_Y + 22, z + 26);
+      if (rot || steel) {
+        const reflection = new THREE.Color(rot ? 0x91af85 : 0x91b3d6);
+        centerFill.color.lerp(reflection, 0.54);
+        battleGlow.color.lerp(reflection, 0.41);
+      }
+    }
+    if (recipe.fog) recipe.fog = { ...recipe.fog, near: 141, far: 448, color: 0x323841 };
+    fogBank(group, clock, -51, 17, haze, rot ? vec3(0.19, 0.26, 0.14) : vec3(0.17, 0.20, 0.23));
+  } else if (chapter === 0) {
     hanging(group, tick, rng, floor % 2 ? '旧旗' : '藤架', -48, 31, -69, 20, 0.027);
-    hanging(group, tick, rng, '暖灯', -28, 28, -67, 11, 0.048, { color: 0xff9f5d });
+    hanging(group, tick, rng, '暖灯', -28, boss ? 35 : 28, -67, 11, 0.048, { color: 0xff9f5d });
   } else if (chapter === 1) {
     hanging(group, tick, rng, '旧旗', -62, 31, -65, 23, 0.086);
     hanging(group, tick, rng, '风铃', -47, 29, -60, 15, 0.135);
@@ -246,9 +276,22 @@ export function createChapterInterior({ recipe, lighting, seed }) {
   }
   let emitter = null;
   const snow = chapter === 0;
+  // 只从画外那束光里扬起稍大的尘絮。按实际方向求交，调整光口时不把粒子留在灯笼周围。
+  const opening = hall && recipe.wall.windows[0];
+  const draft = opening && lighting.moonlight.target.position.clone().sub(lighting.moonlight.position);
+  const dustX = opening ? FLOOR_X0 + 42 : -66;
+  const dustZ = opening ? (opening.z0 + opening.z1) / 2 + (dustX - FLOOR_X0) * draft.z / draft.x : -21;
   // 破防的冲击有两种余波。光源与钟针先退后归，灯绳和摆锤继续来回晃。
   // 用舞台模拟时间，同一轮群攻只激发一次，转场时不留计时器。
-  let since = Infinity, force = 0;
+  let since = Infinity, force = 0, sporeMist = 0;
+  // 登场和转段各落一道闸。下落先加速，落齿后短暂回弹，最终位置不依赖帧率。
+  let gateFrom = 0, gateTo = 0, gateTime = Infinity;
+  function lowerGate(distance) {
+    if (!gate || gateTo >= distance) return;
+    gateFrom = FLOOR_Y - gate.position.y;
+    gateTo = distance;
+    gateTime = 0;
+  }
   function jolt(strength) {
     if (since < 0.32 && force >= strength) return;
     since = 0;
@@ -259,13 +302,35 @@ export function createChapterInterior({ recipe, lighting, seed }) {
     }
   }
   const interactions = {
-    guardBreak: { respond: () => jolt(1) },
-    phaseChange: { respond: () => jolt(1) },
+    ...(hall ? { impact: { respond: (_, { at, severity = 4, guardBreak } = {}) => {
+      jolt(0.35);
+      if (!guardBreak) marks?.strike(at, Math.min(1.45, 0.65 + severity * 0.09));
+    } } } : {}),
+    guardBreak: { respond: (_, { at } = {}) => {
+      jolt(1);
+      marks?.strike(at, 1.44);
+    } },
+    bossReveal: { respond: () => {
+      jolt(0.77);
+      lowerGate(3.8);
+      if (boss) marks?.strike(recipe.layout?.trails[0], 1.82);
+    } },
+    phaseChange: { respond: (_, { id } = {}) => {
+      jolt(1);
+      lowerGate(8.4);
+      if (hall && id === 'corruptSource') sporeMist = 0.17;
+    } },
     thunder: { respond: () => jolt(0.68) },
   };
   function update(dt, particles) {
     clock.value += dt;
     since += dt;
+    if (gate && gateTime < 0.68) {
+      gateTime += dt;
+      const t = gateTime / 0.24;
+      const k = t < 1 ? t * t : 1 - Math.abs(Math.sin((t - 1) * 8)) * 0.17 * Math.exp((1 - t) * 3.7);
+      gate.position.y = FLOOR_Y - (gateTime >= 0.68 ? gateTo : THREE.MathUtils.lerp(gateFrom, gateTo, k));
+    }
     const shock = since < 1.25 ? force * THREE.MathUtils.smoothstep(since, 0, 0.14)
       * (1 - THREE.MathUtils.smoothstep(since, 0.14, 1.25)) ** 2 : 0;
     const sway = since < 4 ? force * Math.sin(since * 6.7) * Math.exp(-since * 1.43) : 0;
@@ -284,11 +349,20 @@ export function createChapterInterior({ recipe, lighting, seed }) {
     lighting.moonlight.intensity *= 1.14 + flash * 5;
     for (const animate of tick) animate(clock.value, shock, sway);
     if (!emitter && particles?.spawnEmitter && chapter < 2) {
-      emitter = particles.spawnEmitter(-66, FLOOR_Y + 32, {
-        color: snow ? 0xc2dfef : 0xa9bcde, z: -21, alpha: 0.79,
-        rate: snow ? 11 : 23, size: snow ? 2.25 : 1.4, radius: 9, zJitter: 9,
+      emitter = particles.spawnEmitter(dustX, FLOOR_Y + (opening ? 24 : 32), {
+        color: snow ? 0xc2dfef : 0xa9bcde, z: dustZ, alpha: opening ? 0.58 : 0.79,
+        rate: snow ? 11 : 23, size: opening ? 1.6 : snow ? 2.25 : 1.4, radius: 9, zJitter: opening ? 4 : 9,
         speed: 1.7, vbx: 4, vby: snow ? -5.6 : -19.7, gravity: 0, ttl: snow ? 5 : 1.4,
       });
+    }
+    if (hall) {
+      // 沿左侧原有的光路扬尘。复用同一个发射器，连击也只更改瞬时流量。
+      const breeze = hall.wind * (1 + 0.14 * Math.sin(clock.value * 0.91));
+      if (emitter) emitter.rate = 7 + 5 * breeze + 31 * shock;
+      sporeMist *= Math.exp(-dt * 0.55);
+      bounceB.intensity *= boss ? 12 : recipe.layout.exhibit?.pieces[0].id === 'altarStone' ? 8
+        : recipe.layout.exhibit?.deck.pivot ? 14 : 18;
+      haze.value = 0.11 * breeze + 0.12 * shock + sporeMist;
     }
   }
   return {

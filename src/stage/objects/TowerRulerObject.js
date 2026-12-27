@@ -17,6 +17,7 @@ import gsap from 'gsap';
 import { chapterOf, chapterStart, chapterLength, kindStaticOf, TOWER_TOTAL_FLOORS } from '../../core/run/towerLayout.js';
 import { KIND_SEMANTICS, kindGlyphTexture, KIND_GLYPH_WU, floorGlyphKind } from './kindGlyphs.js';
 import { UI_FONT, UI_FONT_BODY } from '../richtext/uiFont.js';
+import { pinGpuResource, releaseGpuResource, replaceGpuResource } from '../gpuResources.js';
 import { lerp } from 'three/src/math/MathUtils.js';
 
 const LEN_CURRENT = 6.2;          // 当前层刻度长（wu；其余档位在 KIND_SEMANTICS.len）
@@ -52,6 +53,7 @@ function tickTexture() {
   g.fillRect(0, 7, 32, 6);
   _tickTex = new THREE.CanvasTexture(c);
   _tickTex.colorSpace = THREE.SRGBColorSpace;
+  pinGpuResource(_tickTex, 'towerRuler:tick');
   return _tickTex;
 }
 
@@ -135,15 +137,15 @@ export class TowerRulerObject extends THREE.Group {
   _build() {
     for (const t of this._ticks) {
       this.remove(t.mesh, t.hit);
-      t.mesh.material.dispose();
-      t.hit.material.dispose();
-      if (t.glyph) { this.remove(t.glyph); t.glyph.material.dispose(); } // 符号纹理是共享烘焙，只弃材质
+      releaseGpuResource(t.mesh.material);
+      releaseGpuResource(t.hit.material);
+      if (t.glyph) { this.remove(t.glyph); releaseGpuResource(t.glyph.material); } // 符号纹理是共享烘焙，只弃材质
     }
     this._ticks = [];
     if (this._chapterMark) {
       this.remove(this._chapterMark);
-      this._chapterMark.material.map?.dispose?.();
-      this._chapterMark.material.dispose();
+      releaseGpuResource(this._chapterMark.material.map);
+      releaseGpuResource(this._chapterMark.material);
       this._chapterMark = null;
     }
     for (const id of this._pickIds) this._picker?.removePickable(id);
@@ -342,13 +344,11 @@ export class TowerRulerObject extends THREE.Group {
       g.fillStyle = 'rgba(168,198,255,0.75)';
       g.fillText(l3, pad, pad + 14 + gap + 11.5 + gap + 10.5 * 0.82);
     }
-    const old = this._bubbleMat.map;
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;
-    this._bubbleMat.map = tex;
+    replaceGpuResource(this._bubbleMat, 'map', tex);
     this._bubbleMat.needsUpdate = true;
-    old?.dispose?.();
     this._bubbleSize = { w: W / UI_PX_PER_WU, h: H / UI_PX_PER_WU, tail: tailW / UI_PX_PER_WU };
   }
 
@@ -500,20 +500,21 @@ export class TowerRulerObject extends THREE.Group {
     gsap.killTweensOf(this._bubbleFx);
     for (const t of this._ticks) {
       this.remove(t.mesh, t.hit);
-      t.mesh.material.dispose();
-      t.hit.material.dispose();
-      if (t.glyph) { this.remove(t.glyph); t.glyph.material.dispose(); }
+      releaseGpuResource(t.mesh.material);
+      releaseGpuResource(t.hit.material);
+      if (t.glyph) { this.remove(t.glyph); releaseGpuResource(t.glyph.material); }
     }
     this._ticks = [];
     if (this._chapterMark) {
       this.remove(this._chapterMark);
-      this._chapterMark.material.map?.dispose?.();
-      this._chapterMark.material.dispose();
+      releaseGpuResource(this._chapterMark.material.map);
+      releaseGpuResource(this._chapterMark.material);
       this._chapterMark = null;
     }
-    this._geo.dispose();
-    this._bubbleGeo.dispose();
-    this._bubbleMat.map?.dispose?.();
-    this._bubbleMat.dispose();
+    // 命中区和带图标的刻度共用一份几何。前者先画时，原生回收可能遗漏后者的 UV。
+    releaseGpuResource(this._geo);
+    releaseGpuResource(this._bubbleGeo);
+    releaseGpuResource(this._bubbleMat.map);
+    releaseGpuResource(this._bubbleMat);
   }
 }

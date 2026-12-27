@@ -17,7 +17,7 @@
 // 尺度口径：效果按立牌体量派生；膛口锚点、抛壳口按立绘与机炮素材定位。
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
-import { pinGpuResource } from '../../../gpuResources.js';
+import { pinGpuResource, releaseGpuResource } from '../../../gpuResources.js';
 import {
   Fn, uniform, uv as uvOf, vec3, vec4, float,
   exp, abs, smoothstep, oneMinus, fract, normalView,
@@ -389,9 +389,9 @@ async function fireHook(ctx, deps, { from, to, p2, flightMs = 240, arcH = 2.3 })
     if (done) return;
     done = true;
     scene.remove(glow.sprite);
-    glow.mat.dispose();
+    releaseGpuResource(glow.mat);
     scene.remove(bite.sprite);
-    bite.mat.dispose();
+    releaseGpuResource(bite.mat);
     scene.remove(claw.root);
     cable.release();
   };
@@ -540,7 +540,7 @@ function groundPuff(particles, x, y, z) {
   particles.spawn(x, y + 0.4, { count: 5, color: 0xffc35a, speed: 11, size: 0.7, ttl: 0.3, gravity: -8, z });
 }
 
-async function mefm1P2({ ctx, args, cast, particles, shake, vignette, camera, onStageDispose, runScript, unitById }) {
+async function mefm1P2({ ctx, args, notify, cast, particles, shake, vignette, camera, onStageDispose, runScript, unitById }) {
   const unit = unitById(args.unit);
   if (!unit) return; // 快照缺失兜底：静默收拍
   const id = unit.uniqueID;
@@ -568,10 +568,10 @@ async function mefm1P2({ ctx, args, cast, particles, shake, vignette, camera, on
     onStageDispose?.(() => { alarm.intensity = 0; unit.remove(alarm); });
   }
   // 瞬态灯击（fx1）：短促打火/点火闪，不碰常驻熔炉灯
-  const pulse = (at, peak, decayMs = 220) => lampPulse(ctx, { cast }, {
+  const pulse = (at, peak, decayMs = 220) => ctx.spawn(c => lampPulse(c, { cast }, {
     name: 'light:fx1', at: { x: at.x, y: at.y, z: (at.z ?? uz) + 1.5 },
     color: [1, 0.55, 0.22], peak, attackMs: 24, decayMs,
-  });
+  }));
   // 被拆台/换舞台：姿态归零（姿态是每帧合成的，晾着会让后续行动一直歪着）
   ctx.onKill(() => unit.resetPose?.());
 
@@ -705,6 +705,7 @@ async function mefm1P2({ ctx, args, cast, particles, shake, vignette, camera, on
   // —— ④ 点燃 1.25s：白热一闪 → 三口逆序喷火 → 冲击环 + 尘 + 机体回胀 + 熔炉光 ——
   unit.resetPose?.();
   unit.flash?.(0xfff1d6);
+  notify?.('phaseChange', { id: unit._defId });
   shake.impulse(6.2);
   vignette.pulse(2.6);
   pulse({ x: ux, y: uy + H * 0.52, z: uz + 1.2 }, 2600, 520);
@@ -946,7 +947,7 @@ async function mefm1Act({ ctx, deps, unit, player, kinds, args, releaseBeat }) {
     }
     ctx.onKill(() => {
       deps.scene?.remove(charge.sprite);
-      charge.mat.dispose();
+      releaseGpuResource(charge.mat);
       if (lamp) lamp.intensity = 0;
       if (tracerLamp) tracerLamp.intensity = 0;
     });
@@ -1345,7 +1346,7 @@ async function mefm1Act({ ctx, deps, unit, player, kinds, args, releaseBeat }) {
       lamp.intensity = 0;
     }
     ctx.onKill(() => {
-      for (const g of charge) { deps.scene?.remove(g.sprite); g.mat.dispose(); }
+      for (const g of charge) { deps.scene?.remove(g.sprite); releaseGpuResource(g.mat); }
       if (lamp) lamp.intensity = 0;
     });
     // ① 蓄压 460ms

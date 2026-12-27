@@ -2,7 +2,7 @@
 // 画面的笔触、铁件和栏杆都来自原图，窗光只透过暗窗洞。吊灯的发光点同时送进云的散射。
 import * as THREE from 'three';
 import { MeshLambertNodeMaterial } from 'three/webgpu';
-import { smoothstep, texture, uniform, uv, vec2 } from 'three/tsl';
+import { mix, smoothstep, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
 import { chapterOf, fixedEventOfKind, floorInChapter, kindStaticOf, TOWER_TOTAL_FLOORS } from '../../core/run/towerLayout.js';
 import { GpuResourceScope } from '../gpuResources.js';
 import { createTowerTextures } from '../art/towerArt.js';
@@ -137,12 +137,14 @@ export function buildTowerFacade(tower, gap) {
       smoothstep(0.15, 0.60, local.sub(0.5).length()).mul(-0.52).add(1),
     );
     const material = scope.create(() => new MeshLambertNodeMaterial({ alphaTest: 0.28 }));
-    material.colorNode = paint;
+    // 雪夜的石墙吃灰，收住贴图里的蓝紫，亮窗和火芯单独保留色温。
+    const frost = uniform(0);
+    material.colorNode = vec4(mix(paint.rgb, vec3(paint.g), frost), paint.a);
     material.emissiveNode = light.mul(opening.mul(shade).mul(facing));
     const mesh = sheet(parent, material, 0);
     const pool = halo(parent, 2.4, 0.04);
     pool.name = 'windowLight';
-    return { paint, box, light, mesh, pool };
+    return { paint, box, light, mesh, pool, frost };
   }
 
   function createHanger(parent) {
@@ -214,6 +216,7 @@ export function buildTowerFacade(tower, gap) {
     const w = mirror * (plate === 0 ? gap * 2048 / 1199 : WIDTHS[chapter]);
     wall.mesh.scale.set(w, gap + 0.035, 1);
     wall.paint.value = art.get(name);
+    wall.frost.value = chapter === 0 ? 0.60 : 0;
     wall.box.value.fromArray(box);
     wall.pool.position.x = ((box[0] + box[2]) / 2 - 0.5) * w;
     wall.pool.position.y = (0.5 - (box[1] + box[3]) / 2) * gap;
@@ -318,15 +321,15 @@ export function buildTowerFacade(tower, gap) {
     const wave = Math.sin(time * (bell ? 3.86 : 2.61) + seed)
       + 0.28 * Math.sin(time * 1.32 + seed * 5);
     const storm = weather.storm;
-    const swing = (chapter === 3 ? 0.025 : 0.052) + storm * (bell ? 0.27 : 0.18);
+    const swing = (chapter === 3 || chapter === 0 ? 0.025 : 0.052) + storm * (bell ? 0.27 : 0.18);
     pivot.rotation.z = swing * wave + storm * (0.12 + weather.gust * (bell ? 0.40 : 0.24));
     if (bell) {
       body.material.color.setScalar(0.42 + weather.flash * 0.83);
       return;
     }
-    const light = flame(chapter, seed);
+    const light = flame(chapter, seed) * (chapter === 0 ? 0.42 : 1);
     body.material.color.setScalar(0.065 + 1.3 * light + 0.26 * weather.flash);
-    bloom.material.opacity = light * 0.69;
+    bloom.material.opacity = light * (chapter === 0 ? 0.38 : 0.69);
     const intensity = light * weight;
     if (intensity > lantern.intensity) {
       lantern.color.copy(bloom.material.color);

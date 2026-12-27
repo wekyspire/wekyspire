@@ -16,6 +16,7 @@ import {
 } from 'three/tsl';
 import { windField } from './wind.js';
 import { defineParticleType } from './particleTypes.js';
+import { GpuResourceScope, pinGpuResource } from '../../gpuResources.js';
 
 export const MAX_FIRE_PROPOSALS = 1536;   // 每帧提案容量（多物同烧溢出静默丢）
 
@@ -31,6 +32,7 @@ export function fireProposals() {
   const clearNode = Fn(() => {
     atomicStore(counterS.element(uint(0)), uint(0));
   })().compute(1);
+  for (const res of [attr, countAttr, clearNode]) pinGpuResource(res, 'fireProposals');
   _P = { attr, countAttr, slotsS, counterS, counterRO, clearNode };
   return _P;
 }
@@ -111,8 +113,9 @@ export function createFireProposer(mesh, uFire) {
     cdfArr[t] = acc;
   }
   const totalArea = acc;
-  const triAttr = new StorageBufferAttribute(triArr, 3);
-  const cdfAttr = new StorageBufferAttribute(cdfArr, 1);
+  const gpu = new GpuResourceScope('fireProposer');
+  const triAttr = gpu.own(new StorageBufferAttribute(triArr, 3));
+  const cdfAttr = gpu.own(new StorageBufferAttribute(cdfArr, 1));
   const triS = storage(triAttr, 'vec3', nTri * 3);
   const cdfS = storage(cdfAttr, 'float', nTri);
   const uModel = uniform(new THREE.Matrix4());
@@ -155,13 +158,13 @@ export function createFireProposer(mesh, uFire) {
     });
   });
   const proposer = {
-    node: fn().compute(256, [64]),
+    node: gpu.own(fn().compute(256, [64])),
     tick(frame) {
       uFrame.value = frame;
       mesh.updateWorldMatrix(true, false);
       uModel.value.copy(mesh.matrixWorld);
     },
-    dispose() { proposerSet.delete(proposer); },
+    dispose() { proposerSet.delete(proposer); gpu.dispose(); },
   };
   proposerSet.add(proposer);
   return proposer;

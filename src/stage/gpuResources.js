@@ -1,14 +1,13 @@
 // GPU 资源生命周期：显式引用计数 + 归零入延迟销毁队列。
 //
-// 为什么需要这一层：WebGPU 没有 WebGL 的驱动级引用计数兜底。资源在 CPU 侧 destroyed
-// 之后，上一帧已经录制/提交的 bind group 仍可能引用它，于是 GPUValidationError 刷屏，
-// 极端情况下把设备送进 lost。纹理换挂、舞台拆台都发生在任意帧内，不能假设「现在没人用」。
+// 在资源销毁前必须先撤下未来绘制和计算的引用。WebGPU 会等待已提交的工作完成，
+// 但之后再提交指向已销毁资源的命令会引发校验错误。纹理换挂、拆台可能发生在帧内。
 //
 // 口径（C++ shared_ptr + 延迟回收的显式版）：
 //   · 每个资源在 registry 里有一条弱引用记录（WeakMap，不阻止 GC）。
 //   · own = 创建者持有 1 个引用；retain/release 增减；release 到 0 → 入队。
 //   · 入队后固定延迟 DEFER_FRAMES 帧才真正 dispose（渲染循环每帧 flush 一次）。
-//     这期间已有 submit 全部出队，GPU 侧不会再看到它。
+//     这是给换场和撤销留的窗口，不保证 GPU 工作已经完成。
 //   · pin = 进程级共享资源（kit 材质族、模块级贴图缓存、全局图标），永不销毁。
 //   · release 一个从未登记的资源 → 按「唯一引用」处理（入队），兼容存量调用点。
 //   · 重复 release 是幂等的：已 disposed / 已入队的不再重复入队。
@@ -16,7 +15,7 @@
 // 纪律：src/stage 下凡是要销毁 Texture / Material / BufferGeometry / RenderTarget /
 // BufferAttribute 的地方，一律走本模块；跨对象共享的资源必须在创建处 pin。
 
-import * as THREE from 'three';
+import { pruneRetiredBindings, releaseRemainingAttributes } from './threeR185.js';
 
 // 老浏览器没有 Symbol.dispose 时补一个：esbuild 的 `using` 降级助手会读它
 // （现代运行时是内建 well-known symbol，这里只在缺失时补）
@@ -41,7 +40,7 @@ let activeTotal = 0;
 let pinnedTotal = 0;
 const byLabel = new Map();
 
-const warned = new Set();
+const warned = new WeakSet();
 function warnOnce(key, msg) {
   if (warned.has(key)) return;
   warned.add(key);
@@ -130,21 +129,6 @@ export function pinGpuResource(res, label = '') {
   return res;
 }
 
-/**
- * 无条件入延迟销毁队列（不做引用计数）。
- * 用途：换图点「旧图已经没人会再主动 release」的资源。
- */
-export function scheduleGpuDestroy(res, label = '') {
-  if (!res || typeof res.dispose !== 'function') return;
-  const e = entryOf(res);
-  if (e.pinned || e.disposed) return;
-  countEntry(e, label);
-  if (label && !e.label) e.label = label;
-  if (e.pending) return;
-  e.refs = 0;
-  schedule(e, res);
-}
-
 function schedule(e, res) {
   const item = { res, label: e.label, due: frameNo + DEFER_FRAMES, cancelled: false };
   e.pending = item;
@@ -163,62 +147,66 @@ function cancelPending(e) {
  */
 export function disposeGpuResourceNow(res) {
   if (!res || typeof res.dispose !== 'function') return;
-  const e = registry.get(res);
-  if (e) {
-    if (e.pinned) return;
-    if (e.pending) { e.pending.cancelled = true; e.pending = null; }
-    e.disposed = true;
-    uncountEntry(e);
-  }
-  const wasFlushing = flushing;
-  flushing = true;
-  try { res.dispose(); } finally { flushing = wasFlushing; }
+  const e = entryOf(res);
+  if (e.pinned || e.disposed) return;
+  // 只退出自己的引用。仍有其他持有者时，由最后一个人决定释放时机。
+  if (e.refs > 1) { e.refs--; return; }
+  cancelPending(e);
+  e.refs = 0;
+  e.disposed = true;
+  uncountEntry(e);
+  res.dispose();
 }
 
-/**
- * 渲染循环每帧调用一次（StageManager tick 末尾）。推进帧号并销毁到期资源。
- * 用 shift 逐条处理：单条 dispose 抛错时（由外层唯一 catch 记录）队列不会丢，
- * 下一帧继续处理剩余条目。
- */
-export function flushGpuResources() {
-  frameNo++;
-  flushing = true;
+/** 旧件由这个槽位独占时使用。先换挂，再发出销毁通知，构建新件失败也能保留旧件。 */
+export function replaceGpuResource(owner, key, next) {
+  const previous = owner[key];
+  if (previous === next) return;
+  owner[key] = next;
+  disposeGpuResourceNow(previous);
+}
+
+function isRetained(attr) {
+  const e = registry.get(attr);
+  return e && (e.pinned || e.refs > 0 || e.pending);
+}
+
+// 从队首顺序处理，异常也只移除已经取出的条目。回收几千件房间资源时只搬一次数组。
+function drainQueue(renderer, until) {
+  if (!queue.length || queue[0].due > until) return;
+  const retired = [];
+  let checkBindings = false;
+  let taken = 0;
   try {
-    while (queue.length > 0 && queue[0].due <= frameNo) {
-      const item = queue.shift();
+    while (taken < queue.length && queue[taken].due <= until) {
+      const item = queue[taken++];
       if (item.cancelled) continue;
-      const e = registry.get(item.res);
+      const { res } = item;
+      const e = registry.get(res);
       if (!e || e.disposed || e.pinned) continue;
-      if (e.refs > 0) { e.pending = null; continue; } // 期间被 retain 复活
       e.pending = null;
+      if (e.refs > 0) continue;
       e.disposed = true;
       uncountEntry(e);
-      item.res.dispose();
+      res.dispose();
+      if (res.isBufferGeometry || res.isBufferAttribute) retired.push(res);
+      if (res.isMaterial || res.isComputeNode || res.isBufferGeometry) checkBindings = true;
     }
   } finally {
-    flushing = false;
+    queue.splice(0, taken);
+    releaseRemainingAttributes(renderer, retired, isRetained);
+    if (checkBindings) pruneRetiredBindings(renderer);
   }
-  flushBufferGuard();
+}
+
+/** 渲染循环每帧调用一次，推进帧号并销毁到期资源。 */
+export function flushGpuResources(renderer) {
+  drainQueue(renderer, ++frameNo);
 }
 
 /** 立即清空队列（舞台/应用整体拆除、无渲染循环的环境）。 */
-export function flushGpuResourcesNow() {
-  flushing = true;
-  try {
-    while (queue.length > 0) {
-      const item = queue.shift();
-      if (item.cancelled) continue;
-      const e = registry.get(item.res);
-      if (!e || e.disposed || e.pinned) continue;
-      e.pending = null;
-      e.disposed = true;
-      uncountEntry(e);
-      item.res.dispose();
-    }
-  } finally {
-    flushing = false;
-  }
-  flushBufferGuard();
+export function flushGpuResourcesNow(renderer) {
+  drainQueue(renderer, Infinity);
 }
 
 // ---- Object3D 子树回收 ----
@@ -236,28 +224,32 @@ const MATERIAL_TEXTURE_KEYS = [
 /**
  * 释放一棵 Object3D 子树持有的 GPU 资源。
  * @param {object} root Object3D（有 traverse 即可；没有 traverse 的当单个对象处理）
- * @param {object} opts { detach = true 从父级摘下, label }
+ * @param {object} opts { detach = true 从父级摘下, label, scope = 持有树内部分资源的作用域 }
  * @returns {number} 本次 release 的资源数（去重后）
  */
-export function disposeObject3DResources(root, { detach = true, label = '' } = {}) {
+export function disposeObject3DResources(root, { detach = true, label = '', scope = null } = {}) {
   if (!root) return 0;
   const seen = new Set();
+  const lights = [];
   let n = 0;
   const release = (res, what) => {
     if (!res || seen.has(res)) return;
     seen.add(res);
     if (res.isTexture && res.userData?.shared) { pinGpuResource(res, `${label}:shared`); return; }
-    releaseGpuResource(res, `${label}:${what}`);
+    if (!scope?.release(res)) releaseGpuResource(res, `${label}:${what}`);
     n += 1;
   };
   const releaseMaterial = (mat) => {
     if (!mat || seen.has(mat)) return;
-    seen.add(mat);
     for (const k of MATERIAL_TEXTURE_KEYS) release(mat[k], k);
-    releaseGpuResource(mat, `${label}:material`);
-    n += 1;
+    release(mat, 'material');
   };
   const visit = (obj) => {
+    // 房间自有的投影灯负责释放其 shadow.map。离场仍走延迟队列。
+    if (obj.isLight) {
+      lights.push(obj);
+      if (obj.castShadow || obj.shadow?.map) release(obj, 'light');
+    }
     // Sprite 共用 three 的模块级几何：任何一处 dispose 都会让后续所有 Sprite 丢顶点缓冲
     if (obj.geometry && !obj.isSprite) release(obj.geometry, 'geometry');
     const m = obj.material;
@@ -266,6 +258,14 @@ export function disposeObject3DResources(root, { detach = true, label = '' } = {
   };
   if (typeof root.traverse === 'function') root.traverse(visit);
   else visit(root);
+  // 灯光 uniform 可能比房间活得久。遍历完再拆父子关系，避免跳过兄弟节点。
+  for (const light of lights) {
+    if (light.target?.parent === light.parent && light.parent) light.target.removeFromParent();
+    light.removeFromParent();
+  }
+  // three 的共享 Sprite 几何可能长期保留首次绘制的 RenderObject.scene。
+  // 整台退出时切断旧 scene 的子树，防止由此一路留住拾取器、单位和战斗桥。
+  if (root.isScene) root.clear();
   if (detach) root.removeFromParent?.();
   return n;
 }
@@ -285,7 +285,7 @@ export class GpuResourceScope {
     this._items = new Set();
     this._children = new Set();
     this._closed = !!parent?._closed;
-    if (parent) parent._children.add(this);
+    if (parent && !this._closed) parent._children.add(this);
   }
 
   child(label = 'child') {
@@ -296,12 +296,6 @@ export class GpuResourceScope {
   create(factory, label = '') {
     const res = factory();
     if (!res) return res;
-    if (this._closed) {
-      warnOnce(this, `scope 已关闭仍在创建资源（${this.label} / ${label}）`);
-      ownGpuResource(res, label || this.label);
-      releaseGpuResource(res, label || this.label);
-      return res;
-    }
     if (res.isObject3D || typeof res.traverse === 'function') this.adopt(res, label);
     else this.own(res, label);
     return res;
@@ -312,15 +306,7 @@ export class GpuResourceScope {
     const out = factory();
     if (!out) return out;
     const res = pick(out);
-    if (res) {
-      if (this._closed) {
-        warnOnce(this, `scope 已关闭仍在创建资源（${this.label} / ${label}）`);
-        ownGpuResource(res, label || this.label);
-        releaseGpuResource(res, label || this.label);
-      } else {
-        this.own(res, label);
-      }
-    }
+    if (res) this.own(res, label);
     return out;
   }
 
@@ -363,7 +349,7 @@ export class GpuResourceScope {
   }
 
   retain(res, label = '') {
-    if (!res) return res;
+    if (!res || this._closed) return res;
     if (this._items.has(res)) return res;
     retainGpuResource(res, label || this.label);
     this._items.add(res);
@@ -375,15 +361,25 @@ export class GpuResourceScope {
   }
 
   release(res) {
-    if (!this._items.delete(res)) return;
+    if (!this._items.delete(res)) return false;
     releaseGpuResource(res, this.label);
+    return true;
   }
 
   /** 换件：立即释放（旧资源已脱离渲染路径，不能等三帧）。 */
   disposeNow(res) {
-    if (!res) return;
-    this._items.delete(res);
+    if (!this._items.delete(res)) return;
     disposeGpuResourceNow(res);
+  }
+
+  /** 当前作用域持有新件，完成换挂后只释放本域拥有的旧件。 */
+  replace(owner, key, next, label = '') {
+    const previous = owner[key];
+    if (previous === next) return;
+    this.own(next, label);
+    if (this._closed) return; // 异步结果晚于离场，回收新件，不再换挂。
+    owner[key] = next;
+    this.disposeNow(previous);
   }
 
   /** 释放当前持有但不关闭 scope（内容重建用：重建前后仍可继续 create）。 */
@@ -404,6 +400,7 @@ export class GpuResourceScope {
   [Symbol.dispose]() { this.dispose(); }
 
   get size() { return this._items.size; }
+  get closed() { return this._closed; }
 
   stats() {
     return {
@@ -423,71 +420,4 @@ export function gpuResourceStats() {
     queued: queue.length,
     byLabel: Object.fromEntries(byLabel),
   };
-}
-
-// ---- 存量调用点兜底：把 three 资源类的 dispose() 统一接管 ----
-// 项目里还有大量「特效结束就地 dispose」的调用点。它们语义正确，但直接 destroy 仍会
-// 撞上在飞 submit。这里在原型层接管一次：dispose 一律转成「入队 + 三帧后销毁」；
-// 队列自己落刀时用 flushing 标记走原生实现。pin 过的资源（进程级共享）不入队。
-let disposeGuardsInstalled = false;
-let flushing = false;
-
-export function installGpuDisposeGuards() {
-  if (disposeGuardsInstalled) return;
-  disposeGuardsInstalled = true;
-  // BufferGeometry 不在此列：three 内部会复用/共享几何（Sprite 的模块级几何是典型），
-  // 全局接管会把「某处 dispose」放大成跨帧的共享几何失效（症状是 vertex buffer slot
-  // 未绑定 + 设备挂起）。几何一律走显式 scheduleGpuDestroy / scope 释放。
-  const { Texture, Material, RenderTarget } = THREE;
-  for (const [Ctor, label] of [
-    [Texture, 'texture'],
-    [Material, 'material'],
-    [RenderTarget, 'renderTarget'],
-  ]) {
-    const orig = Ctor?.prototype?.dispose;
-    if (typeof orig !== 'function' || orig.__gpuManaged) continue;
-    const patched = function gpuManagedDispose() {
-      if (flushing) return orig.call(this);
-      scheduleGpuDestroy(this, `auto:${label}`);
-    };
-    patched.__gpuManaged = true;
-    Ctor.prototype.dispose = patched;
-  }
-}
-
-// ---- uniform UBO 延迟销毁垫片（WebGPU bindingBuffer 版）----
-// three 的 Bindings 组销毁 uniform UBO（GPUBuffer label 前缀 'bindingBuffer'）后，
-// 已录制/复用的 bind group 仍可能长期引用它并每帧 submit → GPUValidationError
-// 刷屏。与纹理版同一病理（WebGPU 无引用计数安全网），但销毁方在 three 内部，
-// 只能在原生原型层拦截：label 过滤 + 延迟 DESTROY_DELAY_MS 后落刀；若引用方在
-// 窗口内放手（重建新组接管），报错即归零。池上限防极端膨胀（KB 级 × 上限，可忽略）。
-const DESTROY_DELAY_MS = 1000;
-const BUFFER_GUARD_CAP = 256;
-let bufferGuardInstalled = false;
-/** @type {{ buf: GPUBuffer, orig: () => void, due: number }[]} */
-let bufferGuardQueue = [];
-
-/** 安装一次性垫片（渲染循环启动时调用；重复调用安全）。 */
-export function installBindingBufferGuard() {
-  if (bufferGuardInstalled) return;
-  bufferGuardInstalled = true;
-  const origDestroy = GPUBuffer.prototype.destroy;
-  GPUBuffer.prototype.destroy = function destroyPatched() {
-    const label = this.label ?? '';
-    if (!label.startsWith('bindingBuffer')) return origDestroy.call(this);
-    if (bufferGuardQueue.length >= BUFFER_GUARD_CAP) {
-      const drop = bufferGuardQueue.shift();
-      drop.orig.call(drop.buf);
-    }
-    bufferGuardQueue.push({ buf: this, orig: () => origDestroy.call(this), due: performance.now() + DESTROY_DELAY_MS });
-  };
-}
-
-function flushBufferGuard() {
-  if (bufferGuardQueue.length === 0) return;
-  const now = performance.now();
-  let i = 0;
-  while (i < bufferGuardQueue.length && bufferGuardQueue[i].due <= now) i++;
-  for (let j = 0; j < i; j++) bufferGuardQueue[j].orig.call(bufferGuardQueue[j].buf);
-  if (i > 0) bufferGuardQueue.splice(0, i);
 }

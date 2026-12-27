@@ -13,6 +13,7 @@
 //   spawnCasing(worldPos, { dir })  从指定位置推一枚弹壳（dir -1/+1 = 抛向机体哪侧）
 // heatTarget 由 P2 剧本推到 1（慢慢红热）；普攻期间可临时抬高、打完回落。
 
+import { disposeGpuResourceNow, releaseGpuResource } from '../../gpuResources.js';
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
@@ -58,10 +59,13 @@ function texFromImage(img) {
 
 function attachMefmCannons(unit) {
   const H = unit._standeeHeight ?? 22;
-  const standee = unit.standee;
+  // 火控以悬挂后的机匣为参照。炮臂仍按原画坐标构建，父节点补偿铰点到足底的高度。
+  const hinge = new THREE.Group();
+  const release = unit.bindSocket(hinge, 0.5, ARM_Y_K, 0);
   const group = new THREE.Group();
   group.name = 'mefmCannons';
-  standee.add(group);
+  hinge.add(group);
+  group.position.y = -ARM_Y_K * H;
   unit.parts.set('mefmCannons', group);
 
   // —— 素材加载（冷/热两张同尺寸，shader 内 lerp）——
@@ -138,7 +142,7 @@ function attachMefmCannons(unit) {
         armW = armH * aspect;
         const next = new THREE.PlaneGeometry(armW, armH);
         for (const arm of [front, back]) { arm.mesh.geometry = next; arm.relayout(); }
-        geo.dispose();
+        disposeGpuResourceNow(geo);
         geo = next;
       }
     }
@@ -167,7 +171,7 @@ function attachMefmCannons(unit) {
     const c = casings[i];
     if (!c) return;
     casingGroup.remove(c.sp);
-    c.sp.material.dispose();
+    releaseGpuResource(c.sp.material);
     casings.splice(i, 1);
   };
 
@@ -176,8 +180,8 @@ function attachMefmCannons(unit) {
   // 目标换到立牌本地系（随立牌 lean/yaw/缩放自动校正）
   const targetLocal = () => {
     if (!state.aimWorld) return null;
-    standee.updateWorldMatrix(true, false);
-    return standee.worldToLocal(_aimV.set(
+    group.updateWorldMatrix(true, false);
+    return group.worldToLocal(_aimV.set(
       state.aimWorld.x, state.aimWorld.y, state.aimWorld.z ?? 0,
     ));
   };
@@ -309,15 +313,16 @@ function attachMefmCannons(unit) {
     untick();
     offLoad();
     unit.parts.delete('mefmCannons');
-    standee.remove(group);
+    release();
+    group.removeFromParent();
     unit.remove(casingGroup);
     for (let i = casings.length - 1; i >= 0; i--) removeCasing(i);
-    geo.dispose();
-    placeholder.dispose();
-    mat?.dispose();
-    texCold?.dispose();
-    texHot?.dispose();
-    casingTex?.dispose();
+    releaseGpuResource(geo);
+    releaseGpuResource(placeholder);
+    releaseGpuResource(mat);
+    releaseGpuResource(texCold);
+    releaseGpuResource(texHot);
+    releaseGpuResource(casingTex);
   };
   group.userData.dispose = dispose;
   return { group, dispose };

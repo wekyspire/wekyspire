@@ -101,6 +101,8 @@ export const syncBeats = {
       if (!obj) {
         obj = new UnitObject({
           uniqueID: unitProj.uniqueID, side,
+          gbufDepth: this.renderView.depthTest,
+          moonRim: !!this._scene3D?.recipe?.fortress,
           standeeHeight: STANDEE_BASE_HEIGHT * unitHeightFactor(unitProj.defId, side),
           bakeLabel: this._bakeUnitLabel,
           textureAnisotropy: Math.min(8, this._smMaxAnisotropy()),
@@ -167,19 +169,17 @@ export const syncBeats = {
     proj.allies.forEach((a, i) => place(a, 'ally', i, proj.allies.length));
     proj.enemies.forEach((e, i) => place(e, 'enemy', e.slot ?? i, proj.enemies.length));
     this._syncPlayerSwordArt(proj);
-    // L0 本体补丁程序入场预热：首个同步批就把变体编好（compileAsync 走
-    // KHR_parallel_shader_compile 不冻主线程；单位本体是
-    // MeshBasicMaterial 小 shader，但一次性成本照样不留进演出）
+    // 舞台本身在 whenReady 的黑幕帧按真实目标绘制。r185 对整场重复 compileAsync
+    // 会为屏幕另建绑定，异步任务还可能在拆台后重新上传旧几何。这里只预热独立法术面片。
     if (!this._bodyFxWarmed && this._units.size > 0) {
       this._bodyFxWarmed = true;
-      this._sm._renderer.compileAsync(this.scene, this._sm.camera);
       // 施术面片预热：按卡组 defId 建代表性 shade 变体并编译——
       // WebGPU 首用管线异步编译 0.3~1.5s，不预热 = 首施法面片黑一拍
       try {
         warmDrainOrbs();   // 扣费光珠常色两变体（须在 warmSpellFx 之前——compile 在其尾部）
         warmEnemyProjectiles();   // 敌方曳光弹常色变体（同上，compile 在 warmSpellFx 尾部）
         warmSpellFx((proj.zones?.deck ?? []).map(c => c.defId).filter(Boolean),
-          { renderer: this._sm._renderer, camera: this._sm.camera, worldPool: this.particles2World });
+          { compile: scene => this._sm.compileScene(scene), worldPool: this.particles2World });
       } catch (err) {
         console.warn('[spellFx] 开场预热异常（忽略）：', err);
       }

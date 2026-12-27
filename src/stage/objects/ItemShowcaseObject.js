@@ -33,7 +33,7 @@ import { sharedCardArtCache } from '../art/cardArtCache.js';
 import { getSkillDefinition, hasSkill } from '../../core/skills/registry.js';
 import { sharedPropArtCache } from '../art/propArt.js';
 import { sharedRelicArtCache } from '../art/relicArt.js';
-import { scheduleGpuDestroy } from '../gpuResources.js';
+import { releaseGpuResource, replaceGpuResource } from '../gpuResources.js';
 
 const HALF_UI_W = ((WORLD_HEIGHT * 16) / 9) / 2;
 const Z = { BACKDROP: OVERLAY_Z, RAYS: OVERLAY_Z + 2, ITEM: OVERLAY_Z + 4, TEXT: OVERLAY_Z + 5, BUTTON: OVERLAY_Z + 6 };
@@ -307,7 +307,7 @@ export class ItemShowcaseObject extends THREE.Group {
     this._phase = 'idle';   // idle | in | hold | out
     this._t = 0;
     this._raysTex = null;
-    this._baked = [];       // 本件烘出来的纹理（换内容时释放）
+    this._baked = [];       // 固定标签贴图。动态文本只保留各行当前贴图。
     this._onDismissShow = null;  // 本次 show 的出口回调（点击任意处 = 收下/关闭）
     this._autoDismissMs = 0;     // 本次 show 的自动收下时长（0 = 等点击）
     this._onSkipShow = null;     // 本次 show 的「跳过」出口（放弃产出）
@@ -432,10 +432,7 @@ export class ItemShowcaseObject extends THREE.Group {
     const { texture, width, height } = bakeAutoLine(text, {
       fontPx: spec.fontPx, tint: spec.tint, italic: spec.italic,
     });
-    this._baked.push(texture);
-    const old = mesh.material.map;
-    if (old) old.dispose();
-    mesh.material.map = texture;
+    replaceGpuResource(mesh.material, 'map', texture);
     mesh.material.needsUpdate = true;
     // 逻辑像素 ≈ 0.1 世界单位（与 textBakers 的 10px/wu 约定一致）
     mesh.scale.set(width * 0.1, height * 0.1, 1);
@@ -637,14 +634,14 @@ export class ItemShowcaseObject extends THREE.Group {
 
   dispose() {
     this._pendingShow = null;
-    for (const m of this._lines) m.material.map?.dispose?.();
-    this._baked.forEach((t) => t.dispose?.());
-    for (const t of (this._placeholders?.values() ?? [])) t?.dispose?.();
+    for (const m of this._lines) releaseGpuResource(m.material.map);
+    this._baked.forEach((t) => releaseGpuResource(t));
+    for (const t of (this._placeholders?.values() ?? [])) releaseGpuResource(t);
     this._placeholders?.clear();
-    this._raysTex?.dispose?.();
-    this._vignetteTex?.dispose?.();   // 自烘的托底暗晕（同样不进共享缓存）
+    releaseGpuResource(this._raysTex);
+    releaseGpuResource(this._vignetteTex);   // 自烘的托底暗晕（同样不进共享缓存）
     // ⚠ 不 dispose this._art.material.map：物品/遗物图取自 sharedPropArtCache /
     // sharedRelicArtCache（进程级共享纹理），舞台拆掉时释放会把下次特写打成黑块。
-    this.traverse((o) => { if (o.isMesh) { scheduleGpuDestroy(o.geometry); o.material.dispose(); } });
+    this.traverse((o) => { if (o.isMesh) { releaseGpuResource(o.geometry); releaseGpuResource(o.material); } });
   }
 }

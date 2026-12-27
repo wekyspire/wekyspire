@@ -120,7 +120,7 @@ const sstep = (x) => x * x * (3 - 2 * x);
 // ---------------------------------------------------------------------------
 // 转阶段：蓄电 → 三雷劈体 → 雷环 + 体表雷爆
 // ---------------------------------------------------------------------------
-async function kardasP2({ ctx, args, cast, particles, shake, vignette, camera, renderCamera, scene, uiScene, onStageDispose, unitById }) {
+async function kardasP2({ ctx, args, notify, cast, particles, shake, vignette, camera, renderCamera, scene, uiScene, onStageDispose, unitById }) {
   const unit = unitById(args.unit);
   if (!unit) return;
   unit._bossPhase = 2;
@@ -216,6 +216,7 @@ async function kardasP2({ ctx, args, cast, particles, shake, vignette, camera, r
   particles?.spawn?.(ux, chest.y, {
     color: 0xbfe6ff, count: 26, speed: 44, ttl: 0.6, size: 0.9, gravity: 2, z: uz,
   });
+  notify?.('phaseChange', { id: unit._defId });
   shake.impulse(6);
   vignette?.pulse?.(2.4);
   ctx.spawn((c) => screenFlash(c, deps, { intensity: 0.2, ms: 220, color: 0xcfe6ff }));

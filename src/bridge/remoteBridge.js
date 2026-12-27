@@ -19,7 +19,7 @@ import { replayWireInstruction } from './wire.js';
 /**
  * @param url SSE 地址（如 http://127.0.0.1:5199/live?session=xxx）
  * 记录回调与连接状态回调经 setRecordHandler / setStatusHandler 装配：Vue 子组件挂载早于
- * 父组件 onMounted，宿主页需要先建 bridge 再挂组件。
+ * 父组件 onMounted。先建 bridge 供子组件订阅，宿主准备好收取首拍后再 connect。
  */
 export function createRemoteBridge({ url }) {
   const frontendBus = mitt();
@@ -32,7 +32,7 @@ export function createRemoteBridge({ url }) {
   let statusHandler = null;
   let snapshot = null;
   let closed = false;
-  const source = new EventSource(url);
+  let source = null;
 
   const apply = (rec) => {
     switch (rec.t) {
@@ -54,13 +54,19 @@ export function createRemoteBridge({ url }) {
     }
   };
 
-  source.onopen = () => statusHandler?.('open');
-  source.onerror = () => { if (!closed) statusHandler?.('error'); };
-  source.onmessage = (ev) => {
-    let rec;
-    try { rec = JSON.parse(ev.data); } catch { return; }
-    apply(rec);
-  };
+  // 中继一连接就发开战记录与指令。若在 WebGPU 初始化时提前接入，开战记录没有接收者。
+  function connect() {
+    if (source || closed) return;
+    source = new EventSource(url);
+    source.onopen = () => { if (!closed) statusHandler?.('open'); };
+    source.onerror = () => { if (!closed) statusHandler?.('error'); };
+    source.onmessage = (ev) => {
+      if (closed) return;
+      let rec;
+      try { rec = JSON.parse(ev.data); } catch { return; }
+      apply(rec);
+    };
+  }
 
   const cardUsable = (id) => !!snapshot?.hand?.find(c => c.uniqueID === id)?.usable;
 
@@ -85,8 +91,8 @@ export function createRemoteBridge({ url }) {
   };
 
   return {
-    bridge,
-    close() { closed = true; source.close?.(); },
+    bridge, connect,
+    close() { closed = true; source?.close(); },
     setRecordHandler(fn) { recordHandler = fn; },
     setStatusHandler(fn) { statusHandler = fn; },
   };

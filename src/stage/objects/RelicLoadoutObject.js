@@ -18,7 +18,7 @@ import { TextBlockObject } from './TextBlockObject.js';
 import { sharedRelicArtCache } from '../art/relicArt.js';
 import { RARITY_COLORS } from './RelicScrollPickerObject.js';
 import { UI_FONT } from '../richtext/uiFont.js';
-import { scheduleGpuDestroy } from '../gpuResources.js';
+import { releaseGpuResource } from '../gpuResources.js';
 
 // ---- 观感常量（世界单位；面板内宽 ≈ 22.6wu，行 4 枚图标）----
 const ICON = 3.9;            // 图标边长
@@ -164,7 +164,7 @@ export class RelicLoadoutObject extends THREE.Group {
       if (e.mat.map?.userData?.usedArt) continue;
       if (!sharedRelicArtCache.get(e.relic.name ?? '')?.width) continue;
       for (const [k, t] of _iconCache) {
-        if (k.startsWith(`${e.relic.id}|`)) { _iconCache.delete(k); t.dispose(); }
+        if (k.startsWith(`${e.relic.id}|`)) { _iconCache.delete(k); releaseGpuResource(t); }
       }
       const fresh = iconTexture(e.relic);
       e.mat.map = fresh;
@@ -418,8 +418,8 @@ export class RelicLoadoutObject extends THREE.Group {
         });
       } else {
         this.remove(drag.ghost);
-        scheduleGpuDestroy(drag.ghost.geometry);
-        drag.ghost.material.dispose();
+        releaseGpuResource(drag.ghost.geometry);
+        releaseGpuResource(drag.ghost.material);
       }
       this._fireIntent?.({ action: 'equip', relicId: drag.entry.relic.id });
       return;
@@ -436,8 +436,8 @@ export class RelicLoadoutObject extends THREE.Group {
     this._setDropFrame?.(null);
     drag.entry.mat.opacity = 1;
     this.remove(drag.ghost);
-    scheduleGpuDestroy(drag.ghost.geometry);
-    drag.ghost.material.dispose();
+    releaseGpuResource(drag.ghost.geometry);
+    releaseGpuResource(drag.ghost.material);
   }
 
   // ================= 帧驱动 =================
@@ -482,8 +482,8 @@ export class RelicLoadoutObject extends THREE.Group {
       sp.ghost.scale.setScalar(1.16 * (1 - e * 0.14));
       if (sp.t >= 1) {
         this.remove(sp.ghost);
-        scheduleGpuDestroy(sp.ghost.geometry);
-        sp.ghost.material.dispose();
+        releaseGpuResource(sp.ghost.geometry);
+        releaseGpuResource(sp.ghost.material);
         this._spring = null;
       }
     }
@@ -497,8 +497,8 @@ export class RelicLoadoutObject extends THREE.Group {
     this.cancelDrag();
     if (this._spring) {
       this.remove(this._spring.ghost);
-      scheduleGpuDestroy(this._spring.ghost.geometry);
-      this._spring.ghost.material.dispose();
+      releaseGpuResource(this._spring.ghost.geometry);
+      releaseGpuResource(this._spring.ghost.material);
       this._spring = null;
     }
     for (const id of this._pickIds) this._picker?.removePickable(id);
@@ -510,10 +510,10 @@ export class RelicLoadoutObject extends THREE.Group {
   _disposeChild(child) {
     // 几何与材质随清场释放；贴图（图标/区边）归模块级缓存跨面板复用，不随实例销毁
     child.traverse?.((o) => {
-      scheduleGpuDestroy(o.geometry);
-      if (o !== child) o.material?.dispose?.();
+      releaseGpuResource(o.geometry);
+      if (o !== child) releaseGpuResource(o.material);
     });
-    if (child.material && child.isMesh) child.material.dispose?.();
+    if (child.material && child.isMesh) releaseGpuResource(child.material);
     child.dispose?.();   // TextBlockObject 等自带完整释放
     child.parent?.remove(child);
   }

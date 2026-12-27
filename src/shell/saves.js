@@ -27,9 +27,9 @@ const keyOf = (mode) => {
   return KEYS[m];
 };
 
-function readRaw(key) {
+function readRaw(key, persistentOnly = false) {
   try { return localStorage.getItem(key); }
-  catch { return memory.get(key) ?? null; }
+  catch { return persistentOnly ? null : (memory.get(key) ?? null); }
 }
 function writeRaw(key, raw) {
   try { localStorage.setItem(key, raw); }
@@ -116,8 +116,8 @@ export function recordSave(run) {
 }
 
 /** 读存档。mode 可为 'infinite' | 'story' | 'debug'（布尔 storyMode 写法仍兼容）。 */
-export function readSave(mode = 'infinite') {
-  const raw = readRaw(keyOf(mode));
+export function readSave(mode = 'infinite', { persistentOnly = false } = {}) {
+  const raw = readRaw(keyOf(mode), persistentOnly);
   if (!raw) return null;
   try {
     const save = JSON.parse(raw);

@@ -1,6 +1,6 @@
 // StageManager：单全屏 canvas 的 three.js 舞台总管。
 // 渲染器 = WebGPURenderer（quest_prompts/WEBGPU_MIGRATION.md）。
-// **不支持 WebGPU 的设备由加载门卡死**（App.vue 预检 probeWebGpuAdapter），本层不做回退。
+// 不支持 WebGPU 的设备在加载门提示（App.vue 预检 probeWebGpuAdapter），本层不做回退。
 // attach 因此是 async（renderer.init 是异步的）。
 // 世界坐标约定：z=0 平面上屏幕高度 ≈ 100 世界单位，y 向上，x 向右。
 // 布局一律用世界坐标计算；resize 只改相机视锥，不动任何场景对象。
@@ -16,21 +16,19 @@ import gsap from 'gsap';
 import { WebGPURenderer } from 'three/webgpu';
 import { applyToneMapping, DEFAULT_TONE_MODE } from './post/passes.js';
 import { tickSceneMood } from './fx/sceneMood.js';
-import { createUiComposer } from './post/uiComposer.js';
-import { moonQualityFromUrl, MOON_QUALITY_PRESETS } from './scenes/volumetricMoon.js';
+import { RenderPipeline, configureMoonShadows, renderDimensions } from './pipeline/RenderPipeline.js';
+export { renderDimensions } from './pipeline/RenderPipeline.js';
+import { createParticlePool } from './fx/gpu/particlePool.js';
 import { CameraDirector } from './fx/camera.js';
-import { flushGpuResources, flushGpuResourcesNow, installBindingBufferGuard, installGpuDisposeGuards } from './gpuResources.js';
+import { createRenderHealth } from './renderHealth.js';
+import { estimateTextureBytes } from './threeR185.js';
+import { waitForGpuStartup } from './webgpuProbe.js';
+import { flushGpuResources, flushGpuResourcesNow } from './gpuResources.js';
 
-export const WORLD_HEIGHT = 100;
-export const CAMERA_FOV = 24;        // 小视场角（度）：≈正交的稳定比例 + 可感纵深
-export const CAMERA_AZIMUTH = -34;   // 度：斜方向——相机在敌人（+x）一侧斜看向场景（右侧视角）
-export const CAMERA_ELEVATION = 20;  // 度：俯视角（眼高必须高于场内一切水平面，否则水平面露底=仰视矛盾）
-export const CAMERA_LOOK_AT = Object.freeze({ x: 0, y: -15, z: 0 }); // 视轴锚在牌桌上方，底部留给手牌构图
-// 世界相机取景缩放（0.79 ≈ 距离 235→185）。房间 PCG 道具体量大（2x+ 放大），
-// 不拉近则战场空旷感强；拉近让房间/道具铺满画面。只作用于世界相机距离——worldHeight/
-// UI 正交视锥/布局坐标系全部不动（UI 取景、布局、拾取反投影不受影响），代价是 z=0 平面
-// 可视高 ≈79（画面外圈内容出画，由房型配方按新机位校核）。
-export const CAMERA_ZOOM = 0.79;
+import { createBaseCamera, WORLD_HEIGHT } from './baseCamera.js';
+export {
+  WORLD_HEIGHT, CAMERA_FOV, CAMERA_AZIMUTH, CAMERA_ELEVATION, CAMERA_LOOK_AT, CAMERA_ZOOM,
+} from './baseCamera.js';
 // UI 相机（牌桌覆盖层专用）：独立 OrthographicCamera 正视角。
 // 透视 UI 相机让卡牌/UI 吃透视畸变——z 层不同投影缩放/偏移不同（咏唱槽 z=4 vs
 // 手牌 z=20+ 位置错乱、卡牌飞行 z 变化时忽大忽小）；正交下布局坐标↔屏幕线性映射，
@@ -49,23 +47,39 @@ export class StageManager {
     this._createRenderer = options.createRenderer || (({ canvas }) =>
       new WebGPURenderer({ canvas, antialias: true }));
     this._renderer = null;
+    this._disposed = false;
     this._deviceLost = null;
     this._tickErrorCount = 0;
-    this._camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, 0.1, 2000);
-    // 相机距离：让 z=0 平面的可视高恰好 = worldHeight，
-    // 再乘 CAMERA_ZOOM 取景缩放（拉近出画的部分由场景内容本身兜底：夜空/雾/墙顶铁律）
-    this._cameraDistance = ((this._worldHeight / 2)
-      / Math.tan(THREE.MathUtils.degToRad(this._camera.fov / 2))) * CAMERA_ZOOM;
-    // 斜方向俯视：lookAt + 球坐标偏移（azimuth 绕 y、elevation 俯角）。
-    // 眼高高于场内一切水平面（透视方向一致性的根），视轴锚在牌桌上方
-    const az = THREE.MathUtils.degToRad(CAMERA_AZIMUTH);
-    const el = THREE.MathUtils.degToRad(CAMERA_ELEVATION);
-    this._camera.position.set(
-      CAMERA_LOOK_AT.x - Math.sin(az) * Math.cos(el) * this._cameraDistance,
-      CAMERA_LOOK_AT.y + Math.sin(el) * this._cameraDistance,
-      CAMERA_LOOK_AT.z + Math.cos(az) * Math.cos(el) * this._cameraDistance,
-    );
-    this._camera.lookAt(CAMERA_LOOK_AT.x, CAMERA_LOOK_AT.y, CAMERA_LOOK_AT.z);
+    this._sizes = renderDimensions(2, 2, 1);
+    this._pipeline = new RenderPipeline(this._sizes);
+    this._onRenderFailure = options.onRenderFailure;
+    this._health = createRenderHealth({
+      sample: () => {
+        const r = this._renderer, m = r?.info?.memory;
+        const { passes, failedPass, bloomPoolBytes } = this.getPipelineInfo();
+        return {
+          stage: this._stage?.name, hidden: globalThis.document?.hidden,
+          view: this.viewSize, canvas: [r?.domElement?.width, r?.domElement?.height],
+          world: this._sizes.world, quality: this.getRenderQuality().scale, uiPost: this.uiPostProcessing,
+          calls: r?.info?.render?.calls, computes: r?.info?.compute?.calls,
+          targets: m?.renderTargets, bloomPoolBytes, passes, failedPass,
+          textureBytes: m?.texturesSize, currentTextureBytes: this.estimateTextureBytes(),
+          attributeBytes: m?.attributesSize,
+          storageBytes: m?.storageAttributesSize, uniformBuffers: m?.uniformBuffers,
+          ...options.diagnosticContext?.(),
+        };
+      },
+      onFailure: report => {
+        if (report.kind === 'device') this._deviceLost = { reason: report.reason, message: report.message };
+        this.stop();
+        // 设备可能已经损坏。离场清理本身出错也要保住最初的报告和 DOM 恢复入口。
+        try { this._pipeline.dispose(); }
+        catch (err) { console.error('[StageManager] 故障清理失败', err); }
+        console.error('[StageManager] 渲染已停止', report.kind, report.reason, report.message);
+        this._onRenderFailure?.(report);
+      },
+    });
+    this._camera = createBaseCamera(this._worldHeight);
     // 基准机位快照：世界相机只在这里落位一次，之后由舞台各自动它（战斗受击震荡、
     // 休息房聚焦机器）。任何改过机位的舞台**结束时必须 restoreBaseCamera()**，
     // 否则塔楼/战斗层会带着变形的取景。fov 也在快照里——fx 剧本可以临时压视场角
@@ -84,20 +98,14 @@ export class StageManager {
     this._fitUiFrustum(16 / 9); // resize 前的合法缺省（16:9 假定）
     this._raycaster = new THREE.Raycaster();
     this._stage = null;         // 当前场景包装：{ name, scene, onEnter?, onExit? }
-    // 世界链（体积月光）渲染质量档：初始取 ?moonq=（排障优先），App 挂载时无 URL 档
-    // 再落持久化设置（settings.renderQuality）；舞台建 composer 时经 getRenderQuality 取。
-    this._marchQuality = moonQualityFromUrl();
     this._maxRenderHeight = Infinity;   // 最大渲染分辨率帽（菜单设置；Infinity = 原生）
     this._running = false;
     this._rafId = null;
+    this._progressTimer = null;
     this._viewWidth = 0;
     this._viewHeight = 0;
     this._clock = null;         // start 时创建
     this._tickHandlers = new Set(); // 每帧回调（粒子系统等）：fn(dtSeconds)
-    // uiScene 后处理链（卡牌/面板 bloom；post/uiComposer.js）：懒建（首个带 uiScene
-    // 的舞台渲染时），setUiPostProcessing(false) 时退回直渲（低档画质兜底）
-    this._uiComposer = null;
-    this._uiPostEnabled = true;
     // 相机导演（fx 架构）：命名机位 + flyTo + override 栈，世界相机全局共享一台——
     // 换场时 dispose（清栈 + 还原基准机位），上一舞台的运镜覆写不漏给下一舞台
     this.cameraDirector = new CameraDirector(this);
@@ -116,49 +124,57 @@ export class StageManager {
   /** z=0 平面的世界宽（16:9 ≈ 177.8）。 */
   get worldWidth() { return this._viewHeight > 0 ? this._worldHeight * (this._viewWidth / this._viewHeight) : 0; }
   get viewSize() { return { width: this._viewWidth, height: this._viewHeight }; }
+  get worldRenderSize() { return this._sizes.world; }
+  get canvas() { return this._renderer?.domElement; }
+  get maxAnisotropy() { return this._renderer.getMaxAnisotropy(); }
+  getPipelineInfo() { return this._pipeline.describe(); }
+  estimateTextureBytes() { return estimateTextureBytes(this._renderer); }
+
+  // 舞台只取得所需能力。场景不能自行绑定目标、清屏或在 tick 中提交计算。
+  createRoomView(scene, room, options) { return this._pipeline.createRoomView(scene, room, options); }
+  createParticlePool(options) { return createParticlePool(this._renderer, options); }
+  warmTexture(tex) { if (!this.renderFailure) this._renderer?.initTexture?.(tex); }
+  async compileScene(scene, camera = this._camera) {
+    if (!this.renderFailure) await this._renderer?.compileAsync(scene, camera);
+  }
+
+  // 仅换场预载调用一次。在首批绘制之后等提交完成，普通帧不设 GPU 同步点。
+  // rAF 回调可能在首次编译和上传结束之前到达，不能拿帧计数代替队列进度。
+  whenSubmitted(stage) {
+    if (this._stage !== stage || this.renderFailure) return;
+    return this._renderer?.backend?.device?.queue?.onSubmittedWorkDone?.();
+  }
+
+  get renderFailure() { return this._health.failure; }
+  /** 控制台排查画面停滞但没有设备通知的情况。只返回本地数值与短文本的副本。 */
+  getRenderDiagnostics() { return this._health.snapshot(); }
 
   /**
    * 绑定画布并初始化渲染器（async——WebGPURenderer.init 是异步的：拿 adapter/device、
    * 建管线缓存）。
    */
   async attach(canvas) {
-    this._renderer = this._createRenderer({ canvas });
-    await this._renderer.init();
-    this._renderer.setPixelRatio(this._devicePixelRatio());
-    // 设备丢失只报一次（诊断用，不做自动降级/恢复）。
-    const device = this._renderer.backend.device;
-    device.lost.then((info) => {
-      this._deviceLost = info;
-      console.error('[StageManager] WebGPU device lost:', info?.reason, info?.message);
-    });
-    // 色调映射（flavor A：全帧唯一落点 = 渲染器帧末输出 blit）——所有渲染路径
-    // （直渲 / 各 composer 链）终段都只出线性 HDR，tone+sRGB 由 blit 统一施加一次；
+    if (this._disposed) return this;
+    try {
+      this._renderer = this._createRenderer({ canvas });
+      await waitForGpuStartup(this._renderer.init(), 'renderer');
+      if (!this._renderer) return this;
+      const device = this._renderer.backend?.device;
+      if (!device) throw new Error('WebGPU 设备初始化失败');
+      this._health.observe(device);
+    } catch (err) {
+      this._health.fail('init', err);
+      if (!this._disposed && !this._onRenderFailure) throw err;
+      return this;
+    }
+    // 各条链都只出线性 HDR，tone+sRGB 统一由渲染器输出 blit 施加。
     // 选 Khronos PBR Neutral：保色相，只在接近过曝时压高光（不动既有布光配比）。
     // 纪律：全项目任何人不得临时改 renderer.toneMapping（passes.js 头注铁律）。
     applyToneMapping(this._renderer, DEFAULT_TONE_MODE, 1.0);
-    // 阴影贴图（月光穿窗投影用）：three r185 的 WebGPURenderer 有 shadowMap 配置门面
-    // （缺省 enabled=false，阴影节点构建按它短路），这里全局开启
-    if (this._renderer.shadowMap) {
-      this._renderer.shadowMap.enabled = true;
-      this._renderer.shadowMap.type = THREE.PCFShadowMap; // PCFSoft 在新版 three 已弃用（自动回退 PCF）
-    }
+    configureMoonShadows(this._renderer);
     return this;
   }
 
-  // HiDPI：渲染缓冲按设备像素比放大（cap 2 防 4K+ 高倍屏填充率浪费）。
-  // 缺了这步，DPR>1 的屏上 canvas 以 CSS 像素渲染再被浏览器拉伸——整屏发糊
-  // （烘焙分辨率再高也救不回来）。
-  // 叠加「最大渲染分辨率」帽（setMaxRenderHeight，菜单设置）：背板高度超过
-  // 帽值时按比例压 DPR——canvas 以低分辨率渲染、元素仍撑满取景框，由浏览器
-  // 合成器双线性放大到物理分辨率（4K/高倍屏的填充率救命档）。
-  _devicePixelRatio() {
-    const dpr = window.devicePixelRatio || 1;
-    let eff = Math.min(dpr, 2);
-    if (Number.isFinite(this._maxRenderHeight) && this._viewHeight > 0) {
-      eff = Math.min(eff, Math.max(0.75, this._maxRenderHeight / this._viewHeight));
-    }
-    return eff;
-  }
 
   /**
    * 最大渲染分辨率帽（像素高度；Infinity = 原生）。运行时切换即时重挂
@@ -187,37 +203,29 @@ export class StageManager {
   }
 
   resize(width, height) {
+    if (this._disposed || this.renderFailure || width < 1 || height < 1) return;
     this._viewWidth = width;
     this._viewHeight = height;
     this._camera.aspect = width / height;
     this._camera.updateProjectionMatrix();
     this._fitUiFrustum(width / height);
-    // setSize 前重申像素比：窗口跨屏拖动时 DPR 可能变化
-    this._renderer?.setPixelRatio(this._devicePixelRatio());
-    this._renderer?.setSize(width, height);
-    this._stage?.composeResize?.(width, height); // 后处理链 RT 跟随（如体积光 composer）
-    this._uiComposer?.resize(width, height, this._devicePixelRatio());
+    const maxTextureSize = this._renderer?.backend?.device?.limits?.maxTextureDimension2D;
+    this._sizes = renderDimensions(width, height, window.devicePixelRatio, this._maxRenderHeight, maxTextureSize);
+    const { pixelRatio } = this._sizes;
+    if (this._renderer) {
+      // 一次更新逻辑尺寸和 DPR，避免跨屏时先按旧窗口、新 DPR 分配超大背板。
+      this._renderer.setDrawingBufferSize(width, height, pixelRatio);
+      const { style } = this._renderer.domElement;
+      style.width = width + 'px';
+      style.height = height + 'px';
+    }
+    this._pipeline.resize(this._sizes);
   }
 
-  /**
-   * uiScene 后处理开关（卡牌/UI 辉光链，settings.fxPost 下行）：开 = uiScene 走
-   * composer（RT + bloom），关 = 直渲（低档设备兜底）。运行时切换即时生效
-   * （composer 实例保留，不重建）。
-   */
-  setUiPostProcessing(on) { this._uiPostEnabled = !!on; }
-  get uiPostProcessing() { return this._uiPostEnabled; }
-
-  /** 世界链（体积月光）质量档读取：舞台建 composer 时取当前档（拷贝防外改）。 */
-  getRenderQuality() { return { ...this._marchQuality }; }
-
-  /** 菜单「渲染性能」改档：tier = 'high'|'mid'|'low'。存值供下场进房生效；
-   *  在场舞台带 composer 即时下发（setQuality 内部做 resize 重收敛，无黑闪）。 */
-  setRenderQuality(tier) {
-    const p = MOON_QUALITY_PRESETS[tier];
-    if (!p) return;
-    this._marchQuality = { ...p };
-    this._stage?._composer?.setQuality?.(this._marchQuality);
-  }
+  setUiPostProcessing(on) { this._pipeline.setUiPost(on); }
+  get uiPostProcessing() { return this._pipeline.uiPost; }
+  getRenderQuality() { return this._pipeline.quality; }
+  setRenderQuality(tier) { this._pipeline.setQuality(tier); }
 
   /** 世界相机的基准机位（只读快照；相机不在场景图内，直接拷 position/quaternion）。 */
   get cameraBase() { return this._cameraBase; }
@@ -269,22 +277,25 @@ export class StageManager {
 
   /**
    * 场景切换。stage: { name, scene: THREE.Scene, uiScene?: THREE.Scene,
-   *   onEnter?(manager), onExit?(manager) }
-   * uiScene 存在时走双 pass：先渲染 scene（3D 世界），清深度后再渲染 uiScene（前景 UI）。
+   *   renderView?: { world?, overlay?, particles? }, onEnter?(manager), onExit?(manager) }
+   * 先激活舞台，再由 RenderPipeline 统一安排计算、世界、层牌和前景 UI。
    */
   setStage(stage) {
-    if (this._stage === stage) return;
+    if (this._disposed || this.renderFailure || this._stage === stage) return;
     this._stage?.onExit?.(this);
     this.cameraDirector.dispose(); // 上一舞台的机位覆写到此为止（栈清空 + 回基准机位）
     this._stage = stage;
     this._stage?.onEnter?.(this);
+    this._pipeline.activate(this._renderer, stage, this._camera, this._uiCamera);
   }
 
   start() {
-    if (this._running || !this._renderer) return;
+    if (this._running || !this._renderer || this.renderFailure) return;
     this._running = true;
-    installBindingBufferGuard(); // uniform UBO 延迟销毁垫片（WebGPU bindingBuffer 病灶，见 gpuResources.js 注释）
-    installGpuDisposeGuards();   // 存量 dispose 调用点统一接管：入队 + 三帧后销毁
+    this._progressTimer = setInterval(() => {
+      const foreground = !!this._stage && document.visibilityState === 'visible' && document.hasFocus();
+      this._health.checkProgress(performance.now(), foreground);
+    }, 1000);
     this._clock = new THREE.Timer(); // Clock 在 webgpu 包已弃用（Console 刷警告）
     // 时间流速开关（测试加速用）：`?tickScale=k` 同步缩放 dt 与 gsap 时间轴——
     // 演出补间/物理一并 k 倍速，协议时序（节拍顺序/finish 链）不变。默认 1 与
@@ -297,8 +308,10 @@ export class StageManager {
       gsap.globalTimeline.timeScale(tickScale);
       gsap.ticker.lagSmoothing(0); // 时间轴拉快后关防跳变补偿（它会按墙钟往回补时间）
     }
-    const tick = () => {
+    const tick = (time) => {
       if (!this._running) return;
+      let error;
+      let step = 'tick';
       try {
         this._clock.update();
         const dt = Math.min(this._clock.getDelta() * tickScale, 0.1 * tickScale); // 掉帧保护：单帧最多推进 100ms×k
@@ -311,63 +324,50 @@ export class StageManager {
         // （各路写入者不各自直写相机，因此互不覆盖、可自然叠加）
         this.cameraDirector.commit();
         if (this._stage) {
-          // 世界 pass：stage 可带 composeScene 钩子接管渲染（如体积光 composer 的
-          // RT+后处理链），缺省直接渲染
-          if (this._stage.composeScene) {
-            this._stage.composeScene({ renderer: this._renderer, scene: this._stage.scene, camera: this._camera });
-          } else {
-            this._renderer.render(this._stage.scene, this._camera);
-          }
-          // UI 独立 pass（stage.uiScene，如卡牌/按钮/图标）：清深度后二次渲染——
-          // 牌桌 UI 的世界坐标在地板平面之下（y<-30），同 pass 会被地板 z-test 裁掉；
-          // UI 本质是前景覆盖层，与 3D 世界不做深度交互。
-          // 后处理开：uiScene → RT + bloom 链，premultiplied 盖回屏幕（post/uiComposer）；
-          // 后处理关：直渲。
-          const ui = this._stage.uiScene;
-          if (ui) {
-            const r = this._renderer;
-            const prevAutoClear = r.autoClear;
-            r.autoClear = false;
-            if (this._uiPostEnabled) {
-              if (!this._uiComposer) {
-                this._uiComposer = createUiComposer();
-                this._uiComposer.resize(this._viewWidth || 2, this._viewHeight || 2, this._devicePixelRatio());
-              }
-              this._uiComposer.render(r, ui, this._uiCamera);
-            } else {
-              r.clearDepth();
-              r.render(ui, this._uiCamera); // UI 用专用正交相机：卡牌/按钮永远正对观者、无透视畸变
-            }
-            r.autoClear = prevAutoClear;
-          }
+          step = 'frame';
+          this._pipeline.draw(dt);
         }
-        flushGpuResources(); // GPU 资源延迟销毁：到期资源在此落刀（渲染完成后，在飞 submit 已出队）
+        step = 'release';
       } catch (err) {
-        // 唯一一处兜底：渲染循环不是业务逻辑，异常只应影响当前帧，不能让 rAF 断掉
-        // 把整页定格。日志本身是诊断入口。
-        this._tickErrorCount += 1;
-        if (this._tickErrorCount <= 5) {
-          console.error(`[StageManager] tick 异常（第 ${this._tickErrorCount} 次）：`, err);
-        }
-      } finally {
-        this._rafId = requestAnimationFrame(tick);
+        error = err;
       }
+      // 一帧绘制失败也要推进离场回收。保留最早的异常，避免后面的清理错误覆盖现场。
+      try { flushGpuResources(this._renderer); } catch (err) { error ??= err; }
+      if (error) {
+        this._tickErrorCount++;
+        if (this._tickErrorCount <= 5) console.error('[StageManager] tick 异常', error);
+      }
+      if (error && step === 'frame') step = this._pipeline.frame.failedPass ?? step;
+      this._health.frame(time, error, step);
+      if (this._running) this._rafId = requestAnimationFrame(tick);
     };
     this._rafId = requestAnimationFrame(tick);
   }
 
   stop() {
     this._running = false;
+    clearInterval(this._progressTimer);
+    this._progressTimer = null;
+    this._health.checkProgress(0, false);
     if (this._rafId != null) cancelAnimationFrame(this._rafId);
     this._rafId = null;
   }
 
   dispose() {
+    if (this._disposed) return;
+    this._disposed = true;
+    this._health.dispose();
     this.stop();
-    this._uiComposer?.dispose();
-    this._uiComposer = null;
-    flushGpuResourcesNow(); // 循环已停：队列里剩余的资源立即落刀（renderer.dispose 之前）
-    this._renderer?.dispose();
+    this._stage = null;
+    this._tickHandlers.clear();
+    this.cameraDirector.dispose();
+    const renderer = this._renderer;
     this._renderer = null;
+    try {
+      this._pipeline.dispose();
+      flushGpuResourcesNow(renderer); // 循环已停：在 renderer.dispose 前释放剩余资源。
+    } finally {
+      renderer?.dispose();
+    }
   }
 }

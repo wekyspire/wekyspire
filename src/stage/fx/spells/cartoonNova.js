@@ -15,6 +15,7 @@
 //            地面环形烟（XZ 外向爆开 = 冲击波的卡通表达）+ 球冠主体烟（错帧出生滚卷）
 //   2 spark  火星：高 HDR 小点抛物线外抛（bloom 拾取）
 // 尺度基准：战场视深 ≈229 单位，1 世界单位 ≈ 7.4 css px。
+import { releaseGpuResource } from '../../gpuResources.js';
 import * as THREE from 'three';
 import { PointsNodeMaterial } from 'three/webgpu';
 import {
@@ -211,7 +212,7 @@ export async function cartoonNova(ctx, deps, {
   };
   deps.scene.add(points);
 
-  const dispose = () => { deps.scene.remove(points); geo.dispose(); mat.dispose(); };
+  const dispose = () => { deps.scene.remove(points); releaseGpuResource(geo); releaseGpuResource(mat); };
   ctx.onKill(dispose);
   const st = { t: 0 };
   await ctx.tweenRaw(st, { t: 1 }, {

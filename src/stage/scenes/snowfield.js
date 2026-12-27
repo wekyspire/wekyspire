@@ -2,7 +2,7 @@
 // 沿塔楼机位的纵深疏化网格。一次建好，爬升、鼠标偏移都只移动相机。
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
-import { attribute, mix, texture, vec4 } from 'three/tsl';
+import { attribute, texture, vec3, vec4 } from 'three/tsl';
 
 const X_STEPS = 168;
 const Z_STEPS = 208;
@@ -44,7 +44,14 @@ function snowfall(x, z) {
     lip += taper * (1 - smooth(Math.abs(v + 0.06), 0, 0.28));
   }
   const apron = smooth(Math.hypot(x * 0.78, z), 2.7, 5.2);
-  return [h * apron, lip * apron];
+  // 塔脚留一片风扫平的空地，远丘伏低，避免轮廓穿过层牌。
+  const exposure = 0.30 + 0.42 * smooth(z, -34, 5);
+  // 门边背风积雪埋过塔脚两角。塔立面略朝镜头外转，雪脊随墙脚斜过门槛。
+  const lee = z + x * 0.17 - 0.20 - wave;
+  const mound = (0.55 * (1 - smooth(Math.abs(x + 3.14), 0, 1.86))
+    + 0.29 * (1 - smooth(Math.abs(x - 3.08), 0, 1.52)))
+    * (1 - smooth(Math.abs(lee), 0, lee > 0 ? 2.3 : 1.22));
+  return [h * apron * exposure + mound, lip * apron * exposure + mound * 1.15];
 }
 
 export function buildSnowfield(scope, brushMap) {
@@ -70,23 +77,23 @@ export function buildSnowfield(scope, brushMap) {
   geometry.computeVertexNormals();
 
   // 月光、微弱的灯火和塔影一起烘进顶点。远雾只沿纵深淡去，升高相机不会把整片雪压成平色。
-  const night = new THREE.Color(0x303853), sky = new THREE.Color(0x495a77);
-  const frost = new THREE.Color(0xb4cce5), mist = new THREE.Color(0x3d4c68);
-  const lamp = new THREE.Color(0xec995d);
+  const night = new THREE.Color(0x31353c), sky = new THREE.Color(0x444950);
+  const frost = new THREE.Color(0x858a8e), mist = new THREE.Color(0x51565d);
+  const lamp = new THREE.Color(0xc3aa91);
   const light = new THREE.Vector3(-0.53, 0.44, -0.74).normalize();
   const n = new THREE.Vector3(), tint = new THREE.Color();
   const paint = new THREE.BufferAttribute(new Float32Array(position.count * 4), 4);
   for (let k = 0; k < position.count; k++) {
     const x = position.getX(k), z = position.getZ(k), depth = 30 - z;
     const l = n.fromBufferAttribute(geometry.attributes.normal, k).dot(light);
-    const dusk = smooth(depth, 35, 425);
+    const dusk = smooth(depth, 28, 76);
     const shadow = (1 - smooth(Math.abs(x - 0.65 - z * 0.45), 2.1, 4.3)) * (1 - smooth(Math.abs(z), 0, 9));
     tint.copy(night).lerp(sky, smooth(l, 0.01, 0.63))
-      .lerp(frost, smooth(l, 0.47, 0.94) * 0.32 + lips[k] * 0.28)
-      .multiplyScalar(1 - shadow * 0.62)
+      .lerp(frost, smooth(l, 0.47, 0.94) * 0.13 + lips[k] * 0.16)
+      .multiplyScalar(1 - shadow * 0.51)
       .lerp(lamp, 0.036 * (1 - smooth(Math.hypot(x + 4.2, z - 0.6), 0, 3.7)))
-      .lerp(mist, dusk * 0.85);
-    paint.setXYZW(k, tint.r, tint.g, tint.b, 1 - smooth(depth, 185, 975));
+      .lerp(mist, dusk * 0.93);
+    paint.setXYZW(k, tint.r, tint.g, tint.b, 1 - smooth(depth, 65, 290));
   }
   geometry.setAttribute('snowTint', paint);
   const material = scope.create(() => new MeshBasicNodeMaterial({
@@ -94,7 +101,9 @@ export function buildSnowfield(scope, brushMap) {
   }));
   const base = attribute('snowTint', 'vec4');
   const brush = texture(brushMap);
-  material.colorNode = vec4(mix(base.rgb, brush.rgb, brush.a.mul(0.52)), base.a);
+  // 只借笔触的明暗。随坡面一起淡去，雾里不再露出一条条蓝白的边。
+  const grain = vec3(brush.g).sub(0.06).mul(brush.a).mul(base.a).mul(0.105);
+  material.colorNode = vec4(base.rgb.add(grain), base.a);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'snowfield';
   mesh.renderOrder = -6;

@@ -4,7 +4,7 @@
 // 几何按 rect 低频重建；动画全走 gsap 推标量，无逐帧 update 负担。
 import * as THREE from 'three';
 import gsap from 'gsap';
-import { scheduleGpuDestroy } from '../gpuResources.js';
+import { releaseGpuResource } from '../gpuResources.js';
 
 // uiScene ≈7.3px/wu：角码臂长按框尺寸自适应（夹取 1.2~2.4wu ≈ 9~18px），
 // 边线 0.14wu ≈ 1px——常量按 wu 写死会在屏上退化成亚像素细线 + 不可见角点
@@ -185,9 +185,9 @@ export class ZoneFrameObject extends THREE.Group {
     this._autoHide = null;
     this._breatheTl?.kill();
     gsap.killTweensOf(this._anim);
-    for (const m of this._brackets) { gsap.killTweensOf(m.userData); m.material.dispose(); scheduleGpuDestroy(m.geometry); }
-    for (const e of this._edges) scheduleGpuDestroy(e.geometry);
-    this._edgeMat.dispose();
+    for (const m of this._brackets) { gsap.killTweensOf(m.userData); releaseGpuResource(m.material); releaseGpuResource(m.geometry); }
+    for (const e of this._edges) releaseGpuResource(e.geometry);
+    releaseGpuResource(this._edgeMat);
     this.removeFromParent();
   }
 }

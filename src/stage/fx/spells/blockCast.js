@@ -7,6 +7,9 @@
 //   ring  架势/气场链（龟守/武者/天一/狂战/聚力/集结…）：脚下气场环扩散 + 主色
 //         灯——读「进架」。主题色经 params 换（狂战红/集结金/默认灵蓝）
 import { getSkillDefinition } from '../../../core/skills/registry.js';
+import { playPose } from '../../animator/PoseMixer.js';
+import { GUARD } from '../../animator/castPoses.js';
+import { lockGuard } from './gauntlet.js';
 import { cardFlare, groundRing, lampPulse } from './blocks.js';
 
 export const blockCast = {
@@ -29,24 +32,16 @@ export const blockCast = {
       // 安全网：enemy 目标卡漏映射到本模板时只留起手（防「守势特效打向敌人」误读）
       if (!player || def?.targetMode === 'enemy') { await flareJob; return; }
 
+      const brace = playPose(ctx, player, GUARD, { power: prm.mode === 'ward' ? 1 : 0.65 });
       if (prm.mode === 'ward') {
-        // 身前一亮即止：借 fx 灯池给单位一记柔光（罩子在增益拍接管视觉主体）
         const feet = deps.unitFeet(player);
-        const lamp = deps.cast?.get?.('light:fx0') ?? null;
-        if (lamp) {
-          lamp.color.setRGB(prm.color[0], prm.color[1], prm.color[2]);
-          lamp.position.set(feet.x, feet.y + 8, feet.z ?? 0);
-        }
-        ctx.onKill(() => { if (lamp) lamp.intensity = 0; });
-        if (lamp) {
-          const st = { t: 0 };
-          await ctx.tweenRaw(st, { t: 1 }, {
-            durationMs: 340, ease: 'power2.out',
-            onUpdate: () => { lamp.intensity = 300 * Math.sin(st.t * Math.PI); },
-          });
-          lamp.intensity = 0;
-        }
-        await flareJob;
+        await Promise.all([
+          brace, flareJob, lockGuard(ctx, deps),
+          lampPulse(ctx, deps, {
+            name: 'light:fx0', at: { x: feet.x, y: feet.y + 8, z: feet.z },
+            color: prm.color, peak: 300, attackMs: 65, decayMs: 275,
+          }),
+        ]);
         return;
       }
 
@@ -67,7 +62,7 @@ export const blockCast = {
           color: prm.color, peak: 460, attackMs: 180, decayMs: 380,
         });
       });
-      await Promise.all([flareJob, ringJob]);
+      await Promise.all([brace, flareJob, ringJob]);
     };
   },
 };

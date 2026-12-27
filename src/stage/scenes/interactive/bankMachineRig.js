@@ -6,6 +6,7 @@
 //   · hover：指示灯提亮 + 机体轻微上浮（交互层调用 setHover）
 // 纯 Stage 层：不读 Core/Bridge。
 
+import { replaceGpuResource } from '../../gpuResources.js';
 import * as THREE from 'three';
 import { P, shade } from '../kit/index.js';
 import { UI_FONT } from '../../richtext/uiFont.js';
@@ -36,10 +37,8 @@ export function createBankMachineRig({ object, parts, seed = 'bank' }) {
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.anisotropy = 4;
-    const old = screenText.material.map;
-    screenText.material.map = texture;
+    replaceGpuResource(screenText.material, 'map', texture);
     screenText.material.needsUpdate = true;
-    old?.dispose?.();
   }
 
   const body = parts?.body ?? object;

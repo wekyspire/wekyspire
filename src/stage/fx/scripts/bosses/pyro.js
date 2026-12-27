@@ -14,7 +14,6 @@
 //   · 火球狂暴推 orbit.heat（orbs.js 口径：亮度/抖幅/尾迹/灯光整体升温）。
 import * as THREE from 'three';
 import { pinGpuResource } from '../../../gpuResources.js';
-import { materialOf } from '../../../scenes/kit/materials.js';
 import { desatColor } from '../../../scenes/kit/palette.js';
 import { duelPose, viewHeightOf } from '../../camera.js';
 import { attachCharBurn, resetCharBurn } from '../../charBurn.js';
@@ -145,7 +144,7 @@ const sstep = (x) => x * x * (3 - 2 * x); // 压扁曲线：起步与到位都�
 // 常驻效果一律挂 onStageDispose（不是 ctx.onKill——onKill 在剧本正常收尾也会触发，
 // 会把刚点着的常驻演出当场收掉）。全场燃烧（含自己）下一拍由 act 结算——
 // aura 系统经状态同步自动点燃，本剧本不管。
-async function pyroP2({ ctx, args, cast, particles, shake, vignette, camera, onStageDispose, runScript, unitById, setArtVariant }) {
+async function pyroP2({ ctx, args, notify, cast, particles, shake, vignette, camera, onStageDispose, runScript, unitById, setArtVariant, roomMaterial }) {
   const unit = unitById(args.unit);
   if (!unit) return; // 快照缺失兜底：静默收拍
   unit._bossPhase = 2; // act 分支的转段拍判别（enemyAct 以旧意图 kinds 先行触发，见 pyroAct）
@@ -317,6 +316,7 @@ async function pyroP2({ ctx, args, cast, particles, shake, vignette, camera, onS
   particles.spawn(ux, chestY, { count: 26, color: 0xffd9a0, speed: 74, ttl: 0.75, size: 1.3, z: uz });
   particles.spawn(ux, chestY, { count: 18, color: 0xc23a1a, speed: 28, ttl: 1.2, size: 2.3, z: uz });
   particles.spawn(ux, chestY, { count: 14, color: 0xffb066, speed: 18, ttl: 1.8, size: 1.1, gravity: 8, z: uz }); // 上升热灰
+  notify?.('phaseChange', { id: unit._defId });
   shake.impulse(6.5);
   vignette.pulse(3);
 
@@ -374,7 +374,7 @@ async function pyroP2({ ctx, args, cast, particles, shake, vignette, camera, onS
       jobs.push(c.tweenRaw(bossLight.color, { r: 1.0, g: 0.2, b: 0.06 }, { durationMs: 2600, delayMs: 1400 }));
       jobs.push(c.tweenRaw(bossLight, { intensity: 4600 }, { durationMs: 2600, delayMs: 1400 }));
     }
-    // ③ 焚化分轨（族单例挂 modifier）：布易燃——先黑、蚀得深；木后裂——只啃表皮。
+    // ③ 焚化分轨（房间材质挂 modifier）：布易燃——先黑、蚀得深；木后裂——只啃表皮。
     //    每族两拍（uChar 烧黑 → uBurn 侵蚀）各带自己的 delay，错峰推进而非串行到底。
     //    burnTo 口径：前沿 = uBurn×1.35 − 0.35·hash ⇒ 0.4 ≈ 啃掉四成、留六成骨架；
     //    再高就把旗啃成一片彩纸噪点
@@ -385,14 +385,14 @@ async function pyroP2({ ctx, args, cast, particles, shake, vignette, camera, onS
       { fam: 'wood', charAt: 980, charMs: 1900, charTo: 0.66, burnAt: 2300, burnMs: 3400, burnTo: 0.24 },
     ];
     for (const cfg of CHAR) {
-      let rec;
-      try { rec = attachCharBurn(materialOf(cfg.fam)); } catch { rec = null; }
-      if (!rec) continue;
-      onStageDispose?.(() => resetCharBurn(rec)); // 族单例跨场景共享，归零防漏场
+      const material = roomMaterial?.(cfg.fam);
+      if (!material) continue;
+      const rec = attachCharBurn(material);
+      // 闪烁跟着舞台时间走。渐变剧本结束后仍能闪，拆台时同步摘掉，避免遗留长补间。
+      const off = unit.addTick?.(dt => { rec.uTime.value += dt; });
+      onStageDispose?.(() => { off?.(); resetCharBurn(rec); });
       jobs.push(c.tweenRaw(rec.uChar, { value: cfg.charTo }, { durationMs: cfg.charMs, delayMs: cfg.charAt }));
       jobs.push(c.tweenRaw(rec.uBurn, { value: cfg.burnTo }, { durationMs: cfg.burnMs, delayMs: cfg.burnAt }));
-      // uTime 线性推（余烬闪的钟；舞台寿命剧本内 = 与烧痕同生共死，dispose 即停）
-      c.tweenRaw(rec.uTime, { value: 600 }, { durationMs: 600000, ease: 'none' }); // fire-and-forget
     }
     // ④ 场景余烬：火盆口照旧（房间其它角度看得见的义务），另外在**机位可见空域**
     //    撒四缕飘灰——写死房间坐标会让发射器全在画框外，

@@ -20,6 +20,7 @@
 //   · uCalm/uTime 直接引用 L0 的 uniform 节点实例（unitFxLayer.body 共享件——
 //     同源同帧，无需逐帧拷值）；本件不挂 bloom offset 通道，火靠 HDR 色本体过阈；
 //   · If/Discard 待在 Fn 栈内；剪影邻域采样用 TextureNode.sample(uv.add(offset))。
+import { releaseGpuResource } from '../gpuResources.js';
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
@@ -155,7 +156,7 @@ export function makeBodyFlames(layer, { color = 0xff8a3a } = {}) {
   const dispose = () => {
     untick();
     group.parent?.remove(group);
-    for (const s of sheets) s.mat.dispose(); // 几何是本体共享引用，不销
+    for (const s of sheets) releaseGpuResource(s.mat); // 几何是本体共享引用，不销
   };
   return {
     group,

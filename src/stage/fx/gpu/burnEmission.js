@@ -22,6 +22,7 @@ import {
   uint, float, vec2, vec3, vec4, ivec2, clamp, smoothstep, normalize, instanceIndex,
 } from 'three/tsl';
 import { ubfBurnEmission } from '../unitBodyFx.js';
+import { GpuResourceScope } from '../../gpuResources.js';
 
 const TILE = 64; // 每单位采样网格边长（64×64 纹素口径）
 export const MAX_BURN_ENTRIES = 4096; // 条目表容量（≈6 单位 × 火缘热纹素均值，溢出静默丢）
@@ -38,8 +39,9 @@ FALLBACK_TEX.needsUpdate = true;
  */
 export function createBurnEmission() {
   // ---- GPU 缓冲：条目表（vec4 × N）+ atomic 计数（uint × 1）----
-  const entriesAttr = new StorageBufferAttribute(new Float32Array(MAX_BURN_ENTRIES * 4), 4);
-  const countAttr = new StorageBufferAttribute(new Uint32Array(1), 1);
+  const gpu = new GpuResourceScope('burnEmission');
+  const entriesAttr = gpu.own(new StorageBufferAttribute(new Float32Array(MAX_BURN_ENTRIES * 4), 4));
+  const countAttr = gpu.own(new StorageBufferAttribute(new Uint32Array(1), 1));
   const entriesS = storage(entriesAttr, 'vec4', MAX_BURN_ENTRIES);
   const countS = storage(countAttr, 'uint', 1).setAtomic(true); // 本模块内以 atomic 语义绑定
 
@@ -47,7 +49,7 @@ export function createBurnEmission() {
   const resetFn = Fn(() => {
     atomicStore(countS.element(uint(0)), uint(0));
   });
-  const resetNode = resetFn().compute(1);
+  const resetNode = gpu.own(resetFn().compute(1));
 
   // ---- 逐单位压缩 pass（每槽一套节点：纹理 + 逐单位 uniform）----
   const slots = [];
@@ -90,7 +92,7 @@ export function createBurnEmission() {
         // 表满静默丢（实际火缘热纹素远低于容量；丢 = 本帧少发几颗）
       });
     });
-    s.node = fn().compute(TILE * TILE, [64]);
+    s.node = gpu.own(fn().compute(TILE * TILE, [64]));
     slots.push(s);
   }
 
@@ -104,6 +106,7 @@ export function createBurnEmission() {
   function update(burnUnits) {
     const nodes = [resetNode];
     const n = Math.min(burnUnits.length, MAX_UNITS);
+    for (const s of slots) s.bodyTex.value = FALLBACK_TEX;
     for (let i = 0; i < n; i++) {
       const { unit } = burnUnits[i];
       const body = unit._body;
@@ -125,8 +128,8 @@ export function createBurnEmission() {
   }
 
   function dispose() {
-    entriesAttr.dispose();
-    countAttr.dispose();
+    for (const s of slots) s.bodyTex.value = FALLBACK_TEX;
+    gpu.dispose();
     // FALLBACK_TEX 是模块级单例（可能被下一局复用），不随实例销毁
   }
 

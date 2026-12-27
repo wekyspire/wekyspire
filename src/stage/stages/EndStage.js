@@ -13,7 +13,7 @@ import { TextBlockObject } from '../objects/TextBlockObject.js';
 import { ButtonObject } from '../objects/ButtonObject.js';
 import { Picker } from '../picker/Picker.js';
 import { sharedRelicArtCache } from '../art/relicArt.js';
-import { scheduleGpuDestroy } from '../gpuResources.js';
+import { releaseGpuResource } from '../gpuResources.js';
 import { buildEndVista } from '../scenes/endVista.js';
 
 const KILLS_SHOW_MAX = 8;   // 讨伐清单至多逐条列 8 种，余者并入「另 K 种」
@@ -252,9 +252,9 @@ export class EndStage {
       if (typeof m.dispose === 'function') {
         m.dispose(); // 文字和按钮自行释放资源域
       } else {
-        scheduleGpuDestroy(m.geometry);
+        releaseGpuResource(m.geometry);
         // 其余仅有分隔线与图标。遗物图标纹理归进程缓存持有。
-        scheduleGpuDestroy(m.material);
+        releaseGpuResource(m.material);
       }
     }
     this._disposables.length = 0;

@@ -7,7 +7,7 @@
 
 import * as THREE from 'three';
 import { additiveLight } from '../post/passes.js';
-import { scheduleGpuDestroy } from '../gpuResources.js';
+import { releaseGpuResource } from '../gpuResources.js';
 
 const ENV_RATE = 6;      // 包络趋近速率（/s）：约 0.3s 淡入淡出
 const BREATHE_FREQ = 3;  // glow 呼吸频率（rad/s）
@@ -101,14 +101,14 @@ export class HighlightFX {
 
   dispose() {
     for (const p of this._particles) {
-      scheduleGpuDestroy(p.mesh.geometry);
-      p.mesh.material.map?.dispose?.();
-      p.mesh.material.dispose();
+      releaseGpuResource(p.mesh.geometry);
+      releaseGpuResource(p.mesh.material.map);
+      releaseGpuResource(p.mesh.material);
     }
     this._particles = [];
-    scheduleGpuDestroy(this._glow.geometry);
-    this._glow.material.map?.dispose?.();
-    this._glow.material.dispose();
+    releaseGpuResource(this._glow.geometry);
+    releaseGpuResource(this._glow.material.map);
+    releaseGpuResource(this._glow.material);
     this.group.parent?.remove(this.group);
   }
 }

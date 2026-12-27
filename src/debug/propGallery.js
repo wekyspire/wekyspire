@@ -2,7 +2,9 @@
 // + palette 主题切换，浏览器过目即视觉验收。纯 dev 工具，不进构建产物、不写测试。
 // 打开：npm run dev 后访问 /propGallery.html。
 
+import { releaseGpuResource } from '../stage/gpuResources.js';
 import * as THREE from 'three';
+import { createGalleryFrame } from './galleryFrame.js';
 import { WebGPURenderer } from 'three/webgpu';
 import { propRegistry } from '../stage/scenes/props/index.js';
 import { P, PALETTES, setTheme, getTheme, shade } from '../stage/scenes/kit/palette.js';
@@ -21,6 +23,7 @@ document.body.appendChild(canvas);
 
 const renderer = new WebGPURenderer({ canvas, antialias: true });
 await renderer.init(); // WebGPURenderer 异步初始化（TLA，es2022）
+const drawFrame = createGalleryFrame(renderer);
 renderer.setPixelRatio(window.devicePixelRatio);
 
 const scene = new THREE.Scene();
@@ -66,9 +69,9 @@ function labelSprite(text) {
 
 function disposeRoot(root) {
   root.traverse(o => {
-    o.geometry?.dispose?.();
-    if (o.material?.map) o.material.map.dispose();
-    if (o.material?.userData?.kitLegacyClone) o.material.dispose(); // 族单例禁 dispose，克隆才释放
+    if (!o.isSprite) releaseGpuResource(o.geometry);
+    if (o.material?.map) releaseGpuResource(o.material.map);
+    if (o.material?.userData?.kitLegacyClone) releaseGpuResource(o.material); // 族单例禁 dispose，克隆才释放
   });
   scene.remove(root);
 }
@@ -186,5 +189,6 @@ buildGallery();
 resize();
 renderer.setAnimationLoop(() => {
   applyCamera();
-  renderer.render(scene, camera);
+  drawFrame({ scene, camera });
+  window.__ready = true;
 });

@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { CardObject } from './CardObject.js';
 import { bakeAutoLine } from './textBakers.js';
 import { WORLD_HEIGHT, UI_CAMERA_LOOK_AT_Y } from '../StageManager.js';
-import { scheduleGpuDestroy } from '../gpuResources.js';
+import { releaseGpuResource } from '../gpuResources.js';
 
 const HALF_UI_W = ((WORLD_HEIGHT * 16) / 9) / 2; // UI pass 固定 16:9 取景（与 PlayerStatusObject 同推导）
 const UI_BOTTOM = UI_CAMERA_LOOK_AT_Y - WORLD_HEIGHT / 2;
@@ -147,14 +147,14 @@ export class CardGalleryObject extends THREE.Group {
     this._entries = [];
     for (const t of this._texts) {
       this.remove(t);
-      scheduleGpuDestroy(t.geometry);
-      t.material.map?.dispose?.();
-      t.material.dispose();
+      releaseGpuResource(t.geometry);
+      releaseGpuResource(t.material.map);
+      releaseGpuResource(t.material);
     }
     this._texts = [];
     this.remove(this._bg);
-    scheduleGpuDestroy(this._bg.geometry);
-    this._bg.material.dispose();
+    releaseGpuResource(this._bg.geometry);
+    releaseGpuResource(this._bg.material);
     this._bg = null;
   }
 

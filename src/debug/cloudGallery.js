@@ -1,5 +1,6 @@
 // /cloudGallery.html?floor=47。复用实机的楼层外观、天气和射线步进，支持自由机位对照。
 import * as THREE from 'three';
+import { createGalleryFrame } from './galleryFrame.js';
 import { WebGPURenderer } from 'three/webgpu';
 import { TOWER_TOTAL_FLOORS } from '../core/run/towerLayout.js';
 import { CAMERA_FOV } from '../stage/StageManager.js';
@@ -17,6 +18,7 @@ document.body.appendChild(canvas);
 
 const renderer = new WebGPURenderer({ canvas, antialias: true });
 await renderer.init(); // WebGPURenderer 异步初始化（TLA，es2022）
+const drawFrame = createGalleryFrame(renderer);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 
 const scene = new THREE.Scene();
@@ -162,7 +164,7 @@ function tick(now) {
   wild.update(dt * state.timeScale);
   facade.update(dt * state.timeScale, floor, TOWER_TOTAL_FLOORS, wild.weather);
   const lantern = wild.clouds.params.lanternIntensity > 0 ? null : facade.lantern;
-  wild.clouds.composeFrame({ renderer, scene, camera, lantern });
+  drawFrame({ scene, camera, world: wild.clouds, lantern });
   window.__ready = true;
   fpsAcc += dt; fpsN += 1; fpsTimer += dt;
   if (fpsTimer > 0.5) {
@@ -174,6 +176,8 @@ function tick(now) {
 
 function resize() {
   renderer.setSize(window.innerWidth, window.innerHeight);
+  const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+  wild.clouds.resize(size.x, size.y);
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
 }

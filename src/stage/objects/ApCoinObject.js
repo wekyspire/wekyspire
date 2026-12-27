@@ -16,7 +16,7 @@
 import * as THREE from 'three';
 import { HighlightFX, ScalePop } from './highlightFX.js';
 import { bakeFraction } from './ManaCrystalObject.js';
-import { scheduleGpuDestroy } from '../gpuResources.js';
+import { releaseGpuResource, replaceGpuResource } from '../gpuResources.js';
 
 const INSUFFICIENT_TINT = '#b8383f'; // 不足态暗红（覆盖高亮）
 // AP 高亮配色（概念图行动能量）：glow 金白，粒子金/白双色交替升腾
@@ -79,17 +79,14 @@ export class ApCoinObject extends THREE.Group {
     this._sig = sig;
     // 概念图对角分式（白字烘焙 + tint）
     const baked = bakeFraction(String(current), String(max), { color: '#ffffff' });
-    const old = this._numMaterial.map;
-    this._numMaterial.map = baked.texture;
+    replaceGpuResource(this._numMaterial, 'map', baked.texture);
     this._numMaterial.needsUpdate = true;
-    scheduleGpuDestroy(old);
-    this._num.geometry.dispose(); // 换几何：旧件已不在渲染路径上
     if (this._numHeight != null) {
       // 按数字面片高度等比定宽（概念图：分式贯穿大半枚币面）
       const nw = this._numHeight * (baked.width / baked.height);
-      this._num.geometry = new THREE.PlaneGeometry(nw, this._numHeight);
+      replaceGpuResource(this._num, 'geometry', new THREE.PlaneGeometry(nw, this._numHeight));
     } else {
-      this._num.geometry = new THREE.PlaneGeometry(baked.width / 10, baked.height / 10);
+      replaceGpuResource(this._num, 'geometry', new THREE.PlaneGeometry(baked.width / 10, baked.height / 10));
     }
     this._pop.trigger(); // 数值变动（含最大值变更）→ 弹跳脉冲起跳
     return true;
@@ -98,11 +95,9 @@ export class ApCoinObject extends THREE.Group {
   /** 晚到的币面美术图补挂（缓存 onLoad 回调路径）。 */
   setFace(image) {
     if (!image?.width) return;
-    const old = this._coinMaterial.map;
-    this._coinMaterial.map = asTexture(image);
+    replaceGpuResource(this._coinMaterial, 'map', asTexture(image));
     this._coinMaterial.opacity = 1;
     this._coinMaterial.needsUpdate = true;
-    scheduleGpuDestroy(old);
   }
 
   /**
@@ -134,12 +129,12 @@ export class ApCoinObject extends THREE.Group {
 
   dispose() {
     this._fx.dispose();
-    scheduleGpuDestroy(this._coin.geometry);
-    this._coinMaterial.map?.dispose?.();
-    this._coinMaterial.dispose();
-    scheduleGpuDestroy(this._num.geometry);
-    this._numMaterial.map?.dispose?.();
-    this._numMaterial.dispose();
+    releaseGpuResource(this._coin.geometry);
+    releaseGpuResource(this._coinMaterial.map);
+    releaseGpuResource(this._coinMaterial);
+    releaseGpuResource(this._num.geometry);
+    releaseGpuResource(this._numMaterial.map);
+    releaseGpuResource(this._numMaterial);
   }
 }
 

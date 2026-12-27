@@ -27,10 +27,11 @@
 //   · 着色链 TSL 件导出共享：stasisShell（同源重算）与 burnEmission（compute 版）
 //     import 同一份 Fn——碳化场单一事实源。
 import {
-  Fn, If, uniform, uv, materialColor, select,
+  Fn, If, uniform, uv, materialColor, select, texture,
   vec2, vec3, vec4, float, mix, clamp, abs, max, min, floor, fract,
   sin, dot, length, step, smoothstep, oneMinus,
 } from 'three/tsl';
+import { Color } from 'three';
 import { bloomPassFlag } from './bloomOffset.js';
 
 const PATCH_KEY = '_unitBodyFx';
@@ -173,6 +174,8 @@ export function attachUnitBodyFx(material) {
     uPoison: uniform(0),
     uCalm: uniform(0),
     uTime: uniform(0),
+    moonRim: false, uRim: uniform(1),
+    uHit: uniform(0), uHitDir: uniform(1), uHitColor: uniform(new Color(0xffffff)),
     // map 落地（立绘异步到图）后由 setArt 调：重建 colorNode 链（无图占位色块不建效果链）。
     // 重复调用幂等（同构图命中 program 缓存）。
     rebind: () => {
@@ -180,10 +183,25 @@ export function attachUnitBodyFx(material) {
       // materialColor 已含 map（见文件头注⚠）——不许再乘 texture(material.map)
       const base = materialColor;
       const fx = ubfShade(base.rgb, uv(), rec.uBurn, rec.uPoison, rec.uTime, rec.uCalm);
+      let lit = fx.rgb;
+      if (rec.moonRim) {
+        // 月光从左上方入射。由原图两个邻点的透明度找肩部和铠甲的亮边，深度剪影不变。
+        const soft = texture(material.map, uv().add(vec2(-0.018, 0.026))).a;
+        const hair = texture(material.map, uv().add(vec2(-0.006, 0.009))).a;
+        const edge = oneMinus(soft).mul(0.04).add(oneMinus(hair).mul(0.225));
+        const exposure = smoothstep(0.02, 0.76, uv().y).mul(rec.uRim);
+        lit = lit.add(vec3(0.39, 0.67, 1.0).mul(edge).mul(exposure));
+      }
+      // 刃面反光从接触侧掠过，中央留白很短。仅在主通道写入，不抬高 bloom 偏移。
+      const along = uv().x.sub(0.5).mul(rec.uHitDir).add(0.5).add(uv().y.sub(0.5).mul(0.22));
+      const front = oneMinus(rec.uHit).mul(1.45).add(0.06);
+      const band = oneMinus(smoothstep(0.045, 0.37, abs(along.sub(front))));
+      const hit = mix(rec.uHitColor, vec3(1, 0.93, 0.82), band.mul(0.56));
+      const amount = band.mul(0.58).add(0.21).mul(rec.uHit);
       material.colorNode = select(
         bloomPassFlag.greaterThan(0.5),
         vec4(fx.a, 0.0, 0.0, 1.0),       // 偏移 pass：偏移量进 R 通道
-        vec4(fx.rgb, base.a));
+        vec4(mix(lit, hit, amount), base.a));
       material.needsUpdate = true;
     },
   };

@@ -13,7 +13,7 @@
 // （类型序列）不变不重建网格，hover 只重涂色。
 
 import * as THREE from 'three';
-import { pinGpuResource } from '../gpuResources.js';
+import { GpuResourceScope } from '../gpuResources.js';
 
 const BEAD_W = 1.7;        // 方片宽（世界单位）
 const BEAD_H = 2.3;        // 方片高（宽高比 ≈ 卡牌 26:35.1 的轮廓回声）
@@ -64,12 +64,6 @@ function roundedRectShape(w, h, r) {
   return s;
 }
 
-const BEAD_GEO = new THREE.ShapeGeometry(roundedRectShape(BEAD_W, BEAD_H, BEAD_R));
-const TICK_GEO = new THREE.PlaneGeometry(TICK_W, TICK_H);
-// 模块级共享几何：跨舞台复用，拆台清扫不许销毁
-pinGpuResource(BEAD_GEO, 'capacityBeads:bead');
-pinGpuResource(TICK_GEO, 'capacityBeads:tick');
-
 const setColor = (mat, hex, hdr = false) => {
   if (!hdr) { mat.color.setHex(hex); return; }
   const c = new THREE.Color(hex).multiplyScalar(HDR_K);
@@ -80,6 +74,10 @@ const HDR_K = 5;
 export class CapacityBeadsObject extends THREE.Group {
   constructor() {
     super();
+    // Three 的几何销毁监听会保留首次绘制的 RenderObject 和场景。只在这组珠子内共享。
+    this._gpu = new GpuResourceScope('capacityBeads');
+    this._bead = this._gpu.own(new THREE.ShapeGeometry(roundedRectShape(BEAD_W, BEAD_H, BEAD_R)));
+    this._tick = this._gpu.own(new THREE.PlaneGeometry(TICK_W, TICK_H));
     this._items = [];      // { mesh, type, card }（card = 手牌卡 uniqueID，填充行无主）
     this._struct = null;   // 类型序列签名（网格/摆位是否重建的判据）
     this._hover = null;    // hover 中的手牌卡 uniqueID
@@ -116,13 +114,13 @@ export class CapacityBeadsObject extends THREE.Group {
   _rebuild(slots) {
     for (const it of this._items) {
       this.remove(it.mesh);
-      it.mesh.material.dispose();
+      this._gpu.release(it.mesh.material);
     }
     this._items = slots.map(s => {
       const isTick = s?.type === 'mini';
       const mesh = new THREE.Mesh(
-        isTick ? TICK_GEO : BEAD_GEO,
-        new THREE.MeshBasicMaterial({ color: COLORS.empty, transparent: true, opacity: 0.95 }),
+        isTick ? this._tick : this._bead,
+        this._gpu.own(new THREE.MeshBasicMaterial({ color: COLORS.empty, transparent: true, opacity: 0.95 })),
       );
       this.add(mesh);
       return { mesh, type: s?.type ?? 'empty', card: s?.card ?? null, doom: !!s?.doom };
@@ -168,10 +166,8 @@ export class CapacityBeadsObject extends THREE.Group {
   }
 
   dispose() {
-    for (const it of this._items) {
-      this.remove(it.mesh);
-      it.mesh.material.dispose();
-    }
+    for (const it of this._items) this.remove(it.mesh);
+    this._gpu.dispose();
     this._items = [];
     this._struct = null;
     this._hover = null;

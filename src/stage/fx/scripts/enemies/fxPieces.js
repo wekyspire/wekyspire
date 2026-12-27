@@ -4,6 +4,7 @@
 // smoothstep 正向、差值平方一律 x.mul(x) 不写 pow（WGSL 负底 pow 未定义）、
 // 中间量禁二次引用、加色混合 alpha 恒 1、核心推过 bloom 阈。
 // 「跳变感」技巧：uTime 不做连续累计，由编排每拍离散重掷（电弧换折点读「电在跳」）。
+import { releaseGpuResource } from '../../../gpuResources.js';
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
@@ -773,10 +774,10 @@ export async function throatPuff(ctx, deps, {
       });
     }
   });
-  lampPulse(ctx, deps, {
+  ctx.spawn(c => lampPulse(c, deps, {
     name: 'light:fx0', at: { x: at.x, y: at.y, z: (at.z ?? 0) + 1.5 }, color,
     peak: Math.min(300, lampIntensity), attackMs: Math.round(ms * 0.35), decayMs: Math.round(ms * 0.5),
-  });
+  }));
   const st = { t: 0 };
   await ctx.tweenRaw(st, { t: 1 }, {
     durationMs: ms, ease: 'linear',   // 进度即时间（破圈/绷紧窗口按真实时刻落位）
@@ -926,10 +927,10 @@ export function weightSwirl(ctx, deps, {
       z: at.z ?? 0, vx: -side * 2.2, vy: 0.5,
     });
   }
-  lampPulse(ctx, deps, {
+  ctx.spawn(c => lampPulse(c, deps, {
     name: 'light:fx0', at: { x: at.x, y: at.y + h * 0.45, z: (at.z ?? 0) + 1.5 }, color,
     peak: Math.min(320, lampIntensity), attackMs: 160, decayMs: 480,
-  });
+  }));
   const st = { t: 0 };
   let last = performance.now();
   return ctx.tweenRaw(st, { t: 1 }, {
@@ -987,10 +988,10 @@ export function dustLanding(ctx, deps, {
     }
   });
   if (lampIntensity > 0) {
-    lampPulse(ctx, deps, {
+    ctx.spawn(c => lampPulse(c, deps, {
       name: 'light:fx1', at: { x: at.x, y: y + 1, z: z + 1 }, color: [0.85, 0.75, 0.6],
       peak: lampIntensity, attackMs: 60, decayMs: 240,
-    });
+    }));
   }
   return job.promise;
 }
@@ -1541,7 +1542,7 @@ export function playEdgeSurge(unit, colorHex = 0xd8a860, { durMs = 560 } = {}) {
     if (p >= 1 || unit._dead) {
       untick();
       mesh.parent?.remove(mesh);
-      mat.dispose();
+      releaseGpuResource(mat);
     }
   });
   return true;
@@ -1594,7 +1595,7 @@ export function pulseEdgeSurge(unit, colorHex = 0xe0705a, { ms = 520 } = {}) {
     if (p >= 1 || unit._dead) {
       untick();
       mesh.parent?.remove(mesh);
-      mat.dispose();
+      releaseGpuResource(mat);
     }
   });
   return true;

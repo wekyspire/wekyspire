@@ -14,6 +14,7 @@
 //     并让机体抖动幅度随档位提升。
 // 纯 Stage 层：不读 Core、不读 Bridge；输入只有「拉杆时给定的结果」（调用方从 Core 拿）。
 
+import { releaseGpuResource } from '../../gpuResources.js';
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import { Fn, uniform, uv, vec2, vec3, oneMinus, smoothstep, mix, sin } from 'three/tsl';
@@ -577,7 +578,7 @@ export function createSlotMachineRig({ object, parts, seed = 'slot' }) {
     if (st.choiceGlow < 0.005) {
       if (frameGlowMat) {
         cellFrame.material = frameBaseMat;
-        frameGlowMat.dispose();
+        releaseGpuResource(frameGlowMat);
         frameGlowMat = null;
         frameBaseMat = null;
       }

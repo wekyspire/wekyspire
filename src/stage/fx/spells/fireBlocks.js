@@ -37,14 +37,11 @@ export async function burnSeed(ctx, deps, {
   quad.position.set(dest.x, dest.y, (dest.z ?? 0) + 1);
   deps.scene.add(quad);
   ctx.onKill(release);
-  const st = { t: 0 };
-  ctx.spawn(async (c) => {
-    await c.tweenRaw(st, { t: 1 }, {
-      durationMs: 240, ease: 'power1.out',
-      onUpdate: () => { uProg.value = st.t; },
-      onComplete: release,
-    });
+  // 弹道已经回执。等落点的小火环画完再让这发子剧本清场，避免首帧就被 onKill 摘掉。
+  await ctx.tweenRaw({ t: 0 }, { t: 1 }, {
+    durationMs: 240, ease: 'power1.out', onUpdate: t => { uProg.value = t; },
   });
+  release();
 }
 
 /**

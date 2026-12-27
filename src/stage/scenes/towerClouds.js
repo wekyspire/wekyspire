@@ -5,13 +5,13 @@
 //   ② 云 raymarch：1/4 分辨率 → rtCloud，**逐像素读场景深度线性化，march 到几何面
 //     终止**（几何在板前=全遮、几何在板内=transmittance 累积到面前）+ 小域可分离 blur；
 //   ③ transmittance 合成：col = cloudInscatter + scene * T → 屏幕。
-// 接入 = StageManager 的 composeScene 钩子（MapStage 委托 composeFrame，BattleStage
-// 体积光同范式）；云体 = Worley base + perlin+worley detail 侵蚀 + 独立随风 offset 场。
+// MapStage 将云层设为 renderView.world，游戏和画廊通过 submitView 提交。
+// 云体 = Worley base + perlin+worley detail 侵蚀 + 独立随风 offset 场。
 // **噪声源 = cloudNoise.js 烘焙的 64³ RGBA8 3D 纹理**（WGSL 程序噪声循环慢，
 // 实时求值时 1080p march 占帧耗 82%、4K 跌破 60fps；全部噪声走纹理采样后单步约
 // 10 次采样，观感统计等价，公式未动）。
 // 云板按 y 求交，相机在云下/云内/云上三种相对位置同一路径（TOWER.md 四阶段）。
-// node/headless 可安全构造（RT/材质创建不触 GL；管线只在浏览器 composeFrame 里跑）。
+// Node 下可安全构造，真正的 GPU 提交由 RenderFrame 负责。
 //
 // 实现要点（范式见 fx/unitBodyFx.js 头注六条；结构参照 scenes/volumetricMoon.js）：
 //   · 满屏 pass 用 passes.js 的 makeFullScreenPass（PlaneGeometry(2,2)+
@@ -22,20 +22,20 @@
 //     Break（步数用尽 / 走出板 / 透射率趋零）；
 //   · blur 自译而非复用 passes.js 的 tslBlur——后者只糊 rgb 且 alpha 写 1，会毁掉
 //     march 输出的透射率 alpha（composite 的 1-cl.a 依赖它）；本件 rgba 全通道同核；
-//   · **composite 直出线性 HDR**：tone map + sRGB 统一由渲染器帧末输出 blit 施加
+//   · **composite 直出线性 HDR**：tone map + sRGB 统一由渲染器输出 blit 施加
 //     （flavor A，passes.js 头注「输出变换铁律」）——本件不碰 renderer.toneMapping；
 //   · uniforms 全部 TSL uniform() 节点（towerWilderness/
 //     cloudGallery 的 syncParams 与 knob 直推 uniforms.uXxx.value——含 Vector2/Color
-//     的 set/setHex/copy 与 uFogColor 换共享 Color 实例）；纹理输入 =
-//     TextureNode，composeFrame 每帧换 .value（场景深度 / blur 源 / composite 双源）；
-//     blackTex 兜底初始化防首帧 null。
+//     的 set/setHex/copy 与 uFogColor 换共享 Color 实例）。只有模糊两拍要切换取样源。
 import * as THREE from 'three';
+import { createRenderTargets } from '../pipeline/targets.js';
+import { GpuResourceScope } from '../gpuResources.js';
 import {
   Fn, If, Loop, Break, uniform, texture, texture3D, uv, screenCoordinate, select,
   vec2, vec3, vec4, float, bool, mix, clamp, abs, max, min, pow,
   exp, fract, sin, dot, length, smoothstep, oneMinus,
 } from 'three/tsl';
-import { makeFullScreenPass, renderFullScreenPass, disposeFullScreenPass, passUV } from '../post/passes.js';
+import { makeFullScreenPass, disposeFullScreenPass, passUV } from '../post/passes.js';
 import {
   CLOUD_NOISE_CELLS, CLOUD_NOISE_SIZE, getCloudNoiseTexture, getCloudNoiseTextureAsync,
 } from './cloudNoise.js';
@@ -303,7 +303,7 @@ const tcBlur = Fn(([tSrc, uTexel, uDir]) => {
 // 雪云合成（管线末段）：transmittance composite。
 // mesh pass 已渲进 rtScene（linear + 深度）；云 march 输出预乘色 acc 与透射率
 // alpha=1-T——本 pass 把二者合成：col = cloudInscatter + scene * T。
-// **直出线性 HDR**——tone map + sRGB 由渲染器帧末输出 blit 统一施加（flavor A，
+// **直出线性 HDR**——tone map + sRGB 由渲染器输出 blit 统一施加（flavor A，
 // passes.js 头注「输出变换铁律」；本件不碰 renderer.toneMapping）。
 const tcComposite = Fn(([tScene, tCloud]) => {
   // 两个输入都是本链 RT（rtScene 后端直渲 / rtCloud 自渲）→ 同走 passUV（铁律⑦）
@@ -356,21 +356,23 @@ export function buildTowerClouds({
     uniforms.uUnderShade.value = params.underShade;
   }
 
-  // 首帧兜底纹理（各纹理节点先指它，composeFrame 每帧换 .value 接真实 RT）
-  const blackTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
-  blackTex.needsUpdate = true;
+  // 固定三张目标的身份，真正分配在首次绘制。只在尺寸变化时通知后端重建附件。
+  const gpu = new GpuResourceScope('towerClouds');
+  const targets = createRenderTargets('tower', gpu);
+  const rtScene = targets.add('color', { depth: 'sampled' });
+  const rtCloud = targets.add('cloud', { scale: RT_SCALE, min: 2 });
+  const rtBlur = targets.add('blur', { scale: RT_SCALE, min: 2 });
 
-  // 纹理输入（TextureNode：.value 换纹理 = RT ping-pong 的标准姿势）
-  const tSceneDepth = texture(blackTex);  // mesh pass 深度（全分辨率）
-  const tBlurSrc = texture(blackTex);     // blur 输入（Cloud/Blur 两拍轮换）
-  const tCompScene = texture(blackTex);   // composite：场景色
-  const tCompCloud = texture(blackTex);   // composite：云 march 结果
+  const tSceneDepth = texture(rtScene.depthTexture);
+  const tBlurSrc = texture(rtCloud.texture);
+  const tCompScene = texture(rtScene.texture);
+  const tCompCloud = texture(rtCloud.texture);
   // 烘焙云噪声（cloudNoise.js）：先建空 3D 纹理（全 0 = 暂时无云），烘焙完成
   // 就地填数 + needsUpdate 重传（同实例换内容，链不重编）；烘焙在启动期完成，
   // 实践中无云窗口不可见。
   let disposed = false;
-  const noiseTex = new THREE.Data3DTexture(
-    new Uint8Array(CLOUD_NOISE_SIZE ** 3 * 4), CLOUD_NOISE_SIZE, CLOUD_NOISE_SIZE, CLOUD_NOISE_SIZE);
+  const noiseTex = gpu.own(new THREE.Data3DTexture(
+    new Uint8Array(CLOUD_NOISE_SIZE ** 3 * 4), CLOUD_NOISE_SIZE, CLOUD_NOISE_SIZE, CLOUD_NOISE_SIZE));
   noiseTex.minFilter = THREE.LinearFilter;
   noiseTex.magFilter = THREE.LinearFilter;
   noiseTex.wrapS = noiseTex.wrapT = noiseTex.wrapR = THREE.RepeatWrapping;
@@ -384,7 +386,7 @@ export function buildTowerClouds({
       noiseTex.needsUpdate = true;
     });
   }
-  const uTexel = uniform(new THREE.Vector2()); // 1/云 RT 尺寸
+  const uTexel = uniform(new THREE.Vector2(0.5, 0.5)); // 1/云 RT 尺寸
   const uDir = uniform(new THREE.Vector2(1, 0)); // blur 方向 (1,0)/(0,1)
 
   // ---- uniforms（TSL uniform 节点，运行期直推 .value）----
@@ -417,7 +419,7 @@ export function buildTowerClouds({
     uWarpAmt: uniform(params.warpAmt),       // offset 场域扭曲幅度（世界单位）
     uWarpFreq: uniform(params.warpFreq),     // offset 场频率
     uInnerStepScale: uniform(params.innerStep), // 云内步长收紧倍率（近场细节更密）
-    // 场景深度（composeFrame 每帧接 rtScene 深度纹理与相机参数）
+    // 场景深度（rtScene 深度纹理与每帧更新的相机参数）
     uSceneDepth: tSceneDepth,
     uNoise: noiseTex,                      // 烘焙云噪声 3D 纹理（cloudNoise.js，裸纹理——texture3D() 只认实例）
     uCamNear: uniform(0.1),
@@ -445,56 +447,19 @@ export function buildTowerClouds({
   const blurScene = makeFullScreenPass(tcBlur(tBlurSrc, uTexel, uDir), { keepAlpha: true });
   const compScene = makeFullScreenPass(tcComposite(tCompScene, tCompCloud));
 
-  // ---- RT（懒建：首次浏览器渲染才知道 drawing buffer 尺寸）----
-  let rtScene = null; // mesh pass：linear 色 + 深度纹理（全分辨率）
-  let rtCloud = null; // march 结果 →（blur V 后）合成源（1/4 分辨率）
-  let rtBlur = null;  // blur H 中转
-  let rtW = 0;
-  let rtH = 0;
-  const _size = new THREE.Vector2();
   const _corner = new THREE.Vector3();
   const _camWorldInv = new THREE.Matrix4();
   const _fwd = new THREE.Vector3();
   const _UP = new THREE.Vector3(0, 1, 0);
 
-  function ensureRTs(renderer) {
-    renderer.getDrawingBufferSize(_size);
-    const w = Math.max(2, Math.round(_size.x * RT_SCALE));
-    const h = Math.max(2, Math.round(_size.y * RT_SCALE));
-    if (rtScene && w === rtW && h === rtH) return;
-    rtScene?.depthTexture?.dispose?.(); // RT.dispose 不连带深度纹理（volumetricMoon 同口径）
-    rtScene?.dispose();
-    rtCloud?.dispose();
-    rtBlur?.dispose();
-    rtW = w; rtH = h;
-    const depth = new THREE.DepthTexture(_size.x, _size.y); // 全分辨率深度
-    rtScene = new THREE.WebGLRenderTarget(_size.x, _size.y, {
-      type: THREE.HalfFloatType,       // linear HDR：整帧末段统一 tone map
-      depthTexture: depth,
-      depthBuffer: true,
-      minFilter: THREE.LinearFilter,
-      magFilter: THREE.LinearFilter,
-    });
-    const opts = {
-      type: THREE.HalfFloatType,       // 线性 HDR：银边高光不被 8bit 裁掉
-      depthBuffer: false,
-      minFilter: THREE.LinearFilter,   // 合成时双线性上采样（1/4 → 全屏的一半平滑）
-      magFilter: THREE.LinearFilter,
-      wrapS: THREE.ClampToEdgeWrapping,
-      wrapT: THREE.ClampToEdgeWrapping,
-    };
-    rtCloud = new THREE.WebGLRenderTarget(w, h, opts);
-    rtBlur = new THREE.WebGLRenderTarget(w, h, opts);
-    uTexel.value.set(1 / w, 1 / h);
+  function resize(width, height) {
+    targets.resize(width, height);
+    uTexel.value.set(1 / rtCloud.width, 1 / rtCloud.height);
   }
 
-  /** 三段管线（StageManager composeScene 钩子 / gallery 主循环调用）。 */
-  function composeFrame({ renderer, scene, camera, lantern = null }) {
-    ensureRTs(renderer);
-    if (!rtScene) return;
-    // ① mesh pass：场景 → rtScene（linear + 深度）
-    renderer.setRenderTarget(rtScene);
-    renderer.render(scene, camera);
+  function render(frame, scene, camera, lantern = null) {
+    // ① 场景色 + 深度
+    frame.draw('tower.color', rtScene, scene, camera);
     // ② 云 march：当前帧相机四角射线 + 场景深度 → rtCloud（1/4）
     camera.updateMatrixWorld();
     _camWorldInv.copy(camera.matrixWorld).invert();
@@ -502,7 +467,6 @@ export function buildTowerClouds({
     uniforms.uCamNear.value = camera.near;
     uniforms.uCamFar.value = camera.far;
     uniforms.uCamWorldInv.value.copy(_camWorldInv);
-    uniforms.uSceneDepth.value = rtScene.depthTexture;
     CORNER_NDC.forEach(([x, y], i) => {
       _corner.set(x, y, 0.5).unproject(camera).sub(camera.position).normalize();
       uniforms[['uRayA', 'uRayB', 'uRayC', 'uRayD'][i]].value.copy(_corner);
@@ -524,23 +488,17 @@ export function buildTowerClouds({
         .addScaledVector(_UP, 2);
       uniforms.uLanternIntensity.value = params.lanternIntensity * insideL;
     }
-    renderer.setRenderTarget(rtCloud);
-    renderFullScreenPass(renderer, marchScene);
+    frame.fullscreen('tower.march', rtCloud, marchScene, { reads: [rtScene] });
     // blur H：Cloud→Blur；blur V：Blur→Cloud（可分离两拍，半径 1.5 纹素 = 全屏 ~6px）
     tBlurSrc.value = rtCloud.texture;
     uDir.value.set(1, 0);
-    renderer.setRenderTarget(rtBlur);
-    renderFullScreenPass(renderer, blurScene);
+    frame.fullscreen('tower.blurX', rtBlur, blurScene, { reads: [rtCloud] });
     tBlurSrc.value = rtBlur.texture;
     uDir.value.set(0, 1);
-    renderer.setRenderTarget(rtCloud);
-    renderFullScreenPass(renderer, blurScene);
-    // ③ transmittance 合成 → 屏幕（直出线性 HDR；tone+sRGB 由渲染器帧末输出 blit
+    frame.fullscreen('tower.blurY', rtCloud, blurScene, { reads: [rtBlur] });
+    // ③ transmittance 合成 → 屏幕（直出线性 HDR；tone+sRGB 由渲染器输出 blit
     // 统一施加——flavor A，本件不碰 renderer.toneMapping）
-    tCompScene.value = rtScene.texture;
-    tCompCloud.value = rtCloud.texture;
-    renderer.setRenderTarget(null);
-    renderFullScreenPass(renderer, compScene);
+    frame.fullscreen('tower.composite', null, compScene, { reads: [rtScene, rtCloud] });
   }
 
   return {
@@ -560,18 +518,14 @@ export function buildTowerClouds({
     },
     /** 云层光源方向（世界）。 */
     setSunDir(v) { uniforms.uSunDir.value.copy(v).normalize(); },
-    /** 三段渲染管线（MapStage.composeScene / cloudGallery 主循环委托）。 */
-    composeFrame,
+    render, resize, describe: targets.describe,
     syncParams,
     /** 调试探针口：RT 现场只读暴露（gallery/排障用；别在渲染逻辑里消费）。 */
     debugRts: () => ({ rtScene, rtCloud, rtBlur, marchScene, blurScene, compScene }),
     dispose() {
-      rtScene?.depthTexture?.dispose?.();
-      rtScene?.dispose(); rtCloud?.dispose(); rtBlur?.dispose();
-      rtScene = rtCloud = rtBlur = null;
+      if (disposed) return;
       disposed = true;
-      noiseTex.dispose();
-      blackTex.dispose();
+      gpu.dispose();
       disposeFullScreenPass(marchScene);
       disposeFullScreenPass(blurScene);
       disposeFullScreenPass(compScene);

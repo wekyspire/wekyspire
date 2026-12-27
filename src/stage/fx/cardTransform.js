@@ -12,6 +12,7 @@
 // 范式与 fx/unitBodyFx.js 同源——uniform = TSL uniform() 节点（tween onUpdate 推 `.value`）；
 // 着色链 = TSL Fn 组合（本式纯算式无控制流，不必进 If）；双纹理采样 texture(map, uv())；
 // 材质 = MeshBasicNodeMaterial，colorNode 全量接管输出（vec4 的 a 通道即片元透明度）。
+import { releaseGpuResource } from '../gpuResources.js';
 import * as THREE from 'three';
 import gsap from 'gsap';
 import {
@@ -90,13 +91,13 @@ function charReveal(view, cardData, { bakeFace, onDone }) {
   const cleanup = (applyFace) => {
     tween?.kill();
     view.remove(overlay);
-    geo.dispose();
-    mat.dispose();
+    releaseGpuResource(geo);
+    releaseGpuResource(mat);
     if (view._transformCancel === cancel) view._transformCancel = null;
     if (applyFace) {
       view.applyBakedFace(cardData, bakedNew); // 落幕换脸：纹理所有权移交牌面
     } else {
-      bakedNew.texture.dispose(); // 中止：预烘焙纹理无人接盘，就地销
+      releaseGpuResource(bakedNew.texture); // 中止：预烘焙纹理无人接盘，就地销
     }
   };
   const cancel = () => cleanup(false);

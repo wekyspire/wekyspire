@@ -3,7 +3,8 @@
 
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
-import { CAMERA_AZIMUTH } from '../StageManager.js';
+import { CAMERA_AZIMUTH } from '../baseCamera.js';
+import { createRng } from './kit/scatter.js';
 import {
   Fn, uniform, varying, uv, positionLocal, cameraPosition, cameraViewMatrix,
   modelWorldMatrix, instancedBufferAttribute, select, cross,
@@ -19,13 +20,13 @@ import { GpuResourceScope } from '../gpuResources.js';
 
 // 布景色来自雪夜、紫灰的雷雨、雾中的青灰石壁和上空冷蓝的云海。
 // 云层亮面、远景、雾和照向墙面的冷光分别调色，避免一层雾抹成单色。
-export const SKY_TOP = 0x1e2a43;
-export const SKY_BOTTOM = 0x647488;
-const FOG_DENSITY = 0.012;
+export const SKY_TOP = 0x4a4d54;
+export const SKY_BOTTOM = 0x595e64;
+const FOG_DENSITY = 0.015;
 const GROUND_BASE_Y = -58;
 const STORM_WIND = { x: 9.5, z: 3.7 };
 const PALETTES = [
-  [SKY_TOP, SKY_BOTTOM, 0xb2c2da, 0x65758b, 0x25293e, 0xc5d6ef],
+  [SKY_TOP, SKY_BOTTOM, 0x959a9e, 0x646d77, 0x343944, 0xc3c7ce],
   [0x1d2136, 0x423953, 0xada8cc, 0x504c66, 0x201d35, 0xd9d4ef],
   [0x273843, 0x566970, 0xc1ced0, 0x6b858b, 0x263a45, 0xdaede3],
   [0x131b33, 0x344269, 0x94abdb, 0x5b74a0, 0x17203a, 0xb5d0fc],
@@ -114,11 +115,8 @@ function buildSnowfall({ count = 6200 } = {}) {
   const VOL_MAX = new THREE.Vector3(75, 40, 20);
   const span = VOL_MAX.clone().sub(VOL_MIN);
   const seeds = new Float32Array(count * 3); // 实例属性：三路独立随机流
-  for (let i = 0; i < count; i++) {
-    seeds[i * 3] = Math.random() * 1000;
-    seeds[i * 3 + 1] = Math.random() * 1000;
-    seeds[i * 3 + 2] = Math.random() * 1000;
-  }
+  const seed = createRng('tower:snowfall');
+  for (let i = 0; i < seeds.length; i++) seeds[i] = seed() * 1000;
   const quad = new THREE.PlaneGeometry(1, 1); // 单位四边形（x,y ∈ [-0.5,0.5]）
   const geometry = new THREE.InstancedBufferGeometry();
   geometry.index = quad.index;
@@ -252,8 +250,7 @@ export function buildTowerWilderness({ towerX = TOWER_X, towerZ = TOWER_Z } = {}
   if (sky) group.add(sky.group);
 
   // ---- 雪云体积层（towerClouds.js）：mesh pass → 云 march（读场景深度）→ 合成。
-  // 接入 = StageManager 的 composeScene 钩子（本件产出 clouds，MapStage 委托
-  // composeFrame；gallery 主循环直接调同一条管线）。
+  // MapStage 和云层画廊共用这条世界链，层牌和 UI 由 submitView 在其后绘制。
   const clouds = buildTowerClouds({
     sunDir: new THREE.Vector3(-60, 90, -40), // 与 rim 平行光同向（月光透云）
   });
@@ -316,9 +313,9 @@ export function buildTowerWilderness({ towerX = TOWER_X, towerZ = TOWER_Z } = {}
     fog.density = FOG_DENSITY * white + 0.009 * rain + 0.016 * mist + 0.003 * clear;
     u.uFogDensity.value = fog.density;
     u.uStormAmt.value = rain;
-    u.uSize.value = 0.105 * white + 0.029 * rain + 0.068 * mist;
-    u.uFall.value = 1.40 * white + 17.5 * rain + 0.73 * mist;
-    u.uOpacity.value = 0.82 * white + 0.48 * rain + 0.33 * mist;
+    u.uSize.value = 0.097 * white + 0.029 * rain + 0.068 * mist;
+    u.uFall.value = 1.06 * white + 17.5 * rain + 0.73 * mist;
+    u.uOpacity.value = 0.58 * white + 0.48 * rain + 0.33 * mist;
     snow.object.visible = u.uOpacity.value > 0.001;
     field.visible = white > 0.001;
     field.material.opacity = white;
@@ -334,8 +331,8 @@ export function buildTowerWilderness({ towerX = TOWER_X, towerZ = TOWER_Z } = {}
     u.uTravel.value.z += u.uStorm.value.y * dt;
     u.uTime.value += dt;
     track.color.copy(palette[5]).lerp(boltColor, flash * 0.8);
-    track.intensity = 42 + mist * 8 + flash * 41;
-    hemi.intensity = 1.08 + flash * 0.40;
+    track.intensity = 42 - 15 * weather.snow + mist * 8 + flash * 41;
+    hemi.intensity = 1.08 - 0.12 * weather.snow + flash * 0.40;
     clouds.uniforms.uFlash.value.copy(boltColor).multiplyScalar(flash * 0.23);
     clouds.update(dt);
   }

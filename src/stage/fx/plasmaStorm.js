@@ -20,7 +20,7 @@ import {
   smoothstep, oneMinus, abs, length, max, floor, fract,
 } from 'three/tsl';
 import { additiveLight } from '../post/passes.js';
-import { scheduleGpuDestroy } from '../gpuResources.js';
+import { releaseGpuResource } from '../gpuResources.js';
 
 // 电色（烘常量：白热核偏冷蓝 + 深蓝电晕；HDR 由乘算推过 bloom 阈）
 const CORE = vec3(3.0, 3.7, 5.6);
@@ -317,9 +317,9 @@ export function boltGroup(ctx, deps, bolts, {
     released = true;
     for (const mesh of meshes) {
       mesh.parent?.remove(mesh);
-      scheduleGpuDestroy(mesh.geometry);
+      releaseGpuResource(mesh.geometry);
     }
-    m.mat.dispose();
+    releaseGpuResource(m.mat);
   };
   ctx.onKill(release);
   const st = { t: 0 };
@@ -600,9 +600,9 @@ export function makePlasmaStorm(layer, { particles = null } = {}) {
       untick();
       group.parent?.remove(group);
       for (const s of slots) {
-        scheduleGpuDestroy(s.mesh.geometry);
-        for (const bm of s.branches) scheduleGpuDestroy(bm.geometry);
-        s.mat.dispose();
+        releaseGpuResource(s.mesh.geometry);
+        for (const bm of s.branches) releaseGpuResource(bm.geometry);
+        releaseGpuResource(s.mat);
       }
     },
   };
@@ -787,8 +787,8 @@ export function lightningRing(ctx, deps, { at, radius = 60, ms = 620 } = {}) {
     if (released) return;
     released = true;
     quad.parent?.remove(quad);
-    scheduleGpuDestroy(quad.geometry);
-    mat.dispose();
+    releaseGpuResource(quad.geometry);
+    releaseGpuResource(mat);
   };
   ctx.onKill(release);
   const st = { t: 0 };

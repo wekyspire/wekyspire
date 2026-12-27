@@ -14,10 +14,9 @@
 //     当纹理读」的采样点用 passUV。
 //
 // 输出变换铁律（flavor A）：
-//   · **tone mapping + sRGB 的唯一落点 = 渲染器输出 blit**：渲屏幕（renderTarget=null）
-//     的 render() 自动走「内部 HalfFloat FB → 帧末 blit 施加 renderer.toneMapping +
-//     outputColorSpace」；帧内多条渲屏幕的 pass 顺序汇入同一 FB（首 pass autoClear
-//     清底、后续 pass autoClear=false 线性叠加），末次 blit 对全帧统一变换一次；
+//   · 当前配置下，Three r185 每次渲屏幕（renderTarget=null）都从内部 HalfFloat
+//     帧缓冲执行一次输出变换。映射后的值写入画布，不写回线性帧缓冲。
+//     首次绘制清底，层牌、UI 保留颜色继续叠画。最后一次 blit 看到完整线性结果。
 //   · **所有 composer 链终段只出线性 HDR**（bloom 加算完即止）——任何节点内 tone
 //     都会被 blit 再映射一次 = 双重 tone；
 //   · **任何代码不得临时改 renderer.toneMapping/outputColorSpace**：它是全帧共享
@@ -44,7 +43,7 @@ export const passUV = vec2(uv().x, oneMinus(uv().y));
 
 // 全屏 pass 相机：模块级单例（渲染期无状态，所有 pass 共享一台）。
 // 正交 (-1..1) 无旋转：平面四角直落 NDC。
-const FS_CAM = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+export const FULL_SCREEN_CAMERA = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
 /**
  * 建一个全屏 quad pass（返回只有一子的 Scene）。
@@ -66,11 +65,6 @@ export function makeFullScreenPass(colorNode, { keepAlpha = false } = {}) {
   mat.colorNode = colorNode;
   scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat));
   return scene;
-}
-
-/** 渲一个全屏 pass（调用方负责 setRenderTarget）。 */
-export function renderFullScreenPass(renderer, scene) {
-  renderer.render(scene, FS_CAM);
 }
 
 /** 销毁全屏 pass 的几何与材质（RT 由持有方自己销毁）。 */
@@ -109,7 +103,7 @@ export const tslBlur = Fn(([tSrc, uDir]) => {
 
 // ---- 终段合成节点（两链共享）----
 // flavor A（见文件头注「输出变换铁律」）：终段**只出线性 HDR**——tone map 与 sRGB
-// 编码统一由渲染器帧末输出 blit 施加（Khronos PBR Neutral 曲线走 three 内置
+// 编码统一由渲染器输出 blit 施加（Khronos PBR Neutral 曲线走 three 内置
 // NeutralToneMapping）。
 
 // 世界链终段：线性色 + bloom 加算，直出线性 HDR。uGrade = 场景缓变 grade
@@ -138,7 +132,7 @@ export const DEFAULT_TONE_MODE = 'neutral';
 
 /**
  * 设全局色调映射——全帧唯一调参口（flavor A）：写 renderer.toneMapping /
- * toneMappingExposure，帧末输出 blit 对整帧统一施加一次。
+ * toneMappingExposure，各次输出 blit 都使用这组常驻设置。
  * ⚠ 这是常驻设定，不是逐帧开关——任何「渲屏幕前临时改、渲完恢复」的写法都会
  * 污染全帧输出变换（见文件头注铁律）。传 null/undefined 的 mode 视为 noop。
  */

@@ -139,11 +139,11 @@ function chainTipOf(defId) {
 /**
  * @param {object} deps
  *   particles: 组合粒子门面（spawnEmitter）；worldPool: 世界 GPU 池（orbit 环绕件用，可空）；
- *   cast: 命名寻址（light:mood）；composer: 体积月光 composer（setSceneTint，可空）；
+ *   cast: 命名寻址（light:mood），setSceneTint: 推送场景暖调（可空）
  *   units: 单位视图 Map；playerId: () => 玩家 uniqueID；
  *   enemyIds: () => 敌 uniqueID 列表（快照口径）
  */
-export function createChantSceneFx({ particles, worldPool = null, cast, composer, units, playerId, enemyIds }) {
+export function createChantSceneFx({ particles, worldPool = null, cast, setSceneTint, units, playerId, enemyIds }) {
   const active = new Map();        // uniqueID → { defId, themeKey, k, tip }
   const slots = new Map();         // themeKey → { theme, k, target, emitters, ring, orbit }
   let baseCaptured = false;        // 基值快照是否已捕获（首个槽建立时一次，全灭清除）
@@ -233,7 +233,7 @@ export function createChantSceneFx({ particles, worldPool = null, cast, composer
     const mood = cast?.get?.('light:mood') ?? null;
     if (mood && moodBase) { mood.dim = moodBase.dim; mood.fireGain = moodBase.fireGain; }
     for (const s of lightSnaps) s.light.color.setRGB(s.r, s.g, s.b);
-    if (tintActive) { composer?.setSceneTint?.([1, 1, 1]); tintActive = false; }
+    if (tintActive) { setSceneTint?.([1, 1, 1]); tintActive = false; }
     moodBase = null;
     lightSnaps = [];
     baseCaptured = false;
@@ -344,10 +344,10 @@ export function createChantSceneFx({ particles, worldPool = null, cast, composer
       tintWrote = true;
     }
     if (tintWrote) {
-      composer?.setSceneTint?.([scratch.r, scratch.g, scratch.b]);
+      setSceneTint?.([scratch.r, scratch.g, scratch.b]);
       tintActive = true;
     } else if (tintActive) {
-      composer?.setSceneTint?.([1, 1, 1]);
+      setSceneTint?.([1, 1, 1]);
       tintActive = false;
     }
     // 冷结构灯染色 = 自快照色逐槽插值（无染灯槽 = 写回快照色，天然归基）

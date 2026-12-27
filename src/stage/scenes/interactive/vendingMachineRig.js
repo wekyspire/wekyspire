@@ -15,7 +15,7 @@ import { P, shade } from '../kit/index.js';
 import { bakeBoldText } from '../../objects/textBakers.js';
 import { goodsArtTexture } from '../../art/goodsArt.js';
 import { UI_FONT } from '../../richtext/uiFont.js';
-import { scheduleGpuDestroy } from '../../gpuResources.js';
+import { releaseGpuResource, replaceGpuResource } from '../../gpuResources.js';
 
 // 货品种类 → 无美术时的占位色/字（与 shop.js 的 kind 口径一致：potion/apple/relic/pack）
 const KIND_TINT = {
@@ -165,8 +165,7 @@ export function createVendingMachineRig({
   function bakeDisplay(text) {
     if (!display) return;
     const out = bakeBoldText(text || '', { fontPx: 26, tint: '#f4f8ff', stroke: 'rgba(6,10,16,0.85)' });
-    display.material.map?.dispose?.();
-    display.material.map = out.texture;
+    replaceGpuResource(display.material, 'map', out.texture);
     display.material.needsUpdate = true;
   }
   /** 显示条文本（宿主给，如"余额 30"）。 */
@@ -192,7 +191,7 @@ export function createVendingMachineRig({
     slotDef.anchor.add(root);
     tile = {
       slot: slotPos, index: -1, root, mesh, mat, anchor: slotDef.anchor,
-      item: null, texKey: '', texture: null, baseY: root.position.y,
+      item: null, texKey: '', baseY: root.position.y,
     };
     goods.set(slotPos, tile);
     return tile;
@@ -209,10 +208,7 @@ export function createVendingMachineRig({
     if (key === tile.texKey) return;
     const baked = bakeCard(it, artTex);
     tile.texKey = key;
-    tile.mat.map?.dispose?.();
-    tile.texture?.dispose?.();
-    tile.texture = baked.texture;
-    tile.mat.map = baked.texture;
+    replaceGpuResource(tile.mat, 'map', baked.texture);
     tile.mat.needsUpdate = true;
   }
 
@@ -223,10 +219,9 @@ export function createVendingMachineRig({
 
   function disposeTile(tile) {
     tile.root.removeFromParent();
-    scheduleGpuDestroy(tile.mesh.geometry);
-    tile.mat.map?.dispose?.();
-    tile.texture?.dispose?.();
-    tile.mat.dispose();
+    releaseGpuResource(tile.mesh.geometry);
+    releaseGpuResource(tile.mat.map);
+    releaseGpuResource(tile.mat);
     goods.delete(tile.slot);
   }
 

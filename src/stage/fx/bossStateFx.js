@@ -6,6 +6,7 @@
 //     ——director 只读投影、推 overlay/setLevel 目标值，收敛由件内部 tick 缓动完成；
 //   挂点② units.js _damageHit：目标侧受击补充（boss 被打的主题反馈——装甲涟漪/
 //     电弧噼啪/岩屑），registerBossHurtFx 注册，_fxRunScript fire-and-forget。
+import { releaseGpuResource } from '../gpuResources.js';
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
@@ -91,7 +92,7 @@ export function makeShellPiece(layer, o) {
     dispose() {
       untick();
       group.parent?.remove(group);
-      mat.dispose();
+      releaseGpuResource(mat);
     },
   };
   const untick = unit.addTick((dt) => {

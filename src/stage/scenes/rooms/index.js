@@ -11,7 +11,7 @@ import { isBossFloor } from '../../../core/run/runFlow.js';
 /**
  * @param recipeId 配方 id（presets.js 的 RECIPES 键，未知 id 抛错）
  * @param seed 房间种子（run 种子 + 层号派生；同种子恒定同布局）
- * @param roomOverride Boss 房间覆写（敌人 def roomOverride，深合并进配方；见 presets.js）
+ * @param roomOverride 战斗现场的旅途种子、楼层、阵容与首领专属配方
  * @returns 场景定义 { id, build3D, battleLine, slots, anchors }
  */
 export function getRoomScene(recipeId, seed, roomOverride = null) {
@@ -30,7 +30,7 @@ export function getRoomScene(recipeId, seed, roomOverride = null) {
 /**
  * 楼层 → 场景 id：首章首领保留专属场地与焚化机制。其余首领在本章建筑中迎战，
  * 房间里的演出跟实际层号走，同样适用于营地与商店。
- * 阶段流按**章**取（towerLayout.chapterOf）：章 1 杂乱要塞 → pcg:fortress，
+ * 阶段流按**章**取（towerLayout.chapterOf）：章 1 要塞展厅 → pcg:fortress，
  * 章 2 宫殿 → pcg:palace，章 3 过往遗迹 → pcg:ruins，章 4 大图书馆 → pcg:library。
  * 隔层配方 mezzanine 不在楼层表里，不进本映射——SDK 直接 getRoomScene('mezzanine', seed)。
  * @param floor 1..totalFloors

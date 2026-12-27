@@ -43,10 +43,9 @@ import { TopResourceBarObject } from '../objects/TopResourceBarObject.js';
 import { TargetingArrowObject } from '../objects/TargetingArrowObject.js';
 import { ScreenShake, DamageVignette, lowHpVignetteLevel } from '../objects/screenImpactFX.js';
 import { createBurstFacade } from '../fx/gpu/burstFx.js';
-import { createParticlePool } from '../fx/gpu/particlePool.js';
 import { createBurnLink } from '../fx/gpu/burnSparks.js';
 import { createResourceDrainFx } from '../fx/gpu/resourceDrainFx.js';
-import { disposeObject3DResources, scheduleGpuDestroy } from '../gpuResources.js';
+import { disposeObject3DResources, releaseGpuResource } from '../gpuResources.js';
 import { LayoutEngine, HAND_FAN_MECHANICS } from '../layout/LayoutEngine.js';
 import { WORLD_HEIGHT, UI_CAMERA_LOOK_AT_Y } from '../StageManager.js';
 import { bakeBoldText } from '../objects/textBakers.js';
@@ -63,14 +62,13 @@ import { makeCardFaceBaker } from '../richtext/cardFaceDefaults.js';
 import { sharedCardArtCache } from '../art/cardArtCache.js';
 import { sharedUnitArtCache, playerSwordVariant, PLAYER_SWORD_TIERS } from '../art/unitArt.js';
 import { getScene } from '../scenes/index.js';
-import { createVolumetricMoonlight } from '../scenes/volumetricMoon.js';
-import { createDeferredShading } from '../post/deferredShading.js';
 import { runScript } from '../fx/script.js';
 import { createBattleSigns } from '../fx/battleSigns.js';
 import { createChantSceneFx } from '../fx/chantSceneFx.js';
 import { Cast } from '../fx/cast.js';
 import { createProjectileTracker } from '../fx/spells/projectileTrack.js';
 import { cardReactMode } from '../fx/cardBodyFx.js';
+import { hasArrival, playArrival } from '../fx/scripts/bosses/arrival.js';
 import { getScript } from '../fx/scripts/index.js';
 import { createNotifyHub } from '../fx/notify.js';
 import { warmCharBurn } from '../fx/charBurn.js';
@@ -149,29 +147,16 @@ export class BattleStage {
     this.scene.fog = fogDef
       ? new THREE.Fog(fogDef.color, fogDef.near, fogDef.far)
       : new THREE.Fog(0x060a14, 165, 310);
-    // 体积月光 composer（ray marching，场景带投影月光时接管世界 pass）
-    const renderer = stageManager._renderer;
-    if (this._scene3D.moonlight) {
-      // 混合 deferred 实验路径（?deferred=1）：pass 1 由 deferredShading 接管
-      this._deferred = new URLSearchParams(location.search).get('deferred') === '1'
-        ? createDeferredShading({
-          scene: this.scene, roomGroup: this._scene3D.group, moonlight: this._scene3D.moonlight,
-        }) : null;
-      this._composer = createVolumetricMoonlight({
-        light: this._scene3D.moonlight,
-        march: stageManager.getRenderQuality(),
-        scenePass: this._deferred,
-      });
-      this.composeScene = ({ scene, camera }) => this._composer.render(renderer, scene, camera);
-      this.composeResize = (w, h) => this._composer.resize(w, h);
-      this.composeResize(stageManager.viewSize.width, stageManager.viewSize.height);
-    }
+    this.renderView = stageManager.createRoomView(this.scene, this._scene3D, {
+      deferred: new URLSearchParams(location.search).get('deferred') === '1',
+    });
     // 烧毁覆写的着色器在**入场黑幕期**编好（Boss 房才有转段焚化）：延到用的那一拍
     // 现场重编译会在转段爆发那一帧冻住主线程（约 715ms，演出中段「跃变」的元凶）。
     if (this._sceneDef.id === 'pcg:boss') {
-      warmCharBurn({ renderer, scene: this.scene, camera: stageManager.camera });
+      warmCharBurn(this._scene3D.materialForFamily);
     }
     this._tintScratch = new THREE.Color();
+    this._viewDirection = new THREE.Vector3();
 
     // ====== 装配：布局与动画底座（LayoutEngine / StageAnimator / HandSprings / Picker） ======
     this.layout = new LayoutEngine();
@@ -241,10 +226,13 @@ export class BattleStage {
     // ====== 装配：粒子与全屏演出（GPU 池 v2 + 飘字组件 / 震荡 / 渐晕 / fx 剧本池 / aura / cast / notify） ======
     // GPU 粒子池 v2（PARTICLE_SYSTEM_V2）：世界空间实例（燃烧火星等常驻联动，经
     // createBurnLink 接 aura recipes 的 gpuEmit）+ UI 空间实例（资源消耗汇聚特效）。
-    this.particles2World = createParticlePool(stageManager._renderer, { space: 'world', name: 'particles2World' });
+    this.particles2World = stageManager.createParticlePool({
+      space: 'world', name: 'particles2World', gbufDepth: this.renderView.depthTest,
+    });
     this.scene.add(this.particles2World.points);
     this._burnLink = createBurnLink(this.particles2World);
-    this.particles2Ui = createParticlePool(stageManager._renderer, { space: 'ui', name: 'particles2Ui' });
+    this.particles2Ui = stageManager.createParticlePool({ space: 'ui', name: 'particles2Ui' });
+    this.renderView.particles.push(this.particles2World, this.particles2Ui);
     this.uiScene.add(this.particles2Ui.points);
     // this.particles = 组合门面（fx/gpu/burstFx.js）：一次性爆发 spawn 落 GPU 池 burst
     // （懒登记 uber 类型）；伤害数字等文本/贴图粒子与剧本 emitter 由 floatFx 承接
@@ -286,7 +274,7 @@ export class BattleStage {
       particles: this.particles,
       worldPool: this.particles2World,
       cast: this._cast,
-      composer: this._composer ?? null,
+      setSceneTint: this.renderView.setSceneTint,
       units: this._units,
       playerId: () => this._snapshot?.player?.uniqueID ?? null,
       enemyIds: () => (this._snapshot?.enemies ?? []).map((e) => e.uniqueID),
@@ -341,11 +329,10 @@ export class BattleStage {
     this.uiScene.add(this._bubbles);
 
     this._unsubTick = stageManager.onTick((dt) => {
+      if (this._arrivalQueued && !this.bridge.sequencer.pendingCount) this._startArrival();
       this.springs.update(dt); // 手牌/咏唱静息姿态软收敛（先于演出，本帧姿态到位）
       this._scene3D?.update(dt, this.particles, this._sm.camera.position);
       this.particles.update(dt);
-      this.particles2World?.update(dt); // 粒子池 v2（世界：燃烧火星 custom 类型）
-      this.particles2Ui?.update(dt); // 粒子池 v2（UI 空间：资源汇聚特效）
       this._drainFx?.update(dt); // 汇聚锚点跟随卡牌（飞展示位期间粒子始终钉徽章）
       this._updateBurning(dt);
       for (const view of this._views.values()) view.updateFx(dt); // 卡面特效层（脉冲回程/盖纱呼吸/流光轨道）
@@ -359,10 +346,9 @@ export class BattleStage {
       this._chantSceneFx.update(dt); // 咏唱场景演出包络（暖调/余烬/火流环绕逐帧派生）
       this._battleSigns.update(dt);
       this._panel?.update(dt);       // 模态面板卡阵的 fx（奖励三选一 hover 高亮收敛）
+      const fwd = this._sm.camera.getWorldDirection(this._viewDirection).negate();
       for (const unit of this._units.values()) {
         unit.update(dt);
-        let fwd = this._sm.camera.localToWorld(new THREE.Vector3(0, 0, 1));
-        fwd.sub(this._sm.camera.position).normalize();
         unit.faceCamera(fwd); // 立牌形 billboard：斜视下立牌 yaw 朝向相机
         // 立牌光照交互：火把光衰+闪烁+纵深压暗的假采样染色（闪红窗口内不覆盖）
         if (this._scene3D) unit.applyLightTint(this._scene3D.sampleStandeeTint(unit.position, this._tintScratch));
@@ -623,22 +609,21 @@ export class BattleStage {
   get statusBar() { return this._statusBar; }
   get topBar() { return this._topBar; }
 
-  /**
-   * 战场就绪信号（幕间黑幕预载用）：共享缓存在途加载（含预取尚未落定的）全部
-   * 落定 + 至少渲染两帧（首帧渲染触发着色器编译与纹理上传——揭幕后不再有编译
-   * 卡顿），带超时兜底。前提：调用前已 applyProjection 建好视图（否则缓存无在途
-   * 加载，本信号空转立即兑现）。
-   */
-  whenReady() {
-    const arts = Promise.all([
-      this._unitArt.whenIdle(),
-      this._artCache.whenIdle(),
-    ]);
-    const frames = new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    return Promise.race([
-      Promise.all([arts, frames]),
-      new Promise(resolve => setTimeout(resolve, 2500)),
-    ]);
+  /** 揭幕前等立绘落地、首批绘制提交并完成。断网或 GPU 回执丢失时由切幕预算内的兜底放行。 */
+  async whenReady() {
+    let timer;
+    const ready = async () => {
+      await Promise.all([this._unitArt.whenIdle(), this._artCache.whenIdle()]);
+      if (this._disposed) return;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      if (!this._disposed) await this._sm.whenSubmitted(this);
+    };
+    try {
+      await Promise.race([
+        ready(),
+        new Promise(resolve => { timer = setTimeout(resolve, 5800); }),
+      ]);
+    } finally { clearTimeout(timer); }
   }
 
   // ---- 战斗内选卡牌集覆盖层 ----
@@ -759,14 +744,14 @@ export class BattleStage {
     }
     if (this._pick.backdrop) {
       this.uiScene.remove(this._pick.backdrop);
-      scheduleGpuDestroy(this._pick.backdrop.geometry);
-      this._pick.backdrop.material.dispose();
+      releaseGpuResource(this._pick.backdrop.geometry);
+      releaseGpuResource(this._pick.backdrop.material);
     }
     if (this._pick.hint) {
       this.uiScene.remove(this._pick.hint);
-      scheduleGpuDestroy(this._pick.hint.geometry);
-      this._pick.hint.material.map?.dispose();
-      this._pick.hint.material.dispose();
+      releaseGpuResource(this._pick.hint.geometry);
+      releaseGpuResource(this._pick.hint.material.map);
+      releaseGpuResource(this._pick.hint.material);
     }
     if (this._btnZ) {   // HUD 确认键归位（遮罩期临时抬高）
       this._buttons.main.position.z = this._btnZ.main;
@@ -919,6 +904,22 @@ export class BattleStage {
     }
   }
 
+  /** 揭幕且开局造牌落定后亮相。既不压住输入，也不在观战中途重连时重新播放。 */
+  onRevealed() {
+    if (this._disposed || this._revealed || this._scene3D?.recipe.fortress?.kind !== 'keep') return;
+    this._revealed = true;
+    this._arrivalQueued = [...this._units.values()].find(hasArrival);
+  }
+
+  _startArrival() {
+    const actor = this._arrivalQueued;
+    this._arrivalQueued = null;
+    if (!hasArrival(actor) || this._snapshot?.turn?.side !== 'player') return;
+    const h = this._fxRunScript(ctx => playArrival(ctx, actor, this.fxServices()));
+    this._arrival = h;
+    h.promise.then(() => { if (this._arrival === h) this._arrival = null; });
+  }
+
   // ========== 视觉导演：ANIM_* → 补间 → finish ==========
   // 节拍卫生：任何分支抛异常都强制 finish（一个坏节拍不得冻结显示链——
   // 否则后续 sync 停摆，症状就是"卡牌消失/幽灵动画"类 glich）
@@ -929,6 +930,12 @@ export class BattleStage {
       this.bridge.frontendBus.emit(EventNames.ANIMATION_INSTRUCTION_FINISHED, { id: payload?._animId });
     };
     try {
+      if ((this._arrival || this._arrivalQueued) && (type === EventNames.ANIM_SKILL_USED || type === EventNames.ANIM_DAMAGE
+        || type === EventNames.ANIM_SCRIPT || type === EventNames.ANIM_UNIT_DEATH || type === EventNames.ANIM_CARD_DISCARDED)) {
+        this._arrivalQueued = null;
+        this._arrival?.kill();
+        this._arrival = null;
+      }
       this._dispatchAnim(type, payload, finish);
     } catch (err) {
       console.error(`[stage] 动画节拍 '${type}' 执行异常，强制 finish 保队列`, err);
@@ -1004,6 +1011,7 @@ export class BattleStage {
     return {
       cast: this._cast,
       sceneDef: this._sceneDef,      // 场景定义（敌排槽位表等；召唤位预测用）
+      roomMaterial: this._scene3D?.materialForFamily,
       particles: this.particles,
       shake: this.shake,
       vignette: this._vignette,
@@ -1173,12 +1181,19 @@ export class BattleStage {
 
   _pulsePile(zone, onComplete) {
     const pile = this._piles[zone];
-    if (!pile) { onComplete(); return; }
-    this.animator.animate(`pile:${zone}`, { scale: 1.15 }, {
-      durationMs: 120,
-      onComplete: () => {
-        this.animator.animate(`pile:${zone}`, { scale: 1.0 }, { durationMs: 120, onComplete });
+    if (!pile) { onComplete?.(); return; }
+    // 合在同一条轨上，连续抽牌/造牌时只还一次完成回执，不在旧拍收尾再起一个归位动画。
+    const done = () => {
+      pile.scale.set(1, 1, 1);
+      onComplete?.();
+    };
+    this.animator.animateCustom(`pile:${zone}`, {
+      durationMs: 240, ease: 'none',
+      onUpdate: t => {
+        const k = 1 + 0.15 * Math.sin(t * Math.PI);
+        pile.scale.set(k, k, 1);
       },
+      onComplete: done,
     });
   }
 
@@ -1279,7 +1294,7 @@ export class BattleStage {
 
   // 渲染端支持的最大各向异性
   _smMaxAnisotropy() {
-    return this._sm._renderer.getMaxAnisotropy();
+    return this._sm.maxAnisotropy;
   }
 
   dispose() {
@@ -1289,6 +1304,8 @@ export class BattleStage {
     this.model.off('card-zone', this._onCardZone); // zone 单门退订（模型跨场存活，不带走到下一场）
     for (const h of this._fxScripts) h.kill(); // 在途演出协程统一取消（结构化取消，promise 必达）
     this._fxScripts.clear();
+    this._projectiles.reset();
+    this._arrival = this._arrivalQueued = null;
     for (const auras of this._unitAuras.values()) auras.dispose(); // 常驻 aura 全瞬收
     this._unitAuras.clear();
     for (const fn of this._fxDisposeHooks) { try { fn(); } catch (_) {} } // 剧本常驻效果收尾
@@ -1307,15 +1324,9 @@ export class BattleStage {
     this._piles = {};
     for (const btn of Object.values(this._buttons ?? {})) btn.dispose();
     this._buttons = {};
-    this._composer?.dispose();
-    this._composer = null;
-    this._deferred?.dispose(); // deferred 实验路径：还原 twin/层位后释放 G-buffer 链
-    this._deferred = null;
-    // 房间 PCG 场景（每场新建）：几何/材质/贴图整棵回收；kit 族共享材质已 pin。
-    this._scene3D?.interior?.dispose();
-    this._scene3D?.propPhys?.dispose?.();
-    this._scene3D?.combust?.dispose?.();
-    disposeObject3DResources(this._scene3D?.group, { label: 'battleRoom' });
+    this.renderView?.dispose();
+    this.renderView = null;
+    this._scene3D?.dispose();
     this._scene3D = null;
     this.particles?.dispose(); // 粒子门面拆（发射器类型登记回收——先于池 dispose，登记表是全局的）
     this.particles = null;
@@ -1325,8 +1336,6 @@ export class BattleStage {
     this.particles2Ui = null;
     this._drainFx?.dispose(); // 汇聚特效跟随条目清空（池已 dispose，锚点随之失效）
     this._drainFx = null;
-    this.composeScene = null;
-    this.composeResize = null;
     this._unsubTick?.();
     this._unsubs.forEach(off => off?.());
     this._unsubs = [];

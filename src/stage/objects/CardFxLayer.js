@@ -25,7 +25,7 @@ import {
   sin, dot, length, exp, step, smoothstep, oneMinus,
 } from 'three/tsl';
 import { MeshBasicNodeMaterial } from 'three/webgpu'; // veil/edgeGlow 的 colorNode 必须挂 Node 材质
-import { disposeObject3DResources, GpuResourceScope, releaseGpuResource, scheduleGpuDestroy } from '../gpuResources.js';
+import { disposeObject3DResources, GpuResourceScope } from '../gpuResources.js';
 import { UI_FONT } from '../richtext/uiFont.js';
 
 const VEIL_LERP = 7;       // 覆盖高度收敛速率（/s——拍数推进时前沿平滑爬行的动画）
@@ -559,10 +559,8 @@ export class CardFxLayer extends THREE.Group {
       this._chip.position.set(0, CHIP_LAYOUT.y, CHIP_LAYOUT.z);
       this.add(this._chip);
     }
-    const old = this._chip.material.map;
-    this._chip.material.map = bakeChipTexture(n);
+    this._gpu.replace(this._chip.material, 'map', bakeChipTexture(n), 'chipMap');
     this._chip.material.needsUpdate = true;
-    scheduleGpuDestroy(old);
     this._chip.visible = true;
   }
 
@@ -627,8 +625,8 @@ export class CardFxLayer extends THREE.Group {
   _disposeEdgeMesh() {
     if (!this._edgeGlow) return;
     this.remove(this._edgeGlow);
-    releaseGpuResource(this._edgeGlow.geometry);
-    releaseGpuResource(this._edgeGlow.material);
+    this._gpu.release(this._edgeGlow.geometry);
+    this._gpu.release(this._edgeGlow.material);
     this._edgeGlow = null;
     this._edgeUniforms = null;
   }
@@ -641,8 +639,8 @@ export class CardFxLayer extends THREE.Group {
     } else {
       if (this._condGlow) {
         this.remove(this._condGlow);
-        scheduleGpuDestroy(this._condGlow.geometry);
-        this._condGlow.material.dispose();
+        this._gpu.release(this._condGlow.geometry);
+        this._gpu.release(this._condGlow.material);
       }
       this._condGlow = null;
       this._condUniforms = null;
@@ -657,8 +655,8 @@ export class CardFxLayer extends THREE.Group {
     if (!on) {
       this.remove(this._doom);
       this._doom.traverse(o => {
-        releaseGpuResource(o.geometry);
-        releaseGpuResource(o.material);
+        this._gpu.release(o.geometry);
+        this._gpu.release(o.material);
       });
       this._doom = null;
       this._doomUniforms = null;
@@ -702,8 +700,8 @@ export class CardFxLayer extends THREE.Group {
     if (!on) {
       this.remove(this._lock);
       this._lock.traverse(o => {
-        releaseGpuResource(o.geometry);
-        releaseGpuResource(o.material);
+        this._gpu.release(o.geometry);
+        this._gpu.release(o.material);
       });
       this._lock = null;
       this._lockUniforms = null;

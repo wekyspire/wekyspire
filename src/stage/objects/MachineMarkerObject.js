@@ -7,7 +7,7 @@
 // 纯 Stage 层：自带材质与时序，宿主只喂 dt 与 highlight（0/1），自己不读任何游戏状态。
 
 import * as THREE from 'three';
-import { scheduleGpuDestroy } from '../gpuResources.js';
+import { releaseGpuResource } from '../gpuResources.js';
 
 const GOLD = 0xffe08a;
 const H = 2.6;          // 箭头总高（size=1 时）：箭尖在 y=0，箭杆顶在 y=H
@@ -68,9 +68,9 @@ export class MachineMarkerObject extends THREE.Group {
   }
 
   dispose() {
-    for (const m of [this._shaft, this._head, this._hit]) scheduleGpuDestroy(m.geometry);
-    this._mat.dispose();
-    this._hit.material.dispose();
+    for (const m of [this._shaft, this._head, this._hit]) releaseGpuResource(m.geometry);
+    releaseGpuResource(this._mat);
+    releaseGpuResource(this._hit.material);
   }
 }
 

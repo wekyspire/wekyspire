@@ -29,7 +29,6 @@
 // UI/世界 = 同类两实例。
 import * as THREE from 'three';
 import { StorageBufferAttribute, PointsNodeMaterial } from 'three/webgpu';
-import { DEFERRED_ON, gbufSoftFadeFactor } from '../../post/gbufDepth.js';
 import {
   Fn, If, Loop, uniform, storage, select, uv,
   float, int, uint, vec3, vec4,
@@ -110,10 +109,10 @@ function anchorPoint(anchorsS, aIdx, u, v, domainMode) {
 /**
  * 建粒子池。renderer 的后端不是 WebGPU 时抛错。
  * @param {THREE.WebGPURenderer} renderer
- * @param {{ space?: 'world'|'ui', name?: string }} opts
+ * @param {{ space?: 'world'|'ui', name?: string, gbufDepth?: object }} opts
  *   space 只是登记守卫（类型 desc 的 space 必须匹配池），坐标口径由挂载场景决定。
  */
-export function createParticlePool(renderer, { space = 'world', name = 'particlePoolV2' } = {}) {
+export function createParticlePool(renderer, { space = 'world', name = 'particlePoolV2', gbufDepth = null } = {}) {
   if (renderer?.backend?.isWebGPUBackend !== true) {
     throw new Error(`particlePool: 粒子池依赖 WebGPU compute，renderer 后端须为 WebGPU（space=${space}）`);
   }
@@ -351,7 +350,7 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
       });
     });
   });
-  const updateNode = updateFn().compute(POOL_N, [64]);
+  const updateNode = gpu.own(updateFn().compute(POOL_N, [64]), 'particleUpdate');
 
   // ---- present pass（统一渲染色/尺寸回填；custom 段同罩——custom 类型要自定义
   //      外观时加「自写 present」开关，现统一公式）----
@@ -402,7 +401,7 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
     renderColorS.element(idx).assign(col);
     renderMiscS.element(idx).assign(misc);
   });
-  const presentNode = presentFn().compute(POOL_N, [64]);
+  const presentNode = gpu.own(presentFn().compute(POOL_N, [64]), 'particlePresent');
 
   // ---- 渲染件（Sprite + InstancedBufferGeometry + PointsNodeMaterial）----
   const stateV = storage(stateAttr, 'vec4', POOL_N * 2);
@@ -443,8 +442,8 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
   additiveLight(pointsMat);
   // deferred 路径：世界池粒子对 G-buffer 深度软衰减（soft particle，渐隐带 2 世界单位）；
   // UI 池不接（uiScene 无场景深度语义）；非 deferred 局不接入节点（前向零开销）
-  if (space === 'world' && DEFERRED_ON) {
-    pointsMat.colorNode = gbufSoftFadeFactor(2.0).mul(pointsMat.colorNode);
+  if (space === 'world' && gbufDepth) {
+    pointsMat.colorNode = gbufDepth.softFade(2.0).mul(pointsMat.colorNode);
   }
 
   const points = new THREE.Sprite(pointsMat);
@@ -473,16 +472,22 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
     used: false, typeId: -1, start: 0, cap: 0, kind: 0,
     cursor: 0, prevCursor: 0, spawnActive: 0, rateScale: 1,
     spawnPos: [0, 0, 0], spawnAnchorIdx: -1, destAnchorIdx: -1,
-    desc: null, customTick: null, api: null,
+    desc: null, customTick: null, customPass: null, api: null,
     retireAt: 0,   // >0 = 退役中：停发等粒子 ttl 走完，到期回收（见 allocate 的惰性扫）
   }));
   let nextSlot = 0;
   const freeRanges = [];   // 已回收段 {start, cap}：allocate 优先等容复用（非等容留存碎片，走 nextSlot 兜底）
-  const customPasses = []; // 复杂类型各自 dispatch（allocate 时 build 产出）
+  const customPasses = new Set(); // 保持分配顺序，段退役时同步从派发列表摘下。
 
   function freeRow(i) {
     const r = rows[i];
+    if (!r.used) return;
+    if (r.customPass) {
+      customPasses.delete(r.customPass);
+      gpu.release(r.customPass);
+    }
     r.api?.dispose?.();
+    r.customPass = r.customTick = r.api = r.desc = null;
     r.used = false;
     r.retireAt = 0;
     if (r.cap > 0) freeRanges.push({ start: r.start, cap: r.cap });
@@ -563,7 +568,8 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
         aliveSub: () => atomicSub(aliveS.element(uint(t)), uint(1)),
       };
       const built = desc.custom.build(ctx);
-      customPasses.push(built.update);
+      r.customPass = gpu.own(built.update, 'particleCustom');
+      customPasses.add(r.customPass);
       r.customTick = built.tick ?? null;
       r.api = built.api;
     }
@@ -729,8 +735,8 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
   }
 
   let t = 0, frame = 0;
-  let drawAll = true;   // 空转藏绘状态（无注册类型 = 无 FX 可出生 → drawRange 归零）
-  function update(dt) {
+  const passName = 'particles.' + space;
+  function update(dt, commands) {
     t += dt; frame += 1;
     // 回收泵（2s 节流）：摸活行（在用 = 不许闲置回收）→ 释放闲置可回收登记 →
     // 扫退役/已死行还池。多池各自泵幂等；登记表是全局共享的，谁先泵到都一样。
@@ -755,13 +761,10 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
         r.cursor += r.desc.spawn.rate * r.rateScale * dt;
       }
     }
-    // 空转藏绘：无任何注册类型时 drawRange 归零——死粒子虽被 shader 挪出视锥且
-    // size=0，主渲/两条偏移链仍各付 16K 顶点的空转着色；compute 模拟与
-    // onBeforeRender 不受影响（drawRange 只裁 draw），类型一注册即恢复。
-    if (anyRows !== drawAll) {
-      drawAll = anyRows;
-      points.geometry.setDrawRange(0, anyRows ? Infinity : 0);
-    }
+    // 空池不挂绘制，也不进辉光预填。尚未分配过粒子段时跳过整池模拟。
+    // 已退役的段仍需 aging，存在读回或尾钩子时也必须继续提交。
+    points.visible = anyRows;
+    if (!anyRows && !nextSlot && !watchers.length && !tailNodes.length) return;
     packTypes();
     packAnchors();
     for (const r of rows) { if (r.used) r.prevCursor = r.cursor; }
@@ -778,7 +781,7 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
     }
     const tails = [];
     for (const fn of tailNodes) { const n = fn(); if (n) tails.push(n); }
-    renderer.compute([...pre, updateNode, ...customPasses, presentNode, ...tails]);
+    commands.compute(passName, [...pre, updateNode, ...customPasses, presentNode, ...tails]);
     pollDrained(dt);
   }
 
@@ -788,10 +791,9 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
 
   /** 全释放：段全释放、游标/锚点/计数归零、粒子全灭（类型登记不受影响；退役态一并清）。 */
   function reset() {
-    for (const r of rows) { r.api?.dispose?.(); r.used = false; r.retireAt = 0; }
+    for (let i = 0; i < rows.length; i++) freeRow(i);
     nextSlot = 0;
     freeRanges.length = 0;
-    customPasses.length = 0;
     watchers.length = 0;
     for (const a of anchors) a.used = false;
     for (let i = 0; i < POOL_N; i++) {
@@ -830,7 +832,8 @@ export function createParticlePool(renderer, { space = 'world', name = 'particle
   }
 
   function dispose() {
-    for (const r of rows) r.api?.dispose?.();
+    for (let i = 0; i < rows.length; i++) freeRow(i);
+    watchers.length = tailNodes.length = 0;
     gpu.dispose();
     points.parent?.remove(points);
   }

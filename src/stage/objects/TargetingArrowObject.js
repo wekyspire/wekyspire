@@ -6,7 +6,7 @@
 // 不进动画队列、不进 animator 注册表——fire-and-forget 的指针追随物。
 
 import * as THREE from 'three';
-import { scheduleGpuDestroy } from '../gpuResources.js';
+import { releaseGpuResource } from '../gpuResources.js';
 
 const DOT_COUNT = 14;         // 曲线上的圆点数（不含箭头）
 const DOT_SIZE = 1.5;         // 圆点基准边长（世界单位）
@@ -109,10 +109,10 @@ export class TargetingArrowObject extends THREE.Group {
   }
 
   dispose() {
-    this._dotGeo.dispose();
-    scheduleGpuDestroy(this._head.geometry);
-    this._material.map?.dispose?.();
-    this._material.dispose();
+    releaseGpuResource(this._dotGeo);
+    releaseGpuResource(this._head.geometry);
+    releaseGpuResource(this._material.map);
+    releaseGpuResource(this._material);
   }
 }
 

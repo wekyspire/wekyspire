@@ -22,7 +22,7 @@ import { ApCoinObject } from './ApCoinObject.js';
 import { ManaCrystalObject } from './ManaCrystalObject.js';
 import { bakeBoldText } from './textBakers.js';
 import { WORLD_HEIGHT, UI_CAMERA_LOOK_AT_Y } from '../StageManager.js';
-import { scheduleGpuDestroy } from '../gpuResources.js';
+import { releaseGpuResource, replaceGpuResource } from '../gpuResources.js';
 
 // ---- 尺寸与摆放 ----
 // BASE_LAYOUT 是设计基准值；STATUS_SCALE 一处系数整体放大面板。内嵌的烘焙控件
@@ -295,15 +295,12 @@ export class PlayerStatusObject extends THREE.Group {
     this._hpSig = sig;
     // 概念图粗体手写感数字（白字+深描边）
     const { texture, width, height } = bakeBoldText(`${current}/${max}`);
-    const old = this._hpTextMaterial.map;
-    this._hpTextMaterial.map = texture;
+    replaceGpuResource(this._hpTextMaterial, 'map', texture);
     this._hpTextMaterial.color.set(0xffffff);
     this._hpTextMaterial.needsUpdate = true;
-    old?.dispose?.();
     const lw = width / this._ppw;
     const lh = height / this._ppw;
-    this._hpText.geometry.dispose(); // 换几何：旧件已不在渲染路径上
-    this._hpText.geometry = new THREE.PlaneGeometry(lw, lh);
+    replaceGpuResource(this._hpText, 'geometry', new THREE.PlaneGeometry(lw, lh));
     this._hpText.position.set(PLAYER_STATUS_LAYOUT.HEART_SIZE + lw / 2, 0, 0.3); // 心形右侧（随面板缩放）
   }
 
@@ -325,15 +322,12 @@ export class PlayerStatusObject extends THREE.Group {
       this._remiHpSig = hpSig;
       // 与骑士血量数字同语言（白字深描边粗体）；瑞米区小一号
       const { texture, width, height } = bakeBoldText(hpSig, { fontPx: 12 });
-      const old = this._remiHpTextMaterial.map;
-      this._remiHpTextMaterial.map = texture;
+      replaceGpuResource(this._remiHpTextMaterial, 'map', texture);
       this._remiHpTextMaterial.color.set(0xffffff);
       this._remiHpTextMaterial.needsUpdate = true;
-      old?.dispose?.();
       const lw = width / this._ppw;
       const lh = height / this._ppw;
-      this._remiHpText.geometry.dispose(); // 换几何：旧件已不在渲染路径上
-      this._remiHpText.geometry = new THREE.PlaneGeometry(lw, lh);
+      replaceGpuResource(this._remiHpText, 'geometry', new THREE.PlaneGeometry(lw, lh));
       // 心+数成对水平居中：按数字实宽反推两挂件的对称位置（数字位数变化自适应）
       const L = PLAYER_STATUS_LAYOUT;
       const total = L.REMI_HEART_SIZE * 1.15 + lw;
@@ -367,35 +361,33 @@ export class PlayerStatusObject extends THREE.Group {
       texture.repeat.x *= -1;
       texture.offset.x += Math.abs(texture.repeat.x);
     }
-    const old = material.map;
-    material.map = texture;
+    replaceGpuResource(material, 'map', texture);
     material.color.set(0xffffff); // 占位色换真图
     material.needsUpdate = true;
-    old?.dispose?.();
   }
 
   dispose() {
     this._unitArtUnsub?.();
     for (const mesh of [this._avatarBack, this._avatar, this.playerBorder,
       this._remiAvatarBack, this._remiAvatar, this._remiRing]) {
-      scheduleGpuDestroy(mesh.geometry);
-      mesh.material.map?.dispose?.();
-      mesh.material.dispose();
+      releaseGpuResource(mesh.geometry);
+      releaseGpuResource(mesh.material.map);
+      releaseGpuResource(mesh.material);
     }
     this.playerGauge.dispose();
     this.playerShieldBadge.dispose();
     this.apCoin.dispose();
     this.manaCrystal.dispose();
-    this._heartMaterial.map?.dispose?.();
-    this._heartMaterial.dispose();
-    scheduleGpuDestroy(this._hpText.geometry);
-    this._hpTextMaterial.map?.dispose?.();
-    this._hpTextMaterial.dispose();
-    this._remiHeartMaterial.map?.dispose?.();
-    this._remiHeartMaterial.dispose();
-    scheduleGpuDestroy(this._remiHpText.geometry);
-    this._remiHpTextMaterial.map?.dispose?.();
-    this._remiHpTextMaterial.dispose();
+    releaseGpuResource(this._heartMaterial.map);
+    releaseGpuResource(this._heartMaterial);
+    releaseGpuResource(this._hpText.geometry);
+    releaseGpuResource(this._hpTextMaterial.map);
+    releaseGpuResource(this._hpTextMaterial);
+    releaseGpuResource(this._remiHeartMaterial.map);
+    releaseGpuResource(this._remiHeartMaterial);
+    releaseGpuResource(this._remiHpText.geometry);
+    releaseGpuResource(this._remiHpTextMaterial.map);
+    releaseGpuResource(this._remiHpTextMaterial);
   }
 }
 

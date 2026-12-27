@@ -22,7 +22,7 @@ import { TextBlockObject } from '../objects/TextBlockObject.js';
 import { PREVIEW_LAYOUT, previewShadowTexture } from '../objects/FloorPreviewObject.js';
 import { ubfFbm } from './unitBodyFx.js';
 import { FLOOR_ASH, ashErodeField } from './gpu/floorAsh.js';
-import { scheduleGpuDestroy } from '../gpuResources.js';
+import { releaseGpuResource } from '../gpuResources.js';
 
 const ENTER_DUR = 0.28;      // 残影亮相淡入（揭幕黑场刚收，快速浮现一拍）
 const HOLD = 0.14;           // 亮相后定格（玩家认出「这是刚打过的那批」）
@@ -207,13 +207,18 @@ export function playFloorClearRow({ chrome, marker, encounter, boss = false, uni
     dispose: () => {
       for (const tw of tweens) tw.kill();
       if (!handle._visualDone) { handle._visualDone = true; handle._visualResolve?.(); }
-      if (ash) { pool.setTypeRateScale(FLOOR_ASH, 0); pool.setTypeActive(FLOOR_ASH, 0); }
+      if (ash) {
+        pool.setTypeRateScale(FLOOR_ASH, 0);
+        pool.setTypeActive(FLOOR_ASH, 0);
+        // 停发后池仍派发更新，先解除最后一张敌人贴图的采样绑定。
+        ash.drive();
+      }
       for (const e of entries) {
-        e.tex.dispose();
-        e.mat.dispose();
-        scheduleGpuDestroy(e.mesh.geometry);
-        scheduleGpuDestroy(e.shadow.geometry);
-        e.shadow.material.dispose();   // 影纹理是共享烘焙，只弃材质
+        releaseGpuResource(e.tex);
+        releaseGpuResource(e.mat);
+        releaseGpuResource(e.mesh.geometry);
+        releaseGpuResource(e.shadow.geometry);
+        releaseGpuResource(e.shadow.material);   // 影纹理是共享烘焙，只弃材质
         e.label.dispose?.();
       }
       group.removeFromParent();

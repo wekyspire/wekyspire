@@ -1,36 +1,32 @@
 // 房型配方层 命名配方：爬塔四阶段风格流 + Boss 房 + 隔层特殊房。
-//   阶段1（1-10 层，boss1 前）fortress：年久失修的杂乱要塞，地面起伏更大，
-//     倾斜柱/大块坍塌岩（breaker）多。
-//   阶段2（12-21 层）palace：空间缩小 15%（room.scale 0.85），左墙多扇高长窗，
+//   第一章 fortress 与 boss 的厅堂、陈列和留白由 fortressPlan 排定。楼层映射见 rooms/index.js。
+//   第二章 palace：空间缩小 15%（room.scale 0.85），左墙多扇高长窗，
 //     墙上精致立柱与横梁（wallStructure 高概率）+ 大量画作旗帜（chapel/cloth 权重），宫殿大厅。
-//   阶段3（23-32 层）ruins 过往遗迹：塔主还没装修到这儿——楼层保持着被发掘的古代遗迹
+//   第三章 ruins 过往遗迹：塔主还没装修到这儿——楼层保持着被发掘的古代遗迹
 //     原貌（塌方断柱/古浮雕/爬藤苔藓），拿「不需要装修」的废墟主题糊弄；时间消磨的层段，
 //     与自律机械/无人战体（古军事遗留）同调。窗只残存一扇，维护度全场最差。
-//   阶段4（34-43 层）library：窗户全消，空间再缩 15%（0.7225），大图书馆主题——
+//   第四章 library：窗户全消，空间再缩 15%（0.7225），大图书馆主题——
 //     通顶书柜排架（bookcaseTall）+ 满地书籍碎石，地面再次起伏（维护差），拥挤。
 //   隔层 mezzanine（不在楼层表里，不计层数）：左墙一整排中世纪高窄窗透月光释压，
 //     地面平整，小花园（fountain/plants/moss）。SDK：getRoomScene('mezzanine', seed)。
 // 处方只声明"要什么"（tag 权重/密度/布光），选品与摆位全部在 composeRoom 按红线法执行。
 // 视觉调参改这里。
 
-// ---- 阶段 1 · 杂乱要塞（1-10 层）：年久失修 + 大起伏 + 多打断体 ----
+// 第一章只留画外左侧一道斜月光，光口不建窗框和窗台。上缘抬高，使光仍能照到近景。
+// 基础配方的散件及火源坐标供独立调用兜底，第一章的摆位与台阶使用同一张平面图。
+const FORTRESS_LIGHT = Object.freeze({ z0: 19, z1: 29, sill: 16, top: 69, lightOnly: true });
 const FORTRESS = {
   id: 'fortress',
   theme: 'dungeon',
   lighting: 'torch',
   room: { scale: 1 },
   wall: {
-    // 窄高窗（短但高——月光大量透入且不破坏纵深感），窗洞几何自动进体积光
-    windows: [{ z0: 12, z1: 22, sill: 16, top: 64 }],
-    slits: [{ x: -8, y: 54 }],
+    windows: [FORTRESS_LIGHT],
+    slits: [],
     brickChance: 0.4,
   },
-  // 墙体皮肤 PCG：同色平整墙面 + 少量真特征（剥落/龟裂/透穿洞/坍塌咬口）
-  wallSkin: {
-    spalls: 3,
-    holes: 1, holeChance: 0.8, backHoleChance: 0.25,
-    bites: 1, biteChance: 0.6, backBiteChance: 0.2,
-  },
+  // 表面只做剥落和龟裂。透穿洞会额外投下一束光，保留左侧唯一的斜月光。
+  wallSkin: { spalls: 3, holeChance: 0, backHoleChance: 0, biteChance: 0, backBiteChance: 0 },
   // 要塞年久失修：起伏加大（amp 16），低谷/高台各 2
   floor: { slabCount: 11, mossChance: 0.2, patches: 6, terrain: { amp: 16, basins: 2, platforms: 2, fissures: 1, slopes: 1 } },
   facade: {
@@ -245,16 +241,11 @@ const BOSS = {
   lighting: 'boss-rim',
   room: { scale: 1 },
   wall: {
-    windows: [{ z0: -16, z1: -6, sill: 26, top: 72 }], // 高窄窗一线（rim 之外的微月）
-    slits: [{ x: -30, y: 58 }, { x: 66, y: 52 }],
+    windows: [FORTRESS_LIGHT],
+    slits: [],
     brickChance: 0.3,
   },
-  // Boss 房：洞少（夜空透穿会泄血色浓度），龟裂/剥落加重（受创的古老砌体）
-  wallSkin: {
-    spalls: 5,
-    holes: 1, holeChance: 0.35, backHoleChance: 0.15,
-    bites: 1, biteChance: 0.5, backBiteChance: 0.15,
-  },
+  wallSkin: { spalls: 5, holeChance: 0, backHoleChance: 0, biteChance: 0, backBiteChance: 0 },
   floor: { slabCount: 9, mossChance: 0.15, patches: 5, terrain: { amp: 13, basins: 1, platforms: 2, fissures: 1, slopes: 2 } },
   facade: {
     structureProb: 0.45,
@@ -285,8 +276,8 @@ const BOSS = {
   fires: [
     { id: 'brazierFire', x: -54, z: 32 },
     { id: 'brazierFire', x: 40, z: 20 },
-    { id: 'candelabraFloor', x: 20, z: -2 },
-    { id: 'candelabraFloor', x: -14, z: 30 },
+    { id: 'candelabraFloor', x: 58, z: -11 },
+    { id: 'candelabraFloor', x: -64, z: -37 },
   ],
   // 祭坛压敌后排中轴 + 召唤法环贴其前（构图点，不是撒布）
   guaranteed: [{ id: 'altarDark', x: 24, z: -70, ry: Math.PI }],

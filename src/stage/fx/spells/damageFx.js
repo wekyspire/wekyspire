@@ -7,6 +7,9 @@
 // 多段伤害逐拍触发 = 连击/乱拳的密集命中白送（每拍独立缩放伤害量）。
 import { getSkillDefinition } from '../../../core/skills/registry.js';
 import { slashSweep, punchImpact, fireBurst, screenFlash, arcProjectile, lampPulse } from './blocks.js';
+import { startPose } from '../../animator/PoseMixer.js';
+import { DRAW } from '../../animator/castPoses.js';
+import { drawCut } from './drawCut.js';
 import { cartoonNova } from './cartoonNova.js';
 import { unitH } from '../scripts/enemies/fxPieces.js';
 
@@ -105,7 +108,7 @@ export function resolveDamageFx(defId) {
     ? def.subsystem : def.series;
   switch (seriesKey) {
     case 'blade':
-      return { kind: 'slash', variant: slashVariantOf(def) };
+      return { kind: 'slash', variant: slashVariantOf(def), proj: def.battlePromotesTo ? 'owned' : null };
     case 'selfImmolate':   // 焰刃链 + 玩火/焚烧系（火刀近身，焰刃配三档色）
       return {
         kind: 'flameslash',
@@ -214,6 +217,15 @@ export async function runDamageBeat(ctx, deps, { fx, unit, dealt, fromX = null, 
   switch (fx.kind) {
     case 'slash':
     case 'flameslash': {
+      // 斩的前几阶会在伤害前换卡面。进阶有自己的阅读时长，不能从出牌时刻猜刀锋何时到。
+      if (fx.proj === 'owned') {
+        const motion = startPose(ctx, deps.playerUnit?.(), DRAW);
+        await motion?.to(ctx, 'cut');
+        const from = deps.playerAnchor?.();
+        if (motion) ctx.spawn(c => motion.to(c));
+        if (from) await drawCut(ctx, deps, from, chest);
+        projSync?.arrived();
+      }
       const v = fx.variant;
       const angle = v.jitter != null ? (Math.random() * 2 - 1) * v.jitter : v.angle;
       const look = fx.look ?? { color: [1.0, 0.98, 0.92], fringe: [0.5, 0.8, 1.6] };

@@ -203,7 +203,7 @@ function wallRelief(rng, axis, face, u0, u1, openings) {
       K.jitter(shaft, rng, { rot: 0.006 });
       place(shaft, u, FLOOR_Y + 4 + h / 2, d / 2);
       place(K.box({ color: shade(P.stone, 0.06), size: dim(w + 1.1, 2, d + 1.1) }), u, FLOOR_Y + 4 + h + 1, (d + 1.1) / 2);
-      ribs.push({ u0: u - w / 2 - 0.8, u1: u + w / 2 + 0.8 });
+      ribs.push({ u0: u - w / 2 - 0.8, u1: u + w / 2 + 0.8, depth: d + 1.6 });
     }
     u += 24 + rng() * 14;
   }
@@ -242,6 +242,8 @@ export function buildLeftWall(rng, { windows = [], brickChance = 0.4, skinCfg = 
   wallSegments(group, 'z', fixedC, segs, { th: wallTh, cavity: skinCfg ? skinU : null });
   const windowRects = [];
   for (const w of windows) {
+    windowRects.push({ z0: w.z0, z1: w.z1, sill: w.sill, top: w.top });
+    if (w.lightOnly) continue;
     const zc = (w.z0 + w.z1) / 2;
     const width = w.z1 - w.z0;
     const sillY = FLOOR_Y + w.sill;
@@ -252,7 +254,6 @@ export function buildLeftWall(rng, { windows = [], brickChance = 0.4, skinCfg = 
     frame.position.set(innerX + 0.4, sillY - 1.4, zc);
     group.add(frame);
     group.add(K.put(K.box({ color: P.stone, size: [3.5, 2, width + 4.5] }), innerX + 0.8, sillY - 1, zc));
-    windowRects.push({ z0: w.z0, z1: w.z1, sill: w.sill, top: w.top });
   }
 
   // 砖面补丁：相机最可见墙，1~2 片（确定性）

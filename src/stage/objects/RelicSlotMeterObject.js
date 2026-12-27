@@ -3,7 +3,7 @@
 // 摆在顶部资源行右侧（MapStage 每帧/每重排下发摆位）。签名驱动（used/total 不变不重烘）。
 import * as THREE from 'three';
 import { TextBlockObject } from './TextBlockObject.js';
-import { scheduleGpuDestroy } from '../gpuResources.js';
+import { releaseGpuResource, replaceGpuResource } from '../gpuResources.js';
 
 const BAR = { w: 13, h: 1.5 };   // 条体（世界单位）
 const LABEL_GAP = 1.0;
@@ -65,11 +65,9 @@ export class RelicSlotMeterObject extends THREE.Group {
     g.fillRect(0, 0, c.width, c.height);
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
-    const old = this._fillMat.map;
-    this._fillMat.map = tex;
+    replaceGpuResource(this._fillMat, 'map', tex);
     this._fillMat.color.set(0xffffff);
     this._fillMat.needsUpdate = true;
-    old?.dispose?.();
   }
 
   /** 轨道重烘：分隔刻线随槽位总数（签名驱动）。 */
@@ -93,11 +91,9 @@ export class RelicSlotMeterObject extends THREE.Group {
     }
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
-    const old = this._trackMat.map;
-    this._trackMat.map = tex;
+    replaceGpuResource(this._trackMat, 'map', tex);
     this._trackMat.color.set(0xffffff);
     this._trackMat.needsUpdate = true;
-    old?.dispose?.();
   }
 
   /** 槽位读数：used/total 变化才重烘轨道与读数；填充走 update 缓动。 */
@@ -129,8 +125,8 @@ export class RelicSlotMeterObject extends THREE.Group {
 
   dispose() {
     for (const child of [...this.children]) {
-      child.traverse?.((o) => { scheduleGpuDestroy(o.geometry); if (o !== child) o.material?.dispose?.(); });
-      if (child.material && child.isMesh) child.material.dispose?.();
+      child.traverse?.((o) => { releaseGpuResource(o.geometry); if (o !== child) releaseGpuResource(o.material); });
+      if (child.material && child.isMesh) releaseGpuResource(child.material);
       child.dispose?.();
       child.parent?.remove(child);
     }

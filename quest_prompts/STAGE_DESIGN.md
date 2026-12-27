@@ -105,11 +105,12 @@
   **只 EMA 光项不 EMA 场景色**（全场 EMA 会让火焰/呼吸/卡牌动画拖影），
   首帧/resize 后 emaAlpha=1 直接定植避免从黑收敛；composite pass 场景色+EMA 光量输出。
   光柱被窗洞/柱列真实切碎，jitter 条纹被时间域抹平。
-  管线：BattleStage 创建 composer，StageManager tick 走 `composeScene` 钩子、resize 走 `composeResize`。
+  战斗和房间用 [RenderPipeline](../src/stage/pipeline/README.md) 创建世界链并统一调整尺寸。
+  月光历史和抖动相位在整帧提交成功后更新，绘制失败时保留前一帧。
   **调试实录（全是坑）**：a) three r185 PCF 阴影深度在 `shadow.map.depthTexture`
   （UnsignedIntType + compareFunction），**color 纹理是未用的垃圾**——别采 .texture；
-  b) 合成 shader 绕过 three 的线性→sRGB 输出链路，**RT 线性色必须手动 pow(1/2.2)**，
-  否则全场变暗；c) **行进起点截到房间近缘 z=95**——相机在房间外（z=208），相机→房间的
+  b) 早期版本手动做过伽马校正。现用 r185 的输出变换，合成节点保留线性 HDR，
+  手动校正会重复编码；c) **行进起点截到房间近缘 z=95**——相机在房间外（z=208），相机→房间的
   共有路径没有墙遮挡（回溯 z'≈190>墙缘 125），不截断全场发奶；
   d) **飞出 shadow 覆盖的采样按完全阴影处理**，sp.z 还要卡下界（负 z 做 LessEqual 恒亮）；
   e) maxDist=300：远场空气对演出无贡献还放大漏光面；

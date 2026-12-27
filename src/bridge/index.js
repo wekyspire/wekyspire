@@ -41,8 +41,6 @@ export function createBridge({
     },
   });
   const { markDirty, syncIfIdle } = stateSync;
-  // 队列每完成一条指令都检查一次：排空即追上显示状态
-  frontendBus.on(EventNames.ANIMATION_INSTRUCTION_FINISHED, () => syncIfIdle());
 
   // 状态投影：标脏后重算，否则走缓存（前端按需拉取，不订阅 Core）。
   // seq = 显示时刻序号：投影每次重算都是一个新时刻（单调递增）。消费端
@@ -107,6 +105,8 @@ export function createBridge({
     return r;
   };
 
+  // 注入的总线会跨战斗复用。只退订本桥的排空检查，调度器的回执仍归宿主管理。
+  frontendBus.on(EventNames.ANIMATION_INSTRUCTION_FINISHED, syncIfIdle);
   return {
     battle,
     backendBus,
@@ -118,6 +118,10 @@ export function createBridge({
     // 一次显式补同步——run 级 notify 触不到战斗侧的脏标记链）
     markDirty,
     syncIfIdle,
+    dispose() {
+      frontendBus.off(EventNames.ANIMATION_INSTRUCTION_FINISHED, syncIfIdle);
+      stateSync.dispose();
+    },
 
     start() {
       startBattle(battle);

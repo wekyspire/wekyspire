@@ -27,7 +27,6 @@ const BASE = {
     ttlBase: 0.85, ttlPer: 0.02, ttlMax: 1.3,
     color: '#ff4d4d', vy: 22, scalePop: 0.5,
   },
-  knockback: true,
   shakeScale: 1,
   beatMs: 80,          // 无击退路径的节拍停留（全吸收/无生命值伤害）
 };
@@ -41,7 +40,6 @@ const MINOR = {
     ttlBase: 0.7, ttlPer: 0, ttlMax: 0.8,
     color: '#c9d4e8', vy: 14, scalePop: 0.25,
   },
-  knockback: false,
   shakeScale: 0,        // 无震荡
   beatMs: 90,
 };
@@ -78,7 +76,7 @@ function minorSparks(color) {
 /**
  * 由 ANIM_DAMAGE payload 决议演出配方。
  * @param {object} payload { dealt, shieldAbsorbed, pierce, type?, tags?, skillDefId?, killed? }
- * @returns 配方（纯数据）：{ flash, sparks, number, knockback, shakeScale, shakeBonus,
+ * @returns 配方（纯数据）：{ flash, sparks, number, shakeScale, shakeBonus,
  *                           numberScale, beatMs, tier }
  */
 export function resolveDamageRecipe(payload = {}) {
@@ -114,7 +112,6 @@ export function resolveDamageRecipe(payload = {}) {
     r.number = { ...MINOR.number, color: tagTheme?.number ?? MINOR.number.color };
     // 附级一律单色小火花（标签色，无标签中性灰蓝）——减法即丰富，体系火花让位
     r.sparks = minorSparks(tagTheme?.spark ?? 0xaab6cc);
-    r.knockback = MINOR.knockback;
     r.shakeScale = MINOR.shakeScale;
     r.beatMs = MINOR.beatMs;
     // DoT tick 专属演出（runDotTickBeat，fire-and-forget）：燃烧 = 脚下小火腾起 +

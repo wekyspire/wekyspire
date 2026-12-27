@@ -3,6 +3,7 @@
 // 低对比、循环上升 + 中途淡入淡出。与叠火的「锚点猛火」读出区分。
 // 颜色参数化：未来水系/酸雾/瘴气类主题可直接换色复用本件。
 // 总控一个标量 setLevel(0..1)；逐帧走 unit.addTick；dispose 由宿主层统一调。
+import { releaseGpuResource } from '../gpuResources.js';
 import * as THREE from 'three';
 import { glowTexture } from './orbs.js';
 
@@ -61,7 +62,7 @@ export function makeVaporPlumes(layer, { color = 0x7fe06a } = {}) {
   const dispose = () => {
     untick();
     group.parent?.remove(group);
-    for (const p of plumes) p.sprite.material.dispose(); // 纹理是共享缓存，不销
+    for (const p of plumes) releaseGpuResource(p.sprite.material); // 纹理是共享缓存，不销
   };
   return {
     group,

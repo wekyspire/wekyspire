@@ -75,21 +75,16 @@ export class RoomUnitObject extends THREE.Group {
     const img = file ? this._unitArt?.getFile?.(file) : null;
     if (!img) return;                       // 未就绪/无素材：保占位，等 refreshArt
     const aspect = img.naturalWidth / img.naturalHeight;
-    this._gpu.release(this._body.material.map);
     const tex = this._gpu.create(() => {
       const t = new THREE.Texture(img);
       t.needsUpdate = true;
       t.colorSpace = THREE.SRGBColorSpace;
       return t;
     }, 'art');
-    this._body.material.map = tex;
+    this._gpu.replace(this._body.material, 'map', tex);
     this._body.material.color.set(0xffffff);
     this._body.material.needsUpdate = true;
-    this._gpu.disposeNow(this._body.geometry);
-    this._body.geometry = this._gpu.create(
-      () => new THREE.PlaneGeometry(this._standeeHeight * aspect, this._standeeHeight),
-      'bodyGeo',
-    );
+    this._gpu.replace(this._body, 'geometry', new THREE.PlaneGeometry(this._standeeHeight * aspect, this._standeeHeight), 'bodyGeo');
     this._body.position.y = this._standeeHeight / 2;
     this._artAttached = true;
   }

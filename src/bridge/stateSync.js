@@ -8,23 +8,24 @@
 //   syncing 是 syncState → markDirty → syncIfIdle 的递归守卫。
 export function createStateSync({ sequencer, getPresenter, onDirty }) {
   let unsyncedChanges = false;
-  let syncFallbackScheduled = false;
+  let fallbackTimer = null;
   let syncing = false;
+  let disposed = false;
 
   const syncIfIdle = () => {
-    if (syncing || !unsyncedChanges || sequencer.pendingCount > 0) return;
+    if (disposed || syncing || !unsyncedChanges || sequencer.pendingCount > 0) return;
     syncing = true;
     try { getPresenter().syncState(); } finally { syncing = false; }
   };
 
   const markDirty = () => {
+    if (disposed) return;
     unsyncedChanges = true;
     onDirty();
     syncIfIdle();
-    if (!syncFallbackScheduled) {
-      syncFallbackScheduled = true;
-      setTimeout(() => {
-        syncFallbackScheduled = false;
+    if (!disposed && fallbackTimer === null) {
+      fallbackTimer = setTimeout(() => {
+        fallbackTimer = null;
         syncIfIdle();
       }, 0);
     }
@@ -33,6 +34,11 @@ export function createStateSync({ sequencer, getPresenter, onDirty }) {
   return {
     markDirty,
     syncIfIdle,
+    dispose() {
+      disposed = true;
+      clearTimeout(fallbackTimer);
+      fallbackTimer = null;
+    },
     /** 快照拉取后清账（宿主的 getSnapshot 用） */
     clearDirty: () => { unsyncedChanges = false; },
   };

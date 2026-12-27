@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import '../src/core/content/index.js';
 import { getEventDefinition } from '../src/core/events/registry.js';
 import { kindStaticOf, TOWER_TOTAL_FLOORS as totalFloors } from '../src/core/run/towerLayout.js';
-import { buildTowerWilderness, towerStormLevel, towerCameraPose, TOWER_FLOOR_HEIGHT, TOWER_BASE_Y } from '../src/stage/scenes/towerWilderness.js';
+import { buildTowerWilderness, chapterSkyColors, towerStormLevel, towerCameraPose, TOWER_FLOOR_HEIGHT, TOWER_BASE_Y } from '../src/stage/scenes/towerWilderness.js';
 import { CAMERA_FOV } from '../src/stage/StageManager.js';
 import { buildTowerFacade } from '../src/stage/scenes/towerFacade.js';
 import { floorGlyphKind, KIND_SEMANTICS } from '../src/stage/objects/kindGlyphs.js';
@@ -64,6 +64,20 @@ try {
   camera.updateMatrixWorld();
   const [front, back] = [near, far].map((v, i) => Math.abs(v.project(camera).x - start[i]));
   assert.ok(back > 0 && front > back * 5, '塔脚和远丘没有视差');
+
+  // 第一章的雪夜应低饱和、接近阴天。用屏幕色彩空间比较上下两端的明度。
+  const sky = chapterSkyColors(0);
+  const hsl = color => color.getHSL({}, THREE.SRGBColorSpace);
+  for (const c of Object.values(sky)) assert(hsl(c).s < 0.1, '雪夜偏色');
+  const difference = hsl(sky.bottom).l - hsl(sky.top).l;
+  assert(difference > 0 && difference < 0.1, '地平线和云顶反差过大');
+  sample(1);
+  assert(wild.fog.color.equals(sky.bottom));
+  assert(facade.lantern.intensity > 0 && facade.lantern.intensity < 0.55, '塔脚暖光强度');
+  sample(19);
+  assert(wild.fog.color.equals(chapterSkyColors(1).bottom), '雪原调色不越章');
+  sample(1);
+  assert(wild.fog.color.equals(sky.bottom), '读档回到塔脚时恢复雪夜');
 
   for (const storyMode of [true, false]) {
     facade.setStoryMode(storyMode);

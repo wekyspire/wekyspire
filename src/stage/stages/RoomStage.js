@@ -20,7 +20,6 @@
 import * as THREE from 'three';
 import { getScene } from '../scenes/index.js';
 import { FLOOR_Y } from '../scenes/rooms/walls.js';
-import { createVolumetricMoonlight } from '../scenes/volumetricMoon.js';
 import { disposeObject3DResources } from '../gpuResources.js';
 import { PanelObject, PANEL_ABOVE_Z } from '../objects/PanelObject.js';
 import { ContinueButtonObject } from '../objects/ContinueButtonObject.js';
@@ -115,13 +114,7 @@ export class RoomStage {
     for (const n of this._room.notifiables) {
       this._cast.register(`prop:${n.name}`, n);
     }
-    const renderer = stageManager?._renderer;
-    if (this._room.moonlight && renderer) {
-      this._composer = createVolumetricMoonlight({ light: this._room.moonlight, march: stageManager.getRenderQuality() });
-      this.composeScene = ({ scene, camera }) => this._composer.render(renderer, scene, camera);
-      this.composeResize = (w, h) => this._composer.resize(w, h);
-      this.composeResize(stageManager.viewSize.width || 2, stageManager.viewSize.height || 2);
-    }
+    this.renderView = stageManager?.createRoomView(this.scene, this._room);
 
     // ---- 机器 rig + 头顶浮标（可点：浮标比机器大得多，远景也点得中）----
     this._rigs = new Map();      // name -> rig
@@ -235,22 +228,19 @@ export class RoomStage {
     if (snap) this.setPanel(snap);
     this._registerPickables();   // 机器/浮标/继续按钮先登记（面板的按钮随面板建时登记）
 
-    // 黑幕内预热：构造点就在幕间黑幕中点（sceneTransition
-    // 的 atCover）——整房管线在此预付：compileAsync 一次走全渲染树；两拍后再收一轮
-    // 已就绪纹理的 GPU 上传（画牌/转轮纹理解码晚于建房，首绘上传正是 zoom-in 卡顿的
-    // 另一半）。fire-and-forget：黑幕只遮「已开始的编译」，不等待编译完成。
+    // 黑幕期间的首帧在房间目标上预热整房管线。画牌和转轮纹理解码晚于建房，
+    // 分两拍补传，避免异步遍历已拆除的房间。
     this._warmTimers = [];
-    const warmRenderer = stageManager?._renderer;
-    if (warmRenderer?.compileAsync) {
-      warmRenderer.compileAsync(this.scene, stageManager.camera).catch(() => { /* 续 */ });
+    if (stageManager?.warmTexture) {
       const warmTextures = () => {
+        if (!this._warmTimers || stageManager.renderFailure) return;
         try {
           const seen = new Set();
           this.scene.traverse((o) => {
             const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
             for (const m of mats) {
               const t = m?.map;
-              if (t?.image && !seen.has(t)) { seen.add(t); warmRenderer.initTexture?.(t); }
+              if (t?.image && !seen.has(t)) { seen.add(t); stageManager.warmTexture(t); }
             }
           });
         } catch { /* 场景拆除竞态：跳过即可 */ }
@@ -446,18 +436,12 @@ export class RoomStage {
     this._unsubUnitArt = null;
     this._roomUnits?.dispose();
     this._roomUnits = null;
-    // 房间 PCG 场景（每次进房新建）：物理/燃烧世界与整棵场景树一并回收。
-    this._room?.interior?.dispose();
-    this._room?.propPhys?.dispose?.();
-    this._room?.combust?.dispose?.();
-    disposeObject3DResources(this._room?.group, { label: 'roomScene' });
-    this._room = null;
     this._unsubCardArt?.();
     this._unsubCardArt = null;
-    this._composer?.dispose();
-    this._composer = null;
-    this.composeScene = null;
-    this.composeResize = null;
+    this.renderView?.dispose();
+    this.renderView = null;
+    this._room?.dispose();
+    this._room = null;
     this._bubbles.dispose();
     for (const m of this._machines) m.dispose?.();   // 各机器收尾（onExit 已调过，模块自身幂等）
     this._continue.dispose();

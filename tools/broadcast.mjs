@@ -155,10 +155,10 @@ function battleBeginRecord(S) {
   const seed = deriveBattleSeed(S.run.seed, S.run.floor);
   return {
     t: 'battle', phase: 'begin', floor: S.run.floor, totalFloors: S.run.totalFloors,
-    scene: sceneIdForFloor(S.run.floor),
+    scene: sceneIdForFloor(S.run.floor), towerSeed: S.run.seed,
     // 房间种子 = 战斗种子 + 层号派生（与 runController.js 里 BattleStage 的 sceneSeed 派生同源）
     sceneSeed: `${seed}:room:${S.run.floor}`,
-    enemies: bs.enemies.filter(u => !u.isDead()).map(brief),
+    enemies: bs.enemies.filter(u => !u.isDead()).map(u => ({ ...brief(u), slot: u.slot })),
     allies: bs.allies.map(brief),
     roster: { deck: S.run.player.deck.map(c => c.defId) },
   };

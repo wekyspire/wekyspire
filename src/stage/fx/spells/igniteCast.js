@@ -5,6 +5,8 @@
 // 参数：all = 逐敌错峰点种（群燃件）；selfSparks = 主角身上同时腾起火星
 // （纳气「气归于己」的读感）。
 import { cardFlare } from './blocks.js';
+import { THROW } from '../../animator/castPoses.js';
+import { startPose } from '../../animator/PoseMixer.js';
 import { burnSeed } from './fireBlocks.js';
 
 export const igniteCast = {
@@ -19,18 +21,23 @@ export const igniteCast = {
   build(p) {
     const prm = { ...this.defaults, ...p };
     return async (ctx, deps, notify) => {
-      const targets = deps.targets();
-      const flareJob = cardFlare(ctx, deps, { color: prm.core, ms: 200, scale: 1.2 });
+      const targets = (prm.all && deps.allEnemies) ? deps.allEnemies() : deps.targets();
+      const flareJob = ctx.spawn(c => cardFlare(c, deps, { color: prm.core, ms: 200, scale: 1.2 }));
+      const cast = startPose(ctx, deps.playerUnit?.(), THROW, { power: 0.74 });
+      await cast?.to(ctx, 'release', 78);
+      const recovery = ctx.spawn(c => cast?.to(c, THROW.duration, 168));
       const list = prm.all ? targets : targets.slice(0, 1);
-      const jobs = list.map((unit, i) => ctx.spawn(async (c) => {
-        await c.wait(i * prm.staggerMs);
-        // 焰种原语（fireBlocks.burnSeed）；track 登记：伤害拍（ignition tracked）
-        // await 真实落定
-        await burnSeed(c, deps, {
+      const jobs = [];
+      for (const unit of list) {
+        // 与投射物共用演出时钟。每发起跑时就登记抵达，末发起跑后不再猜一个放行延迟。
+        if (jobs.length && prm.staggerMs > 0) {
+          await ctx.tweenRaw({ beat: 0 }, { beat: 1 }, { durationMs: prm.staggerMs, ease: 'none' });
+        }
+        jobs.push(ctx.spawn(c => burnSeed(c, deps, {
           unit, track: true,
           color: prm.color, hot: prm.hot, size: prm.size, ms: prm.projMs, arcH: prm.arcH,
-        });
-      }).promise);
+        })).promise);
+      }
       if (prm.selfSparks) {
         const player = deps.playerUnit?.();
         const feet = player ? deps.unitFeet(player) : null;
@@ -40,11 +47,9 @@ export const igniteCast = {
           });
         }
       }
-      await flareJob;
-      await ctx.wait((list.length - 1) * prm.staggerMs + 40);   // 末种离手即放行
       notify();
       // 飞行子协程活在本协程内（spawn 随父本收尾连杀）——notify 后等落地方可收尾
-      await Promise.all(jobs);
+      await Promise.all([flareJob.promise, recovery.promise, ...jobs]);
     };
   },
 };

@@ -9,11 +9,12 @@
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import { texture, uniform, uv as uvOf, smoothstep, vec3, vec4 } from 'three/tsl';
-import { pinGpuResource, scheduleGpuDestroy } from '../gpuResources.js';
+import { pinGpuResource } from '../gpuResources.js';
 
 // 1x1 透明黑占位（WebGPU 不许绑空纹理）
 const PLACEHOLDER = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1);
 PLACEHOLDER.needsUpdate = true;
+pinGpuResource(PLACEHOLDER, 'gainFx:placeholder');
 
 /**
  * 获得效果：剪影扫描光带一次性播放（fire-and-forget，自带生命周期与自清）。
@@ -45,13 +46,21 @@ export function playGainSweep(unit, colorHex, { dir = 1, durMs = 230 } = {}) {
     const a = gauss.mul(mask).mul(fadeOut).mul(fadeIn).clamp(0.0, 1.0);
     return vec4(vec3(c.r, c.g, c.b).mul(a), a);
   })();
-  const mesh = new THREE.Mesh(bodyMesh.geometry, mat);
+  // 正常播完由逐帧回调收尾。离场会直接清空单位的 tick，临时件必须同时归单位持有。
+  // 立绘的几何和贴图只借用，晚到的立绘可能在播放期间换件。
+  const gpu = unit._gpu.child('gainSweep');
+  const mesh = new THREE.Mesh(bodyMesh.geometry, gpu.own(mat));
   mesh.name = 'gainSweep';
   mesh.position.set(bodyMesh.position.x, bodyMesh.position.y, 0.86);
   mesh.renderOrder = 1;
   unit._standee.add(mesh);
   let el = 0;
   const untick = unit.addTick((dt) => {
+    mesh.geometry = bodyMesh.geometry;
+    if (bodyMesh.material.map?.image) {
+      t.value = bodyMesh.material.map;
+      uHasBody.value = 1;
+    }
     el += dt;
     const p = Math.min(1, el / (durMs / 1000));
     const eased = 1 - (1 - p) ** 2;             // power2.out：起步快、临尾减速
@@ -59,7 +68,7 @@ export function playGainSweep(unit, colorHex, { dir = 1, durMs = 230 } = {}) {
     if (p >= 1 || unit._dead) {
       untick();
       mesh.parent?.remove(mesh);
-      mat.dispose();
+      gpu.dispose();
     }
   });
   return true;
@@ -101,7 +110,8 @@ export function playShieldRings(unit, colorHex = 0x8fc3ff) {
       map: ringTexture(), color: colorHex, transparent: true, opacity: 0,
       blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
     });
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(R * 2, R * 2 * 0.5), mat); // 假透视：y 压半
+    const gpu = unit._gpu.child('shieldRing');
+    const mesh = new THREE.Mesh(gpu.own(new THREE.PlaneGeometry(R * 2, R)), gpu.own(mat)); // 假透视：y 压半
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.set(0, 0.15, 0.4);
     mesh.name = 'shieldRing';
@@ -117,8 +127,7 @@ export function playShieldRings(unit, colorHex = 0x8fc3ff) {
       if (p >= 1 || unit._dead) {
         untick();
         mesh.parent?.remove(mesh);
-        mat.dispose();
-        scheduleGpuDestroy(mesh.geometry);
+        gpu.dispose();
       }
     });
   };

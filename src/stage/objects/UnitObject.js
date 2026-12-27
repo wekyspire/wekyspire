@@ -24,7 +24,9 @@
 
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
-import { DEFERRED_ON, applyGbufHardTest } from '../post/gbufDepth.js'; // 本体特效挂 colorNode 的材质必须显式是 Node 材质（three.core 单例共享，混用安全）
+import { uv, length, smoothstep, oneMinus } from 'three/tsl';
+import { PoseMixer } from '../animator/PoseMixer.js';
+import { bodyType, createStandeeSkin } from '../animator/standeeSkin.js';
 import { UnitFxLayer } from '../fx/unitFxLayer.js';
 import { makeShieldDome, shieldDomeLevel } from '../fx/shieldDome.js';
 import { BLOOM_LAYER } from '../fx/bloomOffset.js';
@@ -131,6 +133,12 @@ export class UnitObject extends THREE.Group {
     // 立牌（底部锚定）：仿射动效只作用在 standee 子组
     this._standee = new THREE.Group();
     this._standee.name = 'standee';
+    this._standee.rotation.order = 'YXZ';
+    this.motion = new PoseMixer();
+    this._sockets = new Set();
+    this._skin = null;
+    this._stoop = this._stoopTarget = 0;
+    this._impactT = 0;
     this._billboard.add(this._standee);
     const w0 = standeeHeight * 0.72;
     this._body = new THREE.Mesh(
@@ -142,7 +150,7 @@ export class UnitObject extends THREE.Group {
     this._body.name = 'body';
     // deferred 路径：立牌对 G-buffer 深度做硬遮挡（forward 余量 pass 不写深度）；
     // 非 deferred 局不接入节点（构建期常量门控，前向零开销）
-    if (DEFERRED_ON) applyGbufHardTest(this._body.material);
+    options.gbufDepth?.applyHardTest(this._body.material);
     this._body.position.y = standeeHeight / 2;
     // bloom offset 通道（fx/bloomOffset.js）：本体常驻 BLOOM_LAYER——偏移 pass 每帧
     // 重渲一遍（单位寥寥几个 quad，代价可忽略），偏移量由本体补丁按 uBurn 现算现写
@@ -159,7 +167,9 @@ export class UnitObject extends THREE.Group {
     // （rig 层：不随尸体倾倒）
     this._hpBar = new THREE.Group();
     this._hpBar.name = 'hpBar';
-    this._hpBar.position.set(0, 3.4, 0.6);
+    this._shortEnemy = side === 'enemy' && standeeHeight <= 16;
+    this._statusLift = 0;
+    this._hpBar.position.set(0, this._shortEnemy ? 2.7 : 3.4, 0.6);
     this._rig.add(this._hpBar);
     this._hpBg = statusify(new THREE.Mesh(
       new THREE.PlaneGeometry(HP_BAR_WIDTH, HP_BAR_HEIGHT),
@@ -257,7 +267,7 @@ export class UnitObject extends THREE.Group {
     this._name = '';
     this._intentionT = Math.random() * Math.PI * 2;
 
-    this._breathT = Math.random() * Math.PI * 2; // 相位随机，避免全场同步呼吸
+    this._breathT = (Math.imul(_h, 0x9e3779b1) >>> 0) / 4294967296 * Math.PI * 2; // 同一角色复现相位
     this._dead = false;
     this._signature = null;
     this._lightTint = new THREE.Color(0xffffff); // 场景灯光染色（sampleStandeeTint 逐帧供给）
@@ -269,6 +279,18 @@ export class UnitObject extends THREE.Group {
     // VFX 固定四层宿主（L0 本体补丁 + L1–L3 overlay 槽位池；fx/unitFxLayer.js）——
     // 挂 billboard 的分组在这里建好，aura 配方只经它推 level
     this._fxLayer = new UnitFxLayer(this);
+    if (options.moonRim) {
+      this._fxLayer.body.moonRim = true;
+      // 脚下短影跟随重心和离地高度，立牌起跳时影子留在地上。
+      const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, color: 0x030714, fog: false });
+      m.opacityNode = oneMinus(smoothstep(0.02, 0.5, length(uv().sub(0.5)))).mul(0.72);
+      const shadow = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m);
+      shadow.rotation.x = -Math.PI / 2;
+      shadow.position.y = 0.18;
+      shadow.raycast = () => {};
+      this._rig.add(shadow);
+      this._footShadow = shadow;
+    }
     // 单位视图的 GPU 资源所有权：构造完成即整体登记（效果行是重建频繁的子 scope）
     this._gpu = new GpuResourceScope(`unit:${uniqueID}`);
     this._gpu.adopt(this);
@@ -278,27 +300,48 @@ export class UnitObject extends THREE.Group {
   /** 立牌纹理挂载（异步到图后调用）：替换占位色块，按图片纵横比重排平面。 */
   setArt(img) {
     const aspect = img.naturalWidth / img.naturalHeight;
-    this._gpu.release(this._body.material.map);
     const texture = this._gpu.create(() => {
       const t = new THREE.Texture(img);
       t.needsUpdate = true;
       t.colorSpace = THREE.SRGBColorSpace;
       return t;
     }, 'art');
-    this._body.material.map = texture;
+    this._gpu.replace(this._body.material, 'map', texture);
     this._body.material.color.set(0xffffff);
     this._body.material.needsUpdate = true;
     this._fxLayer?.body?.rebind?.(); // L0 着色链在立绘落地后建
-    this._gpu.disposeNow(this._body.geometry);
-    this._body.geometry = this._gpu.create(
-      () => new THREE.PlaneGeometry(this._standeeHeight * aspect, this._standeeHeight),
-      'bodyGeo',
-    );
+    this._skin = createStandeeSkin(this._standeeHeight * aspect, this._standeeHeight, this.bodyType, this._defId);
+    this._gpu.replace(this._body, 'geometry', this._skin.geometry, 'bodyGeo');
     this._groundRadius = this._standeeHeight * aspect * 0.5;
     this._hasArt = true;
   }
 
   get hasArt() { return this._hasArt; }
+  get bodyType() { return bodyType(this.side, this._defId); }
+
+  /** 立绘局部锚点，u 自左向右，v 自脚到头。 */
+  bodyAnchor(u, v) {
+    if (this._skin) return this._body.localToWorld(this._skin.point(u, v));
+    return this._standee.localToWorld(new THREE.Vector3(0, v * this._standeeHeight, 0));
+  }
+
+  // 挂件的父级是立绘网格。每帧在骨架变形后更新局部位置，换图时仍沿用原来的 UV 锚点。
+  bindSocket(object, u, v, depth = 0.25) {
+    const link = { object, u, v, depth };
+    this._sockets.add(link);
+    this._body.add(object);
+    this._placeSocket(link);
+    return () => {
+      this._sockets.delete(link);
+      this._body.remove(object);
+    };
+  }
+
+  _placeSocket({ object, u, v, depth }) {
+    if (this._skin) this._skin.point(u, v, object.position);
+    else object.position.set(0, this._standeeHeight * (v - 0.5), 0);
+    object.position.z += depth;
+  }
 
   /** 换形态（Boss 转阶段等）：记下变体并把立牌标成待重挂——取图与贴图由舞台做，
    *  美术没解码完就走缓存订阅回调补挂（与首挂同一条路）。返回是否真的换了。 */
@@ -347,9 +390,13 @@ export class UnitObject extends THREE.Group {
     });
     this._syncIntention(projection.intention, projection.isDead, projection.reviving);
     this._syncGuard(projection);
+    // 从显示态读取，残血压低重心，破防时下沉更明显。恢复守势后自行起身。
+    const ratio = projection.maxHp > 0 ? Math.max(0, projection.hp / projection.maxHp) : 0;
+    this._stoopTarget = projection.guard?.broken ? 1 : projection.maxHp > 0 ? Math.max(0, (0.32 - ratio) * 1.9) : 0;
     if (sig === this._signature) return false;
     this._signature = sig;
     this._dead = projection.isDead;
+    if (this._dead) this.clearMotion();
 
     // 数字文本：HP 比。效果有独立效果行（血条上方 fxRows）
     const text = `${projection.hp}/${projection.maxHp}`;
@@ -358,14 +405,11 @@ export class UnitObject extends THREE.Group {
       (b) => b.texture,
       'hpLabel',
     );
-    const old = this._labelMaterial.map;
-    this._labelMaterial.map = texture;
+    this._gpu.replace(this._labelMaterial, 'map', texture);
     this._labelMaterial.needsUpdate = true;
-    if (old && old !== texture) this._gpu.release(old);
     const w = width / this._ppw;
     const h = height / this._ppw;
-    this._gpu.disposeNow(this._label.geometry);
-    this._label.geometry = this._gpu.create(() => new THREE.PlaneGeometry(w, h), 'hpLabelGeo');
+    this._gpu.replace(this._label, 'geometry', new THREE.PlaneGeometry(w, h), 'hpLabelGeo');
     this._label.position.y = Math.max(
       -(HP_BAR_HEIGHT / 2 + h / 2 + 0.5),
       h / 2 - 3.1, // 钳住不沉进地板（hpBar 在脚底上方 3.4，标签底至少离地 0.3）
@@ -417,7 +461,6 @@ export class UnitObject extends THREE.Group {
 
     // 填充条：左锚定按比例缩短。血量变动走先快后慢补间（时长随幅度）；死亡/首帧
     // 直接落位。中途再变（多段/连击）从当前显示值续追，感受起点不重置
-    const ratio = projection.maxHp > 0 ? Math.max(0, projection.hp / projection.maxHp) : 0;
     if (this._hpShown == null || projection.isDead) {
       this._hpShown = ratio;
       this._hpAnim = null;
@@ -505,14 +548,11 @@ export class UnitObject extends THREE.Group {
       (b) => b.texture,
       'intention',
     );
-    const old = this._intentionMaterial.map;
-    this._intentionMaterial.map = texture;
+    this._gpu.replace(this._intentionMaterial, 'map', texture);
     this._intentionMaterial.needsUpdate = true;
-    if (old && old !== texture) this._gpu.release(old);
     const w = width / this._ppw;
     const h = height / this._ppw;
-    this._gpu.disposeNow(this._intention.geometry);
-    this._intention.geometry = this._gpu.create(() => new THREE.PlaneGeometry(w, h), 'intentionGeo');
+    this._gpu.replace(this._intention, 'geometry', new THREE.PlaneGeometry(w, h), 'intentionGeo');
     this._intention.visible = true;
     this._intention.userData.token = {
       type: 'intention',
@@ -533,14 +573,11 @@ export class UnitObject extends THREE.Group {
       (b) => b.texture,
       'shieldLabel',
     );
-    const old = this._shieldLabelMaterial.map;
-    this._shieldLabelMaterial.map = texture;
+    this._gpu.replace(this._shieldLabelMaterial, 'map', texture);
     this._shieldLabelMaterial.needsUpdate = true;
-    if (old && old !== texture) this._gpu.release(old);
     const w = width / this._ppw;
     const h = height / this._ppw;
-    this._gpu.disposeNow(this._shieldLabel.geometry);
-    this._shieldLabel.geometry = this._gpu.create(() => new THREE.PlaneGeometry(w, h), 'shieldLabelGeo');
+    this._gpu.replace(this._shieldLabel, 'geometry', new THREE.PlaneGeometry(w, h), 'shieldLabelGeo');
     // 敌人盾量排到盾徽外侧，避免盖住血条左段的破防点。
     const dir = this.side === 'enemy' ? -1 : 1;
     this._shieldLabel.position.set(dir * (1.1 + 0.35 + w / 2), 0, 0);
@@ -560,7 +597,12 @@ export class UnitObject extends THREE.Group {
     if (sig === this._fxSig) return;
     this._fxSig = sig;
     this._clearEffectRows();
-    let y = HP_BAR_HEIGHT / 2 + FX_ROW_GAP; // 第一行背板底缘
+    // 矮小敌人的状态放在头顶与意图之间，避免一行「融合」就遮住整张脸。
+    // 仍挂 hpBar，沿用显隐、拾取和死亡回收。血条不向下挤到回合按钮。
+    const bottom = this._shortEnemy
+      ? this._standeeHeight + 0.72 - this._hpBar.position.y
+      : HP_BAR_HEIGHT / 2 + FX_ROW_GAP;
+    let y = bottom;
     for (const e of effects) {
       const label = this._bakeLabel(effectRowMarkup(e));
       const icon = bakeEffectGlyph(e, this._ppw, this._anisotropy);
@@ -600,6 +642,7 @@ export class UnitObject extends THREE.Group {
       this._fxRows.push(row);
       y += bh + FX_ROW_GAP;
     }
+    this._statusLift = this._shortEnemy ? y - bottom : 0;
   }
 
   _clearEffectRows() {
@@ -635,6 +678,10 @@ export class UnitObject extends THREE.Group {
       }
     }
     if (this._flashT > 0) this._flashT -= dt;
+    if (this._impactT > 0) {
+      this._impactT = Math.max(0, this._impactT - dt);
+      this._fxLayer.body.uHit.value = this._impactT / 0.16;
+    }
     // 血量补间推进：cubic-out（先快后慢），走完置空；死亡/新变动由 setUnit 重置
     if (this._hpAnim) {
       const a = this._hpAnim;
@@ -653,15 +700,54 @@ export class UnitObject extends THREE.Group {
     }
     if (this._intention.visible) {
       this._intentionT += dt * 2.0;
-      const base = this._standeeHeight + INTENTION_LIFT + INTENTION_STRIP_H / 2;
+      const base = this._standeeHeight + this._statusLift + INTENTION_LIFT + INTENTION_STRIP_H / 2;
       this._intention.position.y = base + 0.35 * Math.sin(this._intentionT);
     }
     if (this._dead) return;
-    this._breathT += dt * 2.2;
-    // 呼吸 × 姿态合成：squash/widen 是行动演出的压扁撑宽，lean 是绕脚前倾
-    this._standee.scale.y = (1 + 0.02 * Math.sin(this._breathT)) * this._pose.squash;
-    this._standee.scale.x = this._pose.widen;
-    this._standee.rotation.z = this._pose.lean;
+    const kind = this.bodyType;
+    this._breathT += dt * (kind === 'flight' ? 3.4 : 2.2);
+    this._stoop = THREE.MathUtils.damp(this._stoop, this._stoopTarget, 10, dt);
+    if (Math.abs(this._stoop - this._stoopTarget) < 0.001) this._stoop = this._stoopTarget;
+    const p = this.motion.read();
+    const breath = Math.sin(this._breathT);
+    const air = kind === 'flight';
+    const stiff = kind === 'shell' || this.side === 'player';
+    const h = this._standeeHeight;
+    // 行动、受力、呼吸最后一次性合成。往前冲与后仰只动立牌，血条、意图和槽位始终稳定。
+    const body = this._standee;
+    body.position.set(p.step * h, (p.lift + (air ? (1 + breath) * 0.022 : 0)) * h, 0);
+    body.rotation.set(p.pitch, p.yaw, this._pose.lean - p.roll, 'YXZ');
+    body.scale.set(
+      Math.max(0.55, 1 + p.width) * this._pose.widen,
+      Math.max(0.45, 1 + p.stretch + (stiff ? 0.009 : 0.021) * breath) * this._pose.squash, 1,
+    );
+    this._skin?.apply(p, this._stoop);
+    for (const link of this._sockets) this._placeSocket(link);
+    if (this._footShadow) {
+      const size = Math.max(0.45, 1 - Math.max(0, body.position.y) / (h * 0.65));
+      this._footShadow.position.x = body.position.x;
+      this._footShadow.scale.set(this._groundRadius * 1.2 * size, h * 0.29 * size, 1);
+    }
+  }
+
+  /** 先交还所有动作轨，再把倾倒轴留给死亡/复苏剧本。 */
+  clearMotion() {
+    this.motion.clear();
+    this._skin?.reset();
+    this._stoop = this._stoopTarget = 0;
+    this._standee.position.set(0, 0, 0);
+    this._standee.rotation.set(0, 0, 0);
+    this._standee.scale.set(1, 1, 1);
+    this._impactT = this._fxLayer.body.uHit.value = 0;
+  }
+
+  /** 短促的受光面扫亮，手绘的暗部和颜色仍然保留。dir 是冲量方向。 */
+  impactLight(hex, dir) {
+    const fx = this._fxLayer.body;
+    fx.uHitColor.value.set(hex);
+    fx.uHitDir.value = dir;
+    this._impactT = 0.16;
+    fx.uHit.value = 1;
   }
 
   /** 场景灯光染色（有立牌图才生效；闪红窗口内只记录不覆盖）。 */
@@ -716,6 +802,9 @@ export class UnitObject extends THREE.Group {
   get highlighted() { return !!this._ring; }
 
   dispose() {
+    this.clearMotion();
+    this._skin = null;
+    this._sockets.clear();
     this._fxLayer.dispose(); // fx 宿主先收：overlay 件摘钩销材质，L0 随本体材质消亡
     // 部件自检：部件把收尾挂在 userData.dispose（orbs 等）——
     // 单位视图消亡（死亡移除/舞台销毁）时统一摘部件、停 tick、释放部件材质

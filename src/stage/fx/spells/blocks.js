@@ -18,7 +18,7 @@
 import * as THREE from 'three';
 import { uniform, uv, vec3, vec4 } from 'three/tsl';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
-import { pinGpuResource, releaseGpuResource, scheduleGpuDestroy } from '../../gpuResources.js';
+import { pinGpuResource, releaseGpuResource } from '../../gpuResources.js';
 import { additiveLight } from '../../post/passes.js';
 import { WORLD_HEIGHT, UI_CAMERA_LOOK_AT_Y } from '../../StageManager.js';
 import { slashShade, darkSlashShade, projectileShade, tracerShade, crystalShade, globShade, hexSigilShade, ringFlashShade, punchShade, fireBurstShade, beamShade, fireOrbShade, groundRingShade, SLASH_QUAD_SPAN, PUNCH_QUAD_SPAN } from './shaders.js';
@@ -51,10 +51,10 @@ export function warmSpellQuad(key, mkQuad) {
     console.warn('[fx/spells] 预热建件异常（忽略）：', err);
   }
 }
-export function compileWarmSpellQuads(renderer, camera) {
+export async function compileWarmSpellQuads(compile) {
   if (!_warmScene.children.length) return false;
   try {
-    renderer.compileAsync(_warmScene, camera);
+    await compile(_warmScene);
     return true;
   } catch (err) {
     console.warn('[fx/spells] 预热编译异常（忽略）：', err);
@@ -98,26 +98,45 @@ export function spellQuad({ shade, width, height, name, segX = 1, segY = 1 }) {
   return { quad, geo, mat, release };
 }
 
-/**
- * 借灯 punch（快起慢落；灯池铁律见文件头块纪律——演出中途 new 灯 = 全场景重编译，
- * 一律借 light:fxN 池灯只推参数）。返回 promise：调用方自选 await / spawn / 悬空
- * （无灯 = 降级路径时返回 null，配合 Promise.all([...].filter(Boolean)) 收口）。
- * 起始强度**不归零**：交叠借同一盏（多目标错峰）时归零会把进行中的 pulse 拍断出
- * 跳变——池灯闲置恒 0，无竞争时 tween 起点本就是 0。
- */
+// 舞台预置的三盏灯不能在战斗途中增减。fx0 在首领转段时会被挂到角色身上，
+// 保持其局部坐标和常亮强度。瞬时效果优先使用原槽，冲突时借另一个空闲的世界灯。
+const pulses = new WeakSet();
+function borrowLamp(ctx, deps, name) {
+  if (!name || ctx.killed) return null;
+  for (const key of new Set([name, 'light:fx1', 'light:fx2'])) {
+    const lamp = deps.cast?.get?.(key);
+    if (!lamp || pulses.has(lamp) || (lamp.parent && !lamp.parent.isScene)) continue;
+    pulses.add(lamp);
+    let live = true;
+    const release = () => {
+      if (!live) return;
+      live = false;
+      pulses.delete(lamp);
+      if (!lamp.parent || lamp.parent.isScene) lamp.intensity = 0;
+    };
+    ctx.onKill(release);
+    return { lamp, release, active: () => live && (!lamp.parent || lamp.parent.isScene) };
+  }
+  return null;
+}
+
+/** 快起慢落。所有灯都有主人时省略这一次补光，保留主体演出。 */
 export function lampPulse(ctx, deps, {
   name = 'light:fx1', at = null, color = [1, 1, 1], peak = 600, attackMs = 80, decayMs = 320,
 } = {}) {
-  const lamp = deps.cast?.get?.(name) ?? null;
-  if (!lamp) return null;
+  const loan = borrowLamp(ctx, deps, name);
+  if (!loan) return null;
+  const { lamp, release, active } = loan;
   lamp.color.setRGB(color[0], color[1], color[2]);
   if (at) lamp.position.set(at.x, at.y, at.z ?? 0);
-  const job = (async () => {
-    await ctx.tweenRaw(lamp, { intensity: peak }, { durationMs: attackMs, ease: 'power2.out' });
-    await ctx.tweenRaw(lamp, { intensity: 0 }, { durationMs: decayMs, ease: 'power2.in' });
+  const state = { power: lamp.intensity };
+  const apply = value => { if (active()) lamp.intensity = value; };
+  return (async () => {
+    try {
+      await ctx.tweenRaw(state, { power: peak }, { durationMs: attackMs, ease: 'power2.out', onUpdate: apply });
+      await ctx.tweenRaw(state, { power: 0 }, { durationMs: decayMs, ease: 'power2.in', onUpdate: apply });
+    } finally { release(); }
   })();
-  ctx.onKill(() => { lamp.intensity = 0; });
-  return job;
 }
 
 /**
@@ -132,7 +151,7 @@ export async function arcProjectile(ctx, deps, {
   color = [1.0, 0.45, 0.18], hot = [1.0, 0.85, 0.63],
   size = 2.4, ms = 320, arcH = 7,
   stretch = 1.35,   // 前向拉伸比（拳风/箭矢类快件拉大读「破空」）
-  lampName = 'light:fx0', lampIntensity = 700,
+  lampName = 'light:fx2', lampIntensity = 700,
   trail = null,   // { color, speed?, size?, ttl? }：沿途微粒尾迹（每 ~70ms 两颗）
   track = null,   // 目标单位（登记抵达承诺；缺省不登记）
   arcJitter = 0,
@@ -140,6 +159,7 @@ export async function arcProjectile(ctx, deps, {
                   // 伪随机感、端点锚定包络）——火花乱射的「窜」读感
   dartFreq = 1,   // 摆尾频率系数：短飞行（<300ms）下 dF1 4.5-8Hz 一屏只走十几帧，
                   // 高频摆会走样成抖直线——<1 换成少而大的甩（窜天猴的慢摆S弯）
+  onFlight = null, // 飞行进度与当前世界点，给贴着真实弹道走的尾焰
   fire = false,   // 火系投射物：换 fireOrbShade（fbm 火面+头尾不对称+破边）——
                   // 平滑高斯「发光团」不够审美线
   shape = 'orb',  // 投射物形状：'orb' = projectileShade 光珠（缺省）；'tracer' =
@@ -167,12 +187,13 @@ export async function arcProjectile(ctx, deps, {
   // XY 角会让长条和实际飞行线错开。有真相机时把条带 billboard 到相机平面，
   // 局部 x 取相机空间弦向（横向比例在两侧同倍缩放，投影后方向一致）。
   const cam = deps.renderCamera ?? deps.camera;
-  const camQ = (shape === 'tracer' && cam && typeof cam.getWorldQuaternion === 'function')
+  const camQ = ((fire || shape === 'tracer') && cam && typeof cam.getWorldQuaternion === 'function')
     ? cam.getWorldQuaternion(new THREE.Quaternion())
     : null;
+  const inv = camQ?.clone().invert();
+  const tangent = new THREE.Vector3();
   let screenAngle = null;
   if (camQ) {
-    const inv = camQ.clone().invert();
     const dc = new THREE.Vector3(
       to.x - from.x, to.y - from.y, (to.z ?? 0) - (from.z ?? 0),
     ).applyQuaternion(inv);
@@ -216,11 +237,11 @@ export async function arcProjectile(ctx, deps, {
     quad.rotation.z = lockedRotation;
   }
   deps.scene.add(quad);
-  const lamp = deps.cast?.get?.(lampName) ?? null;
+  const loan = lampIntensity > 0 ? borrowLamp(ctx, deps, lampName) : null;
+  const lamp = loan?.lamp;
   if (lamp) { lamp.color.setRGB(color[0], color[1], color[2]); lamp.intensity = 0; }
   ctx.onKill(() => {
     release();
-    if (lamp) lamp.intensity = 0;
     arrive?.();
   });
   if (trail) {
@@ -247,10 +268,11 @@ export async function arcProjectile(ctx, deps, {
     );
     if (!camQ) quad.rotation.z = lockedRotation ?? Math.atan2(to.y - from.y, to.x - from.x);
     quad.scale.set(stretch, 1.0, 1);
+    onFlight?.(t, quad.position);
     uPhase.value = 10;
     await ctx.wait(3000);
     release();
-    if (lamp) lamp.intensity = 0;
+    loan?.release();
     arrive?.();   // hold 是排障画布：立即放行节拍，不悬停等待方
     return;
   }
@@ -266,26 +288,30 @@ export async function arcProjectile(ctx, deps, {
         u * (from.z ?? 0) + t * (to.z ?? 0),
       );
       // 朝速度方向自旋（弧线切线 + 摆尾速度）+ 前向拉伸；曳光弹锁死发射弦朝向
-      if (lockedRotation == null && !camQ) {
-        const vx = to.x - from.x;
-        const vy = (to.y - from.y) + arcH * Math.PI * Math.cos(Math.PI * t);
-        const sx = darting > 0 ? (swayOf(Math.min(1, t + 0.02)) - s) / (0.02 * (ms / 1000)) : 0;
-        const sy = darting > 0 ? (swayOf(Math.min(1, t + 0.02)) - s) / (0.02 * (ms / 1000)) : 0;
-        quad.rotation.z = Math.atan2(vy + ny * sy, vx + nx * sx);
+      if (shape !== 'tracer') {
+        const dv = darting > 0 ? (swayOf(Math.min(1, t + 0.02)) - s) / 0.02 : 0;
+        tangent.set(dx0 + nx * dv, dy0 + arcH * Math.PI * Math.cos(Math.PI * t) + ny * dv,
+          (to.z ?? 0) - (from.z ?? 0));
+        // 火面有明确头尾，斜视下的竖向分量含纵深。先转进相机平面再取切线。
+        if (inv) tangent.applyQuaternion(inv);
+        const angle = Math.atan2(tangent.y, tangent.x);
+        if (camQ) { quad.quaternion.copy(camQ); quad.rotateZ(angle); }
+        else quad.rotation.z = angle;
       }
+      onFlight?.(t, quad.position);
       // 发射段生长（fadeInMs）：从 0.15 长到 1（smoothstep 加速）——口部成形的读感
       const g = fadeInMs > 0 ? Math.min(1, (t * ms) / fadeInMs) : 1;
       const gs = g < 1 ? 0.15 + 0.85 * (g * g * (3 - 2 * g)) : 1;
       quad.scale.set(stretch * gs, gs, 1);
       uPhase.value = t * 20;   // shader 闪烁相位（单调即可）
-      if (lamp) {
+      if (loan?.active()) {
         lamp.position.copy(quad.position);
         lamp.intensity = lampIntensity * Math.sin(Math.min(1, t * 1.6) * Math.PI * 0.5);
       }
     },
     onComplete: () => {
       release();
-      if (lamp) lamp.intensity = 0;
+      loan?.release();
       arrive?.();
     },
   });
@@ -392,7 +418,7 @@ export async function slashSweep(ctx, deps, {
     dark.rotation.z = angle * dir;
     dark.position.set(at.x, at.y + yOff, (at.z ?? 0) + z - 0.5);   // yOff：上移避开血条/UI 行
     deps.scene.add(dark);
-    ctx.onKill(() => { deps.scene.remove(dark); scheduleGpuDestroy(dark.geometry); dark.material.dispose(); });
+    ctx.onKill(() => { deps.scene.remove(dark); releaseGpuResource(dark.geometry); releaseGpuResource(dark.material); });
   }
   const dbgV = SPELL_DEBUG;
   const uDbg = uniform(dbgV === 'color' ? 3.0 : dbgV === 'energy' ? 2.0 : dbgV === 'shape' ? 1.0 : 0.0);
@@ -409,7 +435,7 @@ export async function slashSweep(ctx, deps, {
     uProg.value = 0.5; if (dProg) dProg.value = 0.5;
     await ctx.wait(3000);
     release();
-    if (dark) { deps.scene.remove(dark); scheduleGpuDestroy(dark.geometry); dark.material.dispose(); }
+    if (dark) { deps.scene.remove(dark); releaseGpuResource(dark.geometry); releaseGpuResource(dark.material); }
     return;
   }
   // 灯 punch（借光池）：扫掠期间目标被冷白照亮——「刃是光源」的环境证据
@@ -431,7 +457,7 @@ export async function slashSweep(ctx, deps, {
     },
     onComplete: () => {
       release();
-      if (dark) { deps.scene.remove(dark); scheduleGpuDestroy(dark.geometry); dark.material.dispose(); }
+      if (dark) { deps.scene.remove(dark); releaseGpuResource(dark.geometry); releaseGpuResource(dark.material); }
     },
   });
 }
@@ -662,7 +688,7 @@ export function dreadVeil(ctx, deps) {
   deps.uiScene?.add(quad);
   const state = { v: 0 };
   const apply = () => { mat.opacity = state.v; quad.visible = state.v > 0.005; };
-  ctx.onKill(() => { deps.uiScene?.remove(quad); scheduleGpuDestroy(quad.geometry); mat.dispose(); });
+  ctx.onKill(() => { deps.uiScene?.remove(quad); releaseGpuResource(quad.geometry); releaseGpuResource(mat); });
   return {
     set: (level, ms, ease = 'power2.in') =>
       ctx.tweenRaw(state, { v: Math.max(0, level) }, { durationMs: ms, ease, onUpdate: apply }),
@@ -687,7 +713,7 @@ export async function screenFlash(ctx, deps, {
   quad.position.set(0, UI_CAMERA_LOOK_AT_Y, 489);
   quad.renderOrder = 999;
   deps.uiScene?.add(quad);
-  ctx.onKill(() => { deps.uiScene?.remove(quad); scheduleGpuDestroy(quad.geometry); mat.dispose(); });
+  ctx.onKill(() => { deps.uiScene?.remove(quad); releaseGpuResource(quad.geometry); releaseGpuResource(mat); });
   const state = { v: 0 };
   const apply = () => { mat.opacity = state.v; quad.visible = state.v > 0.005; };
   if (attackMs > 0) {
@@ -698,5 +724,5 @@ export async function screenFlash(ctx, deps, {
   await ctx.tweenRaw(state, { v: 0 }, {
     durationMs: ms, ease: 'power2.out', onUpdate: apply,
   });
-  deps.uiScene?.remove(quad); scheduleGpuDestroy(quad.geometry); mat.dispose();
+  deps.uiScene?.remove(quad); releaseGpuResource(quad.geometry); releaseGpuResource(mat);
 }

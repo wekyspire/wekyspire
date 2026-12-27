@@ -230,6 +230,15 @@ export function generateTerrain(rng, recipe, keepout, anchors = [], bounds = {})
   for (const [t, d, lv] of [['basin', 1, 1], ['fissure', 1, 1], ['platform', 1, 1]]) skirt(t, d, lv);
   for (const [t, d, lv] of [['basin', 2, 0.5], ['fissure', 2, 0.5], ['platform', 2, 0.5]]) skirt(t, d, lv);
 
+  // 坡脚和裂口外沿在噪声之后生成。要塞的展台、立柱、火盆和演员脚下再次压平到整格边界。
+  if (recipe.layout) for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    const k = at(i, j);
+    if (!h[k] && cat[k] === 'flat') continue;
+    if (keepout.hard.some(r => rectDist(cx(i), cz(j), r) <= CELL * Math.SQRT1_2)) {
+      cat[k] = 'flat';
+      h[k] = 0;
+    }
+  }
   // ---- 6) 0.5 量化（台阶体素感）----
   for (let k = 0; k < h.length; k++) h[k] = Math.round(h[k] / QUANT) * QUANT;
 
@@ -303,10 +312,11 @@ const CAT_COLOR = {
 };
 const colTone = (i, j) => ((((i * 73 + j * 151) % 17) + 17) % 17) / 17 * 0.1 - 0.05; // 确定性逐块调色
 
-export function buildTerrain(grid) {
+export function buildTerrain(grid, paving = null) {
   const { nx, nz, cell, x0, z0, h, cat } = grid;
-  const gap = 0.18; // 块间细缝：顶视读出体素拼砌（缝底是柱侧阴影，不用额外几何）
-  const size = cell - gap;
+  const gap = paving ? 0.095 : 0.18;
+  // 相同高度、相同材质的邻格可以共用一块条石。保留原来的高度查询和断层轮廓。
+  const used = paving && new Uint8Array(nx * nz);
   const solid = new THREE.Group();
   solid.name = 'terrain';
   // 统一深基柱：每格柱从 BASE 直通顶面——裂缝/坑格是真洞（顶面深、
@@ -315,12 +325,31 @@ export function buildTerrain(grid) {
   for (let j = 0; j < nz; j++) {
     for (let i = 0; i < nx; i++) {
       const k = j * nx + i;
-      const top = h[k];
-      const c = cat[k];
-      const x = x0 + (i + 0.5) * cell; const z = z0 + (j + 0.5) * cell;
-      const H = top - BASE; // 顶面恒在 BASE 之上（最深裂缝 -11.5 > BASE）
-      const color = (CAT_COLOR[c] || CAT_COLOR.flat)(top, colTone(i, j));
-      solid.add(K.put(K.box({ color, size: [size, H, size] }), x, (top + BASE) / 2, z));
+      if (used?.[k]) continue;
+      const top = h[k], c = cat[k];
+      let w = 1, d = 1;
+      if (paving && c === 'flat') {
+        const fits = n => !used[n] && h[n] === top && cat[n] === c;
+        const span = 2 + Math.floor(paving() * 3);
+        while (w < span && i + w < nx && fits(k + w)) w++;
+        if (j + 1 < nz && paving() < 0.76) {
+          let u = 0;
+          while (u < w && fits(k + nx + u)) u++;
+          if (u === w) d++;
+        }
+        used.fill(1, k, k + w);
+        if (d === 2) used.fill(1, k + nx, k + nx + w);
+      }
+      const x = x0 + (i + w * 0.5) * cell, z = z0 + (j + d * 0.5) * cell;
+      const H = top - BASE;
+      const tone = paving ? (paving() - 0.79) * 0.041 : colTone(i, j);
+      const color = (CAT_COLOR[c] || CAT_COLOR.flat)(top, tone);
+      const tile = K.box({ color, size: [cell * w - gap, H, cell * d - gap] });
+      if (paving && c === 'flat') {
+        if (paving() < 0.27) K.chip(tile, { corner: [paving() < 0.5 ? 1 : -1, 1, 1], amount: 0.029 });
+        K.gradeY(tile, color, shade(P.stone, -0.58));
+      }
+      solid.add(K.put(tile, x, (top + BASE) / 2, z));
     }
   }
   // 底衬板：封住块间细缝与洞底的视线（缝底/洞底见它而非夜空穹顶）——相机浅角度从缝穿过去

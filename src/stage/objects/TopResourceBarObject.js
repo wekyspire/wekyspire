@@ -17,7 +17,7 @@ import { WORLD_HEIGHT, UI_CAMERA_LOOK_AT_Y } from '../StageManager.js';
 import { sharedRelicArtCache } from '../art/relicArt.js';
 import { DECK_VIEW_Z } from './DeckChipObject.js';
 import { UI_FONT } from '../richtext/uiFont.js';
-import { scheduleGpuDestroy } from '../gpuResources.js';
+import { releaseGpuResource, replaceGpuResource } from '../gpuResources.js';
 
 const SLOT = 4.0;   // 单个遗物槽边长（世界单位）
 const GAP = 0.9;    // 槽间距
@@ -131,14 +131,11 @@ export class TopResourceBarObject extends THREE.Group {
 
   /** 窄条背板随内容尺寸重建（布局拍调用；烘焙廉价且低频）。 */
   _resizeStrip(w, h) {
-    this._strip.geometry.dispose(); // 换几何：旧件已不在渲染路径上
-    this._strip.geometry = new THREE.PlaneGeometry(w, h);
+    replaceGpuResource(this._strip, 'geometry', new THREE.PlaneGeometry(w, h));
     this._strip.position.set(0, 0, -0.4);   // 内容plane（z=0）之后绘制
-    const old = this._stripMaterial.map;
-    this._stripMaterial.map = bakeStrip(w, h, this._ppw);
+    replaceGpuResource(this._stripMaterial, 'map', bakeStrip(w, h, this._ppw));
     this._stripMaterial.color.set(0xffffff);
     this._stripMaterial.needsUpdate = true;
-    scheduleGpuDestroy(old);
   }
 
   /** 金币数值：签名不变不重烘。 */
@@ -147,14 +144,11 @@ export class TopResourceBarObject extends THREE.Group {
     if (sig === this._moneySig) return;
     this._moneySig = sig;
     const { texture, width, height } = this._bake(`金币 ${amount}`);
-    const old = this._moneyMaterial.map;
-    this._moneyMaterial.map = texture;
+    replaceGpuResource(this._moneyMaterial, 'map', texture);
     this._moneyMaterial.color.set(0xffffff);
     this._moneyMaterial.needsUpdate = true;
-    scheduleGpuDestroy(old);
     this._moneyWidth = width / this._ppw;
-    this._moneyLabel.geometry.dispose(); // 换几何：旧件已不在渲染路径上
-    this._moneyLabel.geometry = new THREE.PlaneGeometry(this._moneyWidth, height / this._ppw);
+    replaceGpuResource(this._moneyLabel, 'geometry', new THREE.PlaneGeometry(this._moneyWidth, height / this._ppw));
     this._layout();
   }
 
@@ -207,12 +201,12 @@ export class TopResourceBarObject extends THREE.Group {
     this._unsubArt?.();   // 退订加载监听（防幽灵顶栏）
     for (const id of this._slotPickIds) this._picker?.removePickable(id);
     this._slotPickIds = [];
-    scheduleGpuDestroy(this._strip.geometry);
-    scheduleGpuDestroy(this._stripMaterial.map);
-    this._stripMaterial.dispose();
-    scheduleGpuDestroy(this._moneyLabel.geometry);
-    scheduleGpuDestroy(this._moneyMaterial.map);
-    this._moneyMaterial.dispose();
+    releaseGpuResource(this._strip.geometry);
+    releaseGpuResource(this._stripMaterial.map);
+    releaseGpuResource(this._stripMaterial);
+    releaseGpuResource(this._moneyLabel.geometry);
+    releaseGpuResource(this._moneyMaterial.map);
+    releaseGpuResource(this._moneyMaterial);
     for (const child of [...this._relicRow.children]) disposeSubtree(child);
   }
 }
@@ -244,9 +238,9 @@ function bakeStrip(w, h, ppw) {
 // 直销毁 = GPUValidationError「Destroyed texture used in a submit」）。
 function disposeSubtree(root) {
   root.traverse((o) => {
-    scheduleGpuDestroy(o.geometry);
-    scheduleGpuDestroy(o.material?.map);
-    o.material?.dispose?.();
+    releaseGpuResource(o.geometry);
+    releaseGpuResource(o.material?.map);
+    releaseGpuResource(o.material);
   });
   root.parent?.remove(root);
 }

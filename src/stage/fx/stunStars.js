@@ -7,7 +7,7 @@
 // additive 微过 bloom 阈（×1.9 的亮黄闪烁）；挂宿主层 L3 分组。
 // 总控一个标量 setLevel(0..1)；逐帧走 unit.addTick；dispose 由宿主层统一调。
 import * as THREE from 'three';
-import { pinGpuResource } from '../gpuResources.js';
+import { pinGpuResource, releaseGpuResource } from '../gpuResources.js';
 
 let _starTex = null; // 五角星纹理缓存（全体件共享，dispose 不销）
 function starTexture() {
@@ -102,7 +102,7 @@ export function makeStunStars(layer, { color = 0xffd34c } = {}) {
   const dispose = () => {
     untick();
     group.parent?.remove(group);
-    for (const s of stars) for (const p of [s.main, ...s.trail]) p.material.dispose(); // 纹理共享缓存，不销
+    for (const s of stars) for (const p of [s.main, ...s.trail]) releaseGpuResource(p.material); // 纹理共享缓存，不销
   };
   return {
     group,

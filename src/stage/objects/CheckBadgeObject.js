@@ -7,7 +7,7 @@
 // 宿主必须自己 dispose 徽标（PanelObject 的卡面清理里做了）。
 
 import * as THREE from 'three';
-import { scheduleGpuDestroy } from '../gpuResources.js';
+import { releaseGpuResource } from '../gpuResources.js';
 
 const PX_PER_WU = 10;
 
@@ -28,9 +28,9 @@ export class CheckBadgeObject extends THREE.Mesh {
   }
 
   dispose() {
-    scheduleGpuDestroy(this.geometry);
-    this.material.map?.dispose?.();
-    this.material.dispose();
+    releaseGpuResource(this.geometry);
+    releaseGpuResource(this.material.map);
+    releaseGpuResource(this.material);
   }
 }
 

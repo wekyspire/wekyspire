@@ -17,8 +17,7 @@
 // kill 语义（结构化取消）：kill() 后所有在途 wait/tween/waitEvent 立即以
 // ScriptKilled 拒绝 → 协程沿 await 链直接展开退出，**后续语句不再执行**
 // （防场景拆除后残段继续改世界）；onKill 注册的清理函数同步执行。
-// kill 是拆除级语义：animator 注册对象的补间被杀时其状态机停在 animating，
-// 由下一次 animate 自愈（注册表随舞台销毁的场合无需处理）。
+// kill 会把注册对象的当前补间交还给 StageAnimator，旧句柄无法覆盖新接管的动画。
 import { gsapTween } from '../animator/StageAnimator.js';
 
 const KILLED = Symbol('fx-script-killed');
@@ -51,9 +50,9 @@ export class ScriptContext {
    *  协程不停在半空（gsap kill 不放 onComplete），但剧本也不中断——后续步骤若依赖
    *  到位语义请自行校验对象状态。 */
   tween(id, to, opts = {}) {
-    return this._track((done, setCancel) => {
+    return this._track((done, setCancel, guard) => {
       const handle = this._animator?.animate(id, to, {
-        ...opts,
+        ...opts, onUpdate: guard(opts.onUpdate),
         onComplete: () => done(),
         onInterrupt: () => done(),
       }) ?? null;
@@ -64,8 +63,12 @@ export class ScriptContext {
 
   /** 补间非注册对象（灯光/道具/相机等裸 Object3D/普通对象），直达 gsap。 */
   tweenRaw(target, to, opts = {}) {
-    return this._track((done, setCancel) => {
-      const handle = gsapTween(target, to, { ...opts, onComplete: () => done() });
+    return this._track((done, setCancel, guard) => {
+      // 先执行块自己的抵达/回收回调，再唤醒剧本。不能覆盖调用者的 onComplete，
+      // 否则弹道回执及临时件释放会一直拖到整个父剧本收尾。
+      const handle = gsapTween(target, to, {
+        ...opts, onUpdate: guard(opts.onUpdate), onComplete: () => done(undefined, opts.onComplete),
+      });
       setCancel(() => { try { handle?.kill(); } catch (_) {} });
     });
   }
@@ -73,9 +76,9 @@ export class ScriptContext {
   /** 自管轨迹补间（animateCustom 包装：onUpdate(t) 逐帧进度，t∈[0,1]）。
    *  他杀提前 resolve（同 tween 的语义，见上）。 */
   custom(id, { durationMs = 300, ease, delayMs = 0, onUpdate = null } = {}) {
-    return this._track((done, setCancel) => {
+    return this._track((done, setCancel, guard) => {
       const handle = this._animator?.animateCustom(id, {
-        durationMs, ease, delayMs, onUpdate,
+        durationMs, ease, delayMs, onUpdate: guard(onUpdate),
         onComplete: () => done(),
         onInterrupt: () => done(),
       }) ?? null;
@@ -152,7 +155,11 @@ export class ScriptContext {
 
   // body(done, setCancel) 同步执行；done 幂等（kill 后或重复调用变 no-op）。
   _track(body) {
-    if (this._killed) return Promise.reject(new ScriptKilled());
+    if (this._killed) {
+      const cancelled = Promise.reject(new ScriptKilled());
+      cancelled.catch(() => {});
+      return cancelled;
+    }
     const entry = { cancel: () => {}, reject: null };
     this._pending.add(entry);
     let resolveRef;
@@ -161,17 +168,29 @@ export class ScriptContext {
       resolveRef = resolve;
     });
     let settled = false;
-    const done = (value) => {
+    const done = (value, onComplete) => {
       if (settled || !this._pending.has(entry)) return;
       settled = true;
       this._pending.delete(entry);
+      try { onComplete?.(); } catch (e) { entry.reject(e); return; }
       resolveRef(value);
     };
-    try {
-      body(done, (fn) => { entry.cancel = fn; });
-    } catch (err) {
-      this._pending.delete(entry);
+    // onUpdate 在 GSAP 的帧回调中执行，异步协程外的异常需要沿当前补间退回。
+    // 先摘记录再停句柄，避免中断回执抢先把这一拍当成正常抵达。
+    const fail = err => {
+      if (settled || !this._pending.delete(entry)) return;
+      settled = true;
+      try { entry.cancel(); } catch (_) {}
       entry.reject(err);
+    };
+    const guard = fn => fn && (value => {
+      if (settled || this._killed) return;
+      try { fn(value); } catch (err) { fail(err); }
+    });
+    try {
+      body(done, (fn) => { entry.cancel = fn; }, guard);
+    } catch (err) {
+      fail(err);
     }
     p.catch(() => {}); // fire-and-forget 调用位不 await，kill 拒绝不得成未处理拒绝
     return p;
@@ -181,10 +200,11 @@ export class ScriptContext {
     if (this._killed) return;
     this._killed = true;
     for (const entry of this._pending) {
+      // 先摘后停。停止句柄时同步发出的完成回执不能把取消当成命中。
+      this._pending.delete(entry);
       try { entry.cancel(); } catch (_) {}
       entry.reject(new ScriptKilled());
     }
-    this._pending.clear();
     this._dispose();
   }
 
@@ -208,8 +228,12 @@ export function runScript(fn, opts = {}) {
       return { killed: ctx.killed };
     } catch (err) {
       if (isScriptKill(err)) return { killed: true };
+      // Promise.all 的一条轨异常时，其余轨也必须在回收灯光和挂件前停下。
+      // 外部仍能区分主动中断与脚本错误。
+      const result = { killed: ctx.killed, error: err };
+      ctx.kill();
       console.error('[fx/script] 剧本异常（已吞，不影响节拍链）:', err);
-      return { killed: ctx.killed, error: err };
+      return result;
     } finally {
       ctx._dispose();
     }

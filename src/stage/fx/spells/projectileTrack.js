@@ -6,7 +6,8 @@
 // 也有超时——投射物被连杀/保险丝强杀时节拍链不许挂。
 export function createProjectileTracker() {
   const queues = new Map();   // uid → Promise[]（已登记未消费的抵达承诺）
-  const waiters = new Map();  // uid → [resolve]（等登记出现的 acquire）
+  const waiters = new Map();  // uid → [accept]（等登记出现的 acquire）
+  const pending = new Set();  // 仍在等登记或到达的节拍，换卡、拆台时一起放行
 
   // 发射侧（arcProjectile track 参数）：登记一次「飞向 unit 的飞行」
   function track(unit, flight) {
@@ -19,34 +20,39 @@ export function createProjectileTracker() {
     queues.set(uid, q);
   }
 
-  // 消费侧（伤害节拍）：取该单位下一发的抵达承诺； resolves Promise<flight|null>
+  // 消费侧等登记和到达两件事。同一时刻只挂一只保险计时器，正常落地也同步清除。
   function acquire(unit, { registerMs = 120, timeoutMs = 900 } = {}) {
     const uid = unit?.uniqueID;
     if (uid == null) return Promise.resolve(null);
-    const q = queues.get(uid);
-    if (q?.length) {
-      const flight = q.shift();
-      // 抵达等待 cap：飞行承诺正常由 arcProjectile 落定/被杀解决，超时纯兜底
-      return Promise.resolve(Promise.race([
-        flight, new Promise(r => setTimeout(r, timeoutMs)),
-      ]));
-    }
-    return new Promise((resolve) => {
-      const entry = (flight) => {
-        clearTimeout(t);
-        resolve(Promise.race([flight, new Promise(r => setTimeout(r, timeoutMs))]));
-      };
-      const ws = waiters.get(uid) ?? [];
-      ws.push(entry);
-      waiters.set(uid, ws);
-      const t = setTimeout(() => {
-        const cur = waiters.get(uid);
-        if (cur) {
-          const i = cur.indexOf(entry);
-          if (i >= 0) cur.splice(i, 1);
+    return new Promise(resolve => {
+      let timer;
+      const finish = value => {
+        if (!pending.delete(finish)) return;
+        clearTimeout(timer);
+        const ws = waiters.get(uid);
+        if (ws) {
+          const i = ws.indexOf(accept);
+          if (i >= 0) ws.splice(i, 1);
+          if (!ws.length) waiters.delete(uid);
         }
-        resolve(null);
-      }, registerMs);
+        resolve(value);
+      };
+      const accept = flight => {
+        clearTimeout(timer);
+        timer = setTimeout(() => finish(null), timeoutMs);
+        Promise.resolve(flight).then(finish, () => finish(null));
+      };
+      pending.add(finish);
+      const q = queues.get(uid);
+      if (q?.length) {
+        accept(q.shift());
+        if (!q.length) queues.delete(uid);
+      } else {
+        const ws = waiters.get(uid) ?? [];
+        ws.push(accept);
+        waiters.set(uid, ws);
+        timer = setTimeout(() => finish(null), registerMs);
+      }
     });
   }
 
@@ -54,7 +60,7 @@ export function createProjectileTracker() {
   // 不得漏进下一张卡的伤害拍
   function reset() {
     queues.clear();
-    for (const ws of waiters.values()) for (const w of ws) w(null);
+    for (const finish of pending) finish(null);
     waiters.clear();
   }
 
@@ -64,7 +70,7 @@ export function createProjectileTracker() {
 // 伤害拍两侧的共用门（主受击拍与命中爆点消费同一抵达时刻）：
 // tracked = 施术拍发射（tracker.acquire）；owned = 伤害拍自持发射（arrived() 回执）。
 export function trackedGate(tracker, unit) {
-  const p = (async () => { const f = await tracker.acquire(unit); if (f) await f; })();
+  const p = tracker.acquire(unit);
   return { gate: () => p };
 }
 export function ownedGate() {

@@ -23,8 +23,8 @@ export const CARD_BURN_MS = 750;
 
 /** 发动展示位锚点 = held（结算区）的静息位：_skillDisplay 的飞行落点，也是弹簧对
  *  「发动展示分流进 held 的主语卡」的跟踪目标（BattleStage._layoutAndTrack）。
- *  宾语展示不走这里（它的展示位 y=4 更高，同屏不叠卡，见本文件结算宾语展示）。 */
-export const HELD_ANCHOR = { x: 0, y: -2, z: 60, scale: 1.15, rotation: 0 };
+ *  主语停在骑士斜上方，避开前排、弹道、顶部资源条和中央的宾语展示。 */
+export const HELD_ANCHOR = { x: -26.5, y: 22, z: 60, scale: 0.78, rotation: 0 };
 
 export const cardBeats = {
   // 离场节拍：播放该卡的离场演出（弃/回库=飞行停车；焚毁=原地燃烧殆尽）并
@@ -192,8 +192,9 @@ export const cardBeats = {
   _addCardBeat(payload, finish) {
     const view = payload?.cardView;
     if (!view || payload?.toZone !== 'deck') return this._pulsePile('deck', finish);
+    const proxyId = `spawn:${payload.card.uniqueID}`;
     const object = new CardObject({
-      uniqueID: `spawn:${payload.card.uniqueID}`,
+      uniqueID: proxyId,
       cardWidth: CARD_WIDTH, cardHeight: CARD_HEIGHT, bakeFace: this._bakeFace,
     });
     object.setCard(view);
@@ -205,20 +206,22 @@ export const cardBeats = {
     object.scale.set(0.05, 0.05, 1);
     object.faceMesh.material.opacity = 0;
     this.uiScene.add(object);
-    this._tweenFactory(object, { scale: 1 }, {
+    // 从生成的第一帧起归舞台持有。拆台时 animator.cancelAll 同时收掉长开、淡入和飞行，
+    // 再由 _views 的清理路径注销 CardObject，避免旧牌回调落到已销毁的牌堆上。
+    this._views.set(proxyId, object);
+    this.animator.register(proxyId, object);
+    const grow = this.animator.animate(proxyId, { scale: 1 }, {
       durationMs: 200,
       ease: 'back.out(2)',
       onComplete: () => {
         this._pulsePile('deck');
-        // 瞬态对象不在 animator 注册表：直接驱动飞行（同一 _cardFlight 语言）
-        const proxyId = `spawn:${payload.card.uniqueID}`;
-        this._views.set(proxyId, object); // 借注册表项驱动 _cardFlight，飞完即摘除
         this._cardFlight(proxyId, { ...PILE_POSITIONS.deck, z: 40, scale: 0.5 }, {
           fade: 'out',
           tilt: 0.14,
           ease: 'power1.in',
           durationMs: 340,
           onDone: () => {
+            this.animator.unregister(proxyId);
             this._views.delete(proxyId);
             this.uiScene.remove(object);
             object.dispose();
@@ -228,7 +231,7 @@ export const cardBeats = {
       },
     });
     // 生成淡入与弹性放缩并行（材质不透明度 0→1）
-    this._tweenFactory(object.faceMesh.material, { opacity: 1 }, { durationMs: 200 });
+    grow.to(object.faceMesh.material, { opacity: 1, duration: 0.2, ease: 'power2.out' }, 0);
   },
   // 卡牌飞行（区域间移动的统一演出语言）：
   //   * 轨迹 = 二次贝塞尔弧线（控制点在航线中点上方，弧高随距离自适应钳制）
@@ -236,7 +239,7 @@ export const cardBeats = {
   //   * 淡入/淡出 = 材质不透明度前/后半程渐变（fade: 'in' | 'out' | null）
   //   * 落地硬化：onComplete 显式写终态
   // 注册表内的卡走 animator.animateCustom（状态机感知：飞行中布局跟踪让位）；
-  // 瞬态对象（造牌 spawn）未注册则直接用 tween 工厂驱动同一 onUpdate 协议。
+  // 未注册的对象直接用 tween 工厂驱动同一 onUpdate 协议。
   _cardFlight(id, to, { arc = null, tilt = 0, fade = null, durationMs = 340, ease, delayMs = 0, onDone } = {}) {
     const view = this._views.get(id);
     if (!view) { onDone?.(); return; }
@@ -303,7 +306,7 @@ export const cardBeats = {
   },
 
   // 发动展示（全局唯一卡牌：展示用本体，无替身无瞬移）：
-  // 卡本体从当前位置（手牌/松手点）飞到中央放大 → 停留 → 节拍 finish。
+  // 卡本体从当前位置（手牌/松手点）飞到展示位 → 停留 → 节拍 finish。
   // 收尾分两路：已有离场节拍在排队（正常打出/焚毁）或卡已进结算区（pending，
   // 结算期输入挂起、离场节拍尚未产生）→ 停留展示位等收（不回手牌——它已不是手牌）；
   // 否则（咏唱回手等）→ 回锚点跟踪
@@ -380,8 +383,8 @@ export const cardBeats = {
       }
     };
     // 发动拍首即飞展示位（不等光珠），汇聚演出并行追徽章
-    this.animator.animate(id, { x: HELD_ANCHOR.x, y: HELD_ANCHOR.y, z: HELD_ANCHOR.z, scale: HELD_ANCHOR.scale }, {
-      durationMs: 70,
+    this.animator.animate(id, HELD_ANCHOR, {
+      durationMs: 100,
       onComplete: onArrived,
     });
   },
@@ -440,6 +443,7 @@ export const cardBeats = {
       },
       // 投射物抵达追踪（施术拍登记 / 伤害拍 await——火花自持发射也走这里对齐时刻）
       projectiles: this._projectiles,
+      runScript: body => this._fxRunScript(body),
       // 主角施术锚 = 抬手高度：火弹等投掷物从**主角这儿**飞出来，
       // 不从卡尖起飞——卡面是 UI，主角才是叙事上的施术者。缺玩家视图时兜底卡尖。
       // （伤害拍自持投射物也用——火花乱射从手上弹出）
@@ -447,7 +451,7 @@ export const cardBeats = {
         const id = this._snapshot?.player?.uniqueID;
         const v = id != null ? (this._units.get(id) ?? null) : null;
         if (!v) return null;
-        return { x: v.position.x, y: v.position.y + unitH(v) * 0.62, z: v.position.z }; // 抬手高度
+        return v.bodyAnchor(0.89, 0.39); // 右手甲，随关节和透视转动
       },
     };
   },

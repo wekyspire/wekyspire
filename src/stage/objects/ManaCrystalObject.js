@@ -17,7 +17,7 @@
 import * as THREE from 'three';
 import { HighlightFX, ScalePop } from './highlightFX.js';
 import { UI_FONT } from '../richtext/uiFont.js';
-import { scheduleGpuDestroy } from '../gpuResources.js';
+import { releaseGpuResource, replaceGpuResource } from '../gpuResources.js';
 
 const NUM_TINT = '#8ecdf5';    // 概念图浅蓝数字（常态/高亮主题色）
 const INSUFFICIENT_TINT = '#b8383f'; // 不足态暗红（覆盖高亮）
@@ -96,9 +96,8 @@ export class ManaCrystalObject extends THREE.Group {
   // 图标 plane 的纵横比 = 字形真实比例（透明边距不占排版空间）；无美术图时程序化占位
   _applyCrystalTexture() {
     const img = this._current > 0 ? this._images.full : this._images.empty;
-    const old = this._crystalMaterial.map;
     if (img?.width) {
-      this._crystalMaterial.map = asTexture(img);
+      replaceGpuResource(this._crystalMaterial, 'map', asTexture(img));
       this._crystalMaterial.color.set(0xffffff);
       // 裁到字形包围盒：repeat/offset 只取 alpha 密集区
       this._crystalMaterial.map.repeat.set(GLYPH_BOX.w, GLYPH_BOX.h);
@@ -106,12 +105,11 @@ export class ManaCrystalObject extends THREE.Group {
       this._crystalMaterial.map.needsUpdate = true;
       this._aspect = GLYPH_ASPECT;
     } else {
-      this._crystalMaterial.map = bakeCrystalPlaceholder(this._current > 0);
+      replaceGpuResource(this._crystalMaterial, 'map', bakeCrystalPlaceholder(this._current > 0));
       this._crystalMaterial.color.set(0xffffff);
       this._aspect = GLYPH_ASPECT; // 占位绘制即风筝形全幅，比例一致
     }
     this._crystalMaterial.needsUpdate = true;
-    old?.dispose?.();
     this._layout();
   }
 
@@ -121,8 +119,7 @@ export class ManaCrystalObject extends THREE.Group {
     const cw = this._crystalHeight * this._aspect;
     this._crystal.scale.set(1, 1, 1);
     // 构造/换图期的旧几何不会再被渲染：立即释放（不占延迟队列）
-    this._crystal.geometry.dispose();
-    this._crystal.geometry = new THREE.PlaneGeometry(cw, this._crystalHeight);
+    replaceGpuResource(this._crystal, 'geometry', new THREE.PlaneGeometry(cw, this._crystalHeight));
     this._crystal.position.set(cw / 2, 0, 0.1);
     const numW = this._num.geometry.parameters.width;
     const numX = cw + 0.55 + numW / 2;
@@ -141,14 +138,11 @@ export class ManaCrystalObject extends THREE.Group {
     this._applyCrystalTexture();
     // 概念图大号对角分式（白字烘焙，颜色走材质 tint——不足态可平滑转暗红）
     const baked = bakeFraction(String(current), String(max), { color: '#ffffff' });
-    const old = this._numMaterial.map;
-    this._numMaterial.map = baked.texture;
+    replaceGpuResource(this._numMaterial, 'map', baked.texture);
     this._numMaterial.needsUpdate = true;
-    old?.dispose?.();
     // 数字面片高度独立指定，宽度按烘焙纵横比推算
     const nw = this._numHeight * (baked.width / baked.height);
-    this._num.geometry.dispose(); // 换几何：旧件已不在渲染路径上
-    this._num.geometry = new THREE.PlaneGeometry(nw, this._numHeight);
+    replaceGpuResource(this._num, 'geometry', new THREE.PlaneGeometry(nw, this._numHeight));
     this._layout();
     this._pop.trigger(); // 数值变动（含最大值变更）→ 弹跳脉冲起跳
     return true;
@@ -185,12 +179,12 @@ export class ManaCrystalObject extends THREE.Group {
   dispose() {
     this._fxCrystal.dispose();
     this._fxNum.dispose();
-    scheduleGpuDestroy(this._crystal.geometry);
-    this._crystalMaterial.map?.dispose?.();
-    this._crystalMaterial.dispose();
-    scheduleGpuDestroy(this._num.geometry);
-    this._numMaterial.map?.dispose?.();
-    this._numMaterial.dispose();
+    releaseGpuResource(this._crystal.geometry);
+    releaseGpuResource(this._crystalMaterial.map);
+    releaseGpuResource(this._crystalMaterial);
+    releaseGpuResource(this._num.geometry);
+    releaseGpuResource(this._numMaterial.map);
+    releaseGpuResource(this._numMaterial);
   }
 }
 

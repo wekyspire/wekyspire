@@ -19,7 +19,7 @@
 import * as THREE from 'three';
 import { sharedUiArtCache, BUBBLE_ART } from '../art/bubbleArt.js';
 import { UI_FONT_BODY } from '../richtext/uiFont.js';
-import { scheduleGpuDestroy } from '../gpuResources.js';
+import { releaseGpuResource, replaceGpuResource } from '../gpuResources.js';
 
 // 两张图共用同一主椭圆（素材 512×512）：中心/半轴（归一化到图宽）
 const ELLIPSE = { cx: 0.506, cy: 0.462, rx: 0.365, ry: 0.187 };
@@ -220,10 +220,10 @@ export class SpeechBubbleObject extends THREE.Group {
   dispose() {
     this.hide();
     for (const mesh of [this._plate, this._fallback, this._text]) {
-      scheduleGpuDestroy(mesh.geometry);
+      releaseGpuResource(mesh.geometry);
       // ⚠ 图版贴的是**共享**美术纹理（进程级单例）——只丢自烘的文本图，绝不能 dispose 共享纹理
-      if (mesh === this._text) mesh.material.map?.dispose?.();
-      mesh.material.dispose();
+      if (mesh === this._text) releaseGpuResource(mesh.material.map);
+      releaseGpuResource(mesh.material);
     }
   }
 
@@ -245,8 +245,7 @@ export class SpeechBubbleObject extends THREE.Group {
   }
 
   _bakeText(text) {
-    this._text.material.map?.dispose?.();
-    this._text.material.map = null;
+    replaceGpuResource(this._text.material, 'map', null);
     this._text.visible = false;
     if (!text) return;
     const w = this._w ?? this._width;

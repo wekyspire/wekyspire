@@ -12,7 +12,7 @@
 // group.userData.consumeOrb()：消耗一颗（返回爆散点世界坐标；缩没→空轨→再生
 // 0.55s 后自己在轨道上长回来）——P2 重击「把火握回手里再甩出去」的落点。
 import * as THREE from 'three';
-import { pinGpuResource } from '../gpuResources.js';
+import { pinGpuResource, releaseGpuResource } from '../gpuResources.js';
 
 const _texCache = new Map(); // `${kind}:${color}` → THREE.CanvasTexture
 const TEX_RES = 192; // 贴图布面实际边长（绘制坐标仍按 128 空间）
@@ -207,7 +207,7 @@ export function attachOrbs(unit, def = {}) {
     unit.remove(group);
     unit.parts.delete('orbs');
     for (const ob of orbs) { // 每单位独立材质要销；纹理是 _texCache 共享，不销
-      for (const s of [ob.glow, ob.flame, ob.core, ...ob.trail]) s.material.dispose();
+      for (const s of [ob.glow, ob.flame, ob.core, ...ob.trail]) releaseGpuResource(s.material);
     }
   };
   group.userData.dispose = dispose; // UnitObject.dispose 经此收尾（部件自检约定）

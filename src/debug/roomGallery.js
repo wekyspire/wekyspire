@@ -1,13 +1,17 @@
 // 房型陈列页（handoffs/SCENE_TASKS 出口标准的视觉门）：全部配方 × 任意种子房间陈列，
 // 相机默认取战斗机位（fov24 / azimuth +34° / elevation 20° / lookAt(0,-15,0)），
-// 肉眼验收各型差异 + keepout + 密度。纯 dev 工具，不进构建、不写测试。
-// 打开：npm run dev 后访问 /roomGallery.html?recipe=fortress&seed=demo。
+// 肉眼验收各型差异 + keepout + 密度。仅供开发与浏览器回归。
+// /roomGallery.html?seed=2712&floor=7&ally=1&guide=1 检查第一章战斗构图。
+import { createBaseCamera, CAMERA_LOOK_AT, CAMERA_AZIMUTH, CAMERA_ELEVATION } from '../stage/baseCamera.js';
+import { nextBossFloor } from '../core/run/towerLayout.js';
+import { createFortressPreview } from './fortressPreview.js';
 
 import * as THREE from 'three';
 import { WebGPURenderer } from 'three/webgpu';
 import { composeRoom } from '../stage/scenes/rooms/composeRoom.js';
+import { RenderPipeline, configureMoonShadows, renderDimensions } from '../stage/pipeline/RenderPipeline.js';
 import { RECIPES } from '../stage/scenes/rooms/presets.js';
-import { createVolumetricMoonlight } from '../stage/scenes/volumetricMoon.js';
+import { flushGpuResources } from '../stage/gpuResources.js';
 import { applyToneMapping, DEFAULT_TONE_MODE } from '../stage/post/passes.js';
 import { LIGHTING_PRESETS } from '../stage/scenes/rooms/lighting.js';
 
@@ -39,7 +43,8 @@ document.body.appendChild(canvas);
 
 const renderer = new WebGPURenderer({ canvas, antialias: true });
 await renderer.init(); // WebGPURenderer 异步初始化（TLA，es2022）
-renderer.setPixelRatio(window.devicePixelRatio);
+configureMoonShadows(renderer);
+const pipeline = new RenderPipeline(renderDimensions(2, 2, 1));
 
 const scene = new THREE.Scene();
 window.__scene = scene; // 调试探针：隔离渲染诊断
@@ -48,60 +53,57 @@ scene.fog = new THREE.Fog(0x060a14, 165, 310); // 战斗雾口径
 
 // 战斗机位（StageManager 世界相机参数 + CAMERA_ZOOM 0.79；与战斗内所见一致）。
 // dist 可用 ?dist= 覆盖（观评估）。
-const camera = new THREE.PerspectiveCamera(24, 1, 1, 900);
-const orbit = {
-  az: 0.593, el: 0.349,
-  dist: Number(new URLSearchParams(location.search).get('dist')) || 185.8,
-  target: new THREE.Vector3(0, -15, 0),
+const camera = createBaseCamera();
+const target = new THREE.Vector3().copy(CAMERA_LOOK_AT);
+const base = {
+  az: THREE.MathUtils.degToRad(-CAMERA_AZIMUTH),
+  el: THREE.MathUtils.degToRad(CAMERA_ELEVATION),
+  dist: camera.position.distanceTo(target),
 };
+const orbit = { target, ...base };
+const preview = createFortressPreview(params, updateUrl);
 
 let room = null;
-let composer = null; // 体积月光 composer（BattleStage 同口径：有投影月光即接管世界 pass）
+let renderView = null;
 
 function disposeRoom() {
   if (!room) return;
-  composer?.dispose();
-  composer = null;
-  room.group.traverse(o => {
-    o.geometry?.dispose?.();
-    // kit 族单例禁 dispose；场景自有材质（skydome/moonDust shader 等）随场景释放
-    if (o.material && !o.material.userData?.kitFamily) o.material.dispose?.();
-  });
-  scene.remove(room.group);
+  preview.release();
+  pipeline.activate(renderer, null);
+  renderView?.dispose();
+  renderView = null;
+  room.dispose();
   room = null;
 }
 
-function build(recipeId, seed) {
+function build(recipeId, seed, override) {
   disposeRoom();
   applyLightingTune();
-  room = composeRoom(recipeId, seed);
+  room = composeRoom(recipeId, seed, override);
+  preview.show(room);
   const fires = room.placements.filter(p => p.tags.some(t => t === 'lightSource' || t === 'fire'));
   document.getElementById('room-info').textContent =
-    `${recipeId} · seed=${seed} ｜ 摆位 ${room.placements.length}（落地 ${
-      room.placements.filter(p => !p.onWall && !p.hosted && !p.floating).length
-    }/墙面 ${room.placements.filter(p => p.onWall).length}/顶挂 ${
-      room.placements.filter(p => p.floating).length
-    }）｜ 火源 ${fires.length} ｜ 点光 ${countLights(room.group)}`;
+    `摆位 ${room.placements.length}　火源 ${fires.length}　点光 ${countLights(room.group)}　｜　拖拽旋转 · 滚轮缩放`;
   scene.add(room.group);
   // 特殊色调（grading 契约）：曝光倍率恒生效；tint 走 composer 合成
   // 色调映射：?tm=none|neutral|aces|reinhard 覆盖、?exp= 再乘一档（A/B 用）
   const grading = room.grading;
-  const tmMode = new URLSearchParams(location.search).get('tm') || DEFAULT_TONE_MODE;
-  const tmExp = (grading?.exposure ?? 1) * (Number(new URLSearchParams(location.search).get('exp')) || 1);
+  const tmMode = params.get('tm') || DEFAULT_TONE_MODE;
+  const tmExp = (grading?.exposure ?? 1) * (Number(params.get('exp')) || 1);
   // 雾：配方处方优先（BattleStage 缺省 165/310，火把章需远推），否则战斗缺省
   const fogDef = room.recipe?.fog;
   scene.fog = fogDef
     ? new THREE.Fog(fogDef.color, fogDef.near, fogDef.far)
     : new THREE.Fog(0x060a14, 165, 310);
-  if (room.moonlight && !new URLSearchParams(location.search).has('nocomposer')) {
-    composer = createVolumetricMoonlight({ light: room.moonlight, tint: grading?.tint });
-    composer.resize(window.innerWidth, window.innerHeight);
+  if (!params.has('nocomposer')) {
+    renderView = pipeline.createRoomView(scene, room, { deferred: params.get('deferred') === '1' });
+    if (grading?.tint) renderView.setSceneTint?.(grading.tint);
   }
+  pipeline.activate(renderer, { scene, renderView }, camera);
   applyToneMapping(renderer, tmMode, tmExp);
   // bloom 旋钮：?bloom=强度 &bthr=阈值 &bknee=软膝 &brad=半径（缺省不动 = 用烘焙值）
-  const q = new URLSearchParams(location.search);
-  const knob = (k) => (q.has(k) ? Number(q.get(k)) : undefined);
-  composer?.setBloom({ strength: knob('bloom'), threshold: knob('bthr'), knee: knob('bknee'), radius: knob('brad') });
+  const knob = (k) => (params.has(k) ? Number(params.get(k)) : undefined);
+  renderView?.world?.setBloom({ strength: knob('bloom'), threshold: knob('bthr'), knee: knob('bknee'), radius: knob('brad') });
   window.__ready = false;
 }
 
@@ -122,10 +124,13 @@ function applyCamera() {
 }
 
 function resize() {
+  const limit = renderer.backend?.device?.limits?.maxTextureDimension2D;
+  const sizes = renderDimensions(window.innerWidth, window.innerHeight, window.devicePixelRatio, Infinity, limit);
+  renderer.setPixelRatio(sizes.pixelRatio);
   renderer.setSize(window.innerWidth, window.innerHeight);
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
-  composer?.resize(window.innerWidth, window.innerHeight);
+  pipeline.resize(sizes);
 }
 window.addEventListener('resize', resize);
 
@@ -135,12 +140,14 @@ canvas.addEventListener('pointerdown', e => { dragging = true; lastX = e.clientX
 window.addEventListener('pointerup', () => { dragging = false; });
 window.addEventListener('pointermove', e => {
   if (!dragging) return;
+  preview.orbit();
   orbit.az -= (e.clientX - lastX) * 0.004;
   orbit.el = THREE.MathUtils.clamp(orbit.el + (e.clientY - lastY) * 0.003, 0.1, 1.4);
   lastX = e.clientX; lastY = e.clientY;
 });
 canvas.addEventListener('wheel', e => {
   e.preventDefault();
+  preview.orbit();
   orbit.dist = THREE.MathUtils.clamp(orbit.dist * (1 + Math.sign(e.deltaY) * 0.08), 60, 520);
 }, { passive: false });
 
@@ -152,13 +159,47 @@ for (const name of Object.keys(RECIPES)) {
   recipeSelect.appendChild(opt);
 }
 const seedInput = document.getElementById('seed-input');
-recipeSelect.value = params.get('recipe') || 'fortress';
-seedInput.value = params.get('seed') || 'demo';
-recipeSelect.addEventListener('change', () => build(recipeSelect.value, seedInput.value || 'demo'));
-document.getElementById('rebuild').addEventListener('click', () => build(recipeSelect.value, seedInput.value || 'demo'));
+const requested = params.get('recipe');
+recipeSelect.value = Object.hasOwn(RECIPES, requested) ? requested : Number(params.get('floor')) === nextBossFloor(1) ? 'boss' : 'fortress';
+seedInput.value = params.get('seed') || '2712';
 
-build(recipeSelect.value, seedInput.value || 'demo');
+function updateUrl() {
+  const url = new URL(location.href);
+  url.searchParams.set('recipe', recipeSelect.value);
+  url.searchParams.set('seed', seedInput.value);
+  preview.sync(url);
+  history.replaceState(null, '', url);
+}
+function reset() {
+  Object.assign(orbit, base);
+  if (room) preview.show(room);
+  updateUrl();
+}
+function rebuild(recipe = recipeSelect.value, floor = preview.floor()) {
+  recipeSelect.value = recipe;
+  const text = seedInput.value.trim() || '2712';
+  seedInput.value = text;
+  const { seed, override } = preview.prepare(recipe, text, floor);
+  build(recipe, seed, override);
+  if (document.getElementById('guide-toggle').checked) Object.assign(orbit, base);
+  updateUrl();
+}
+recipeSelect.addEventListener('change', () => rebuild());
+document.getElementById('rebuild').addEventListener('click', () => rebuild());
+document.getElementById('next-seed').addEventListener('click', () => {
+  const current = Number(seedInput.value);
+  seedInput.value = String(Number.isSafeInteger(current) ? (current + 1) >>> 0 : 2712);
+  rebuild();
+});
+document.getElementById('camera-reset').addEventListener('click', reset);
+seedInput.addEventListener('keydown', e => { if (e.key === 'Enter') rebuild(); });
+preview.bind({ rebuild, reset });
 resize();
+rebuild(recipeSelect.value, Number(params.get('floor')));
+if (Number(params.get('dist'))) {
+  preview.orbit();
+  orbit.dist = Number(params.get('dist'));
+}
 window.__gallery = { scene, renderer, camera }; // 调试句柄（Playwright 诊断用）
 
 const clock = new THREE.Clock();
@@ -166,8 +207,8 @@ renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
   room?.update(dt, null, camera.position);
   applyCamera();
-  if (composer) composer.render(renderer, scene, camera);
-  else renderer.render(scene, camera);
+  try { pipeline.draw(dt); }
+  finally { flushGpuResources(renderer); }
   window.__ready = true;
 });
 

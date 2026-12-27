@@ -10,7 +10,7 @@
 
 import * as THREE from 'three';
 import { bakeBoldText } from './textBakers.js';
-import { scheduleGpuDestroy } from '../gpuResources.js';
+import { releaseGpuResource, replaceGpuResource } from '../gpuResources.js';
 
 const RATE = 8;          // 出现/消失透明度趋近速率（/s）
 const SNAP_EPS = 0.01;
@@ -58,13 +58,10 @@ export class ShieldBadgeObject extends THREE.Group {
     this._sig = sig;
     // 概念图大号粗体盾值（白字+深描边，按烘焙实尺寸铺面片）
     const { texture, width, height } = bakeBoldText(sig, { fontPx: Math.round(this._height * NUM_FONT_PER_H) });
-    const old = this._numMaterial.map;
-    this._numMaterial.map = texture;
+    replaceGpuResource(this._numMaterial, 'map', texture);
     this._numMaterial.color.copy(_numColor);
     this._numMaterial.needsUpdate = true;
-    old?.dispose?.();
-    this._num.geometry.dispose(); // 换几何：旧件已不在渲染路径上
-    this._num.geometry = new THREE.PlaneGeometry(width / 10, height / 10);
+    replaceGpuResource(this._num, 'geometry', new THREE.PlaneGeometry(width / 10, height / 10));
     return true;
   }
 
@@ -82,12 +79,12 @@ export class ShieldBadgeObject extends THREE.Group {
   }
 
   dispose() {
-    scheduleGpuDestroy(this._shield.geometry);
-    this._shieldMaterial.map?.dispose?.();
-    this._shieldMaterial.dispose();
-    scheduleGpuDestroy(this._num.geometry);
-    this._numMaterial.map?.dispose?.();
-    this._numMaterial.dispose();
+    releaseGpuResource(this._shield.geometry);
+    releaseGpuResource(this._shieldMaterial.map);
+    releaseGpuResource(this._shieldMaterial);
+    releaseGpuResource(this._num.geometry);
+    releaseGpuResource(this._numMaterial.map);
+    releaseGpuResource(this._numMaterial);
   }
 }
 

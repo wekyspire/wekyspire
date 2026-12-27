@@ -1,5 +1,5 @@
 // StageAnimator。
-// 注册表 uniqueID → { object3D, state, currentTweens }。两态模型：
+// 注册表 uniqueID → { object3D, state, current }。两态模型：
 //   free（idle）    无租约——常驻驱动权归 HandSprings（朝 zone 静止位收敛）
 //   leased（animating | dragging）指令动画/玩家拖拽临时租借；租约结束
 //                    （onComplete 或被顶杀）自动回落 free，弹簧从当前姿态零速收养
@@ -66,123 +66,81 @@ export function gsapTween(object3D, to, { durationMs, ease = DEFAULT_EASE, onCom
 
 export class StageAnimator {
   constructor() {
-    this._registry = new Map(); // id -> { object3D, state, tweens: [] }
+    this._registry = new Map();
   }
 
   register(id, object3D) {
     if (id == null || !object3D) throw new Error('StageAnimator.register: id 与 object3D 必填');
-    this._killTweens(id);
-    this._registry.set(id, { object3D, state: ANIMATOR_STATES.IDLE, tweens: [] });
+    const old = this._registry.get(id);
+    this._registry.set(id, { object3D, state: ANIMATOR_STATES.IDLE, current: null });
+    this._replace(old, ANIMATOR_STATES.IDLE);
   }
 
   unregister(id) {
-    this._killTweens(id);
+    const old = this._registry.get(id);
     this._registry.delete(id);
+    this._replace(old, ANIMATOR_STATES.IDLE);
   }
 
-  /**
-   * 拆台专用：静默清空全部补间（只 kill，不触发 onInterrupt/onComplete）。
-   * 舞台拆除后演出链的完成回调仍可能访问已释放的舞台资源，拆台时不允许它们继续跑。
-   */
+  /** 拆台时静默取消。回调链不应再碰已经拆除的对象。 */
   cancelAll() {
     for (const entry of this._registry.values()) {
-      for (const t of entry.tweens) {
-        try { t.handle.kill(); } catch (_) {}
-      }
-      entry.tweens = [];
-      entry.state = ANIMATOR_STATES.IDLE;
+      const old = entry.current;
+      entry.current = null;
+      old?.handle.kill();
     }
     this._registry.clear();
   }
 
   has(id) { return this._registry.has(id); }
-  getState(id) { return this._registry.get(id)?.state || null; }
-  getObject(id) { return this._registry.get(id)?.object3D || null; }
+  getState(id) { return this._registry.get(id)?.state ?? null; }
+  getObject(id) { return this._registry.get(id)?.object3D ?? null; }
 
-  enterIdle(id) {
-    const entry = this._registry.get(id);
-    if (!entry) return;
-    this._killTweens(id);
-    entry.state = ANIMATOR_STATES.IDLE;
-  }
+  enterIdle(id) { this._replace(this._registry.get(id), ANIMATOR_STATES.IDLE); }
+  enterDragging(id) { this._replace(this._registry.get(id), ANIMATOR_STATES.DRAGGING); }
 
-  enterDragging(id) {
-    const entry = this._registry.get(id);
-    if (!entry) return;
-    this._killTweens(id);
-    entry.state = ANIMATOR_STATES.DRAGGING;
-  }
-
-  /**
-   * 指令动画：推到指定变换。进入 animating（租约），完成后自动回落 idle。
-   * @returns 完成回调在 opts.onComplete
-   * opts.onInterrupt：补间被**他杀**（同 id 新动画/状态切换/unregister）时触发；
-   *   缺省取 onComplete（完成契约杀不死——见文件头）
-   */
   animate(id, to, opts = {}) {
+    return this._drive(id, this.getObject(id), to, opts);
+  }
+
+  /** 自管轨迹。onUpdate(t) 接收 0 到 1 的进度，同样按对象取得租约。 */
+  animateCustom(id, { durationMs = 300, ...opts } = {}) {
+    return this._drive(id, { t: 0 }, { t: 1 }, { durationMs, ...opts });
+  }
+
+  _drive(id, target, to, opts) {
     const entry = this._registry.get(id);
     if (!entry) {
-      // 未注册目标：立即完成而不是静默丢失（否则调用方的 finish 链会断，队列停摆）
       opts.onComplete?.();
       return null;
     }
-    this._killTweens(id);
-    entry.state = ANIMATOR_STATES.ANIMATING;
-    const { onInterrupt = null, ...tweenOpts } = opts;
-    const record = { handle: null, onInterrupt: onInterrupt ?? opts.onComplete ?? null };
-    const handle = gsapTween(entry.object3D, to, {
-      ...tweenOpts,
-      onComplete: () => {
-        const i = entry.tweens.indexOf(record);
-        if (i >= 0) entry.tweens.splice(i, 1);
-        entry.state = ANIMATOR_STATES.IDLE;
-        opts.onComplete?.();
-      },
+    const record = { handle: null, onInterrupt: opts.onInterrupt ?? opts.onComplete };
+    const release = () => {
+      if (entry.current !== record) return false;
+      entry.current = null;
+      entry.state = ANIMATOR_STATES.IDLE;
+      return true;
+    };
+    record.handle = gsapTween(target, to, {
+      ...opts,
+      onComplete: () => { if (release()) opts.onComplete?.(); },
     });
-    record.handle = handle;
-    entry.tweens.push(record);
-    return handle;
+    // ctx.kill() 直杀句柄时同步交还租约。协程的拒绝和收尾由剧本负责。
+    record.handle.eventCallback('onInterrupt', release);
+    this._replace(entry, ANIMATOR_STATES.ANIMATING, record);
+    return record.handle;
   }
 
-  /**
-   * 自定义演出动画：补间一个进度代理 t∈[0,1]，逐帧回调 onUpdate(t)——
-   * 曲线飞行/淡入淡出等自管轨迹的动画由此表达，同时保持租约语义
-   * （ANIMATING 期间弹簧让位，完成后自动回落 idle，kill 走注册表）。
-   * onInterrupt 缺省取 onComplete（完成契约杀不死——见文件头）。
-   */
-  animateCustom(id, { durationMs = 300, ease, delayMs = 0, onUpdate = null, onComplete = null, onInterrupt = null } = {}) {
-    const entry = this._registry.get(id);
-    if (!entry) {
-      onComplete?.();
-      return null;
-    }
-    this._killTweens(id);
-    entry.state = ANIMATOR_STATES.ANIMATING;
-    const proxy = { t: 0 };
-    const record = { handle: null, onInterrupt: onInterrupt ?? onComplete };
-    const handle = gsapTween(proxy, { t: 1 }, {
-      durationMs, ease, delayMs, onUpdate,
-      onComplete: () => {
-        const i = entry.tweens.indexOf(record);
-        if (i >= 0) entry.tweens.splice(i, 1);
-        entry.state = ANIMATOR_STATES.IDLE;
-        onComplete?.();
-      },
-    });
-    record.handle = handle;
-    entry.tweens.push(record);
-    return handle;
-  }
-
-  // 他杀补间：kill 句柄后回发 onInterrupt——gsap kill 不放 onComplete，
-  // fx 剧本协程的 ctx.tween/custom 靠它把挂起的 await 收掉（resolve 提前到位语义）
-  _killTweens(id) {
-    const entry = this._registry.get(id);
+  _replace(entry, state, next = null) {
     if (!entry) return;
-    for (const t of entry.tweens) {
-      try { t.handle.kill(); } catch (_) {}
-      try { t.onInterrupt?.(); } catch (_) {}
-    }
-    entry.tweens = [];
+    const old = entry.current;
+    // 先切换所有权再回执。回执可同步泵出下一拍，甚至给同一物体开新轨。
+    // 若旧记录此刻仍在表里，回调会递归杀自己，或者把刚拿到的新租约抹掉。
+    entry.current = next;
+    entry.state = state;
+    if (!old) return;
+    old.handle.kill();
+    try { old.onInterrupt?.(); }
+    catch (err) { console.error('[StageAnimator] 接管回调异常', err); }
   }
 }

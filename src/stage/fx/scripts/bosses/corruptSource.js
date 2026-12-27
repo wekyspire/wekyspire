@@ -23,7 +23,7 @@
 //   受击（它挨打）：木屑崩落 + 树汁 + 菌网一缩 + 独眼一眨
 //   死亡：眼熄 → 根网回收 → 树体灰塌（孢子一次性释放）
 import * as THREE from 'three';
-import { pinGpuResource } from '../../../gpuResources.js';
+import { pinGpuResource, releaseGpuResource } from '../../../gpuResources.js';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
   Fn, uniform, uv as uvOf, mix, attribute, positionLocal,
@@ -89,8 +89,8 @@ function murkQuad({ shade, width, height, name, order = 24 }) {
     if (released) return;
     released = true;
     quad.parent?.remove(quad);
-    geo.dispose();
-    mat.dispose();
+    releaseGpuResource(geo);
+    releaseGpuResource(mat);
   };
   return { quad, release };
 }
@@ -818,8 +818,8 @@ export function corruptVineRun(ctx, deps, { from, to, ms = 320, tendrils = 5, sp
     if (released) return;
     released = true;
     mesh.parent?.remove(mesh);
-    geo.dispose();
-    mat.dispose();
+    releaseGpuResource(geo);
+    releaseGpuResource(mat);
   };
   ctx.onKill(release);
   const promise = (async () => {
@@ -939,8 +939,8 @@ export function corruptRootEmergence(ctx, deps, { at, h = 13, w = 11, ms = 560 }
     if (released) return;
     released = true;
     mesh.parent?.remove(mesh);
-    geo.dispose();
-    mat.dispose();
+    releaseGpuResource(geo);
+    releaseGpuResource(mat);
   };
   ctx.onKill(release);
   const promise = (async () => {
@@ -1378,7 +1378,7 @@ function ensureEye(unit, onDispose = null) {
       disposed = true;
       untick();
       sprite.parent?.remove(sprite);
-      mat.dispose();
+      releaseGpuResource(mat);
       if (unit._corruptEye === h) unit._corruptEye = null;
     },
   };
@@ -1432,7 +1432,7 @@ function predictSummonSlots(deps, unit, n) {
 // ---------------------------------------------------------------------------
 
 async function corruptBrew({
-  ctx, args, cast, particles, shake, vignette, camera, onStageDispose, runScript, unitById, scene,
+  ctx, args, notify, cast, particles, shake, vignette, camera, onStageDispose, runScript, unitById, scene,
 }) {
   const unit = unitById?.(args?.unit);
   if (!unit) return;
@@ -1491,6 +1491,7 @@ async function corruptBrew({
   unit.resetPose?.();
 
   // 雾起：三处低速腐雾（错峰）+ 腐沼光照（压暗偏熄火）
+  notify?.('phaseChange', { id: unit._defId });
   shake.impulse?.(0.22);
   vignette?.pulse?.(0.45);
   const MISTS = [
@@ -1810,10 +1811,10 @@ async function corruptHitBeat(ctx, deps, args) {
   deps.particles?.spawn(feet.x, feet.y + 0.5, {
     color: PX.soil, count: 7, speed: 7, size: 1.2, ttl: 0.6, gravity: -14, z: feet.z,
   });
-  lampPulse(ctx, deps, {
+  ctx.spawn(c => lampPulse(c, deps, {
     name: 'light:fx1', at: chest, color: [0.52, 0.46, 0.32],
     peak: tier === 'heavy' ? 620 : 360, attackMs: 60, decayMs: 260,
-  });
+  }));
   if (tier === 'heavy') {
     deps.shake?.impulse?.(1.1);
     await screenFlash(ctx, deps, { intensity: 0.10, ms: 180, color: 0xd8cdb2 });

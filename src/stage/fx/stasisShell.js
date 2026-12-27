@@ -18,6 +18,7 @@
 //   · 剪影纪律：壳只在 smoothstep(0.3,0.65) 阈值化的剪影内 + 4 邻域 alpha 极差
 //     霜线（偏移采样写法 `t.sample(uv().add(vec2(texel,0)))`）；
 //   · If/Discard 待在 Fn 栈内（本件着色链无控制流，整体一个 Fn 即可）。
+import { releaseGpuResource } from '../gpuResources.js';
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
@@ -137,7 +138,7 @@ export function makeStasisShell(layer) {
   const dispose = () => {
     untick();
     group.parent?.remove(group);
-    mat.dispose(); // 几何是本体共享引用，不销
+    releaseGpuResource(mat); // 几何是本体共享引用，不销
   };
   return {
     group,

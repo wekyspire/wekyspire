@@ -11,7 +11,7 @@ import gsap from 'gsap';
 import { isBossFloor } from '../../core/run/runFlow.js';
 import { TOWER_TOTAL_FLOORS } from '../../core/run/towerLayout.js';
 import { UI_FONT } from '../richtext/uiFont.js';
-import { pinGpuResource, scheduleGpuDestroy } from '../gpuResources.js';
+import { pinGpuResource, releaseGpuResource, replaceGpuResource } from '../gpuResources.js';
 import { FloorPreviewObject } from './FloorPreviewObject.js';
 import { playFloorClearRow } from '../fx/floorClearFx.js';
 
@@ -157,8 +157,7 @@ export class FloorChromeObject extends THREE.Group {
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;
-    scheduleGpuDestroy(m.digitsMat.map);
-    m.digitsMat.map = tex;
+    replaceGpuResource(m.digitsMat, 'map', tex);
     m.digitsMat.needsUpdate = true;
     wD = W / PX_PER_WU;
     digitsH = H / PX_PER_WU;
@@ -319,15 +318,15 @@ export class FloorChromeObject extends THREE.Group {
     for (const [, pv] of this._previews) { pv.removeFromParent(); pv.dispose(); }
     this._previews.clear();
     for (const [, m] of this._markers) {
-      m.pinMat.dispose();
-      m.tickMat.dispose();   // 线纹理是模块级共享烘焙，不销
-      scheduleGpuDestroy(m.digitsMat.map);
-      m.digitsMat.dispose();
+      releaseGpuResource(m.pinMat);
+      releaseGpuResource(m.tickMat);   // 线纹理是模块级共享烘焙，不销
+      releaseGpuResource(m.digitsMat.map);
+      releaseGpuResource(m.digitsMat);
       m.group.removeFromParent();
     }
     this._markers.clear();
-    this._geoPin.dispose();
-    this._geoUnit.dispose();
+    releaseGpuResource(this._geoPin);
+    releaseGpuResource(this._geoUnit);
     this.removeFromParent();
   }
 }

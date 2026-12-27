@@ -9,26 +9,23 @@ import * as THREE from 'three';
 import { uniform, texture } from 'three/tsl';
 import {
   tslBright, tslBlur,
-  makeFullScreenPass, renderFullScreenPass, disposeFullScreenPass,
+  makeFullScreenPass, disposeFullScreenPass,
 } from './passes.js';
 import { releaseGpuResource } from '../gpuResources.js';
+import { hasVisibleBloomWriter, renderBloomOffsetPass } from '../fx/bloomOffset.js';
+import { createBloomTargetPool } from './bloomTargets.js';
 
-/**
- * @param {object} options { threshold, knee, radius }
- * @returns {
- *   render(renderer, inputTexture, offsetTexture?): void, // 输入 → 三段 → 结果留在 texture
- *                                                           // offsetTexture = bloom 强度偏移
- *                                                           // 通道（fx/bloomOffset.js，可省）
- *   texture: THREE.Texture,                 // 链输出（bloom 光量，供终段加算）
- *   resize(w, h),                           // 全分辨率尺寸入，内部自取半分辨率
- *   setBloom({threshold, knee, radius, offsetScale}), // 调试页 A/B 实时改（只 uniform）
- *   params, dispose()
- * }
- */
-export function createBloomChain({ threshold = 1.45, knee = 0.35, radius = 1.4 } = {}) {
+/** 世界与 UI 的参数、材质各自独立。画廊未注入设备池时自行持有。 */
+export function createBloomChain({
+  prefix, input, pool = createBloomTargetPool(), depthMaterials, scenePass, contexts,
+  threshold = 1.45, knee = 0.35, radius = 1.4,
+}) {
+  const offsetOptions = {
+    prefix, depthMaterials, sceneDepth: scenePass?.depthTarget, depthMask: scenePass?.depthMask,
+  };
   const params = { threshold, knee, radius };
-  let rtA = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType });
-  let rtB = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType });
+  let targets = null;
+  let offsetLease = null;
   const blackTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); // 无偏移通道时的兜底
   blackTex.needsUpdate = true;
 
@@ -45,29 +42,53 @@ export function createBloomChain({ threshold = 1.45, knee = 0.35, radius = 1.4 }
   const blurScene = makeFullScreenPass(tslBlur(tSrc, uDir));
   const texel = new THREE.Vector2(0.5, 0.5); // 半分辨率 texel（resize 里更新）
 
-  function resize(w, h) {
+  function resize() {
+    const { width: w, height: h } = input;
+    if (offsetLease && (offsetLease.width !== w || offsetLease.height !== h)) {
+      offsetLease.release();
+      offsetLease = null;
+    }
     const bw = Math.max(1, Math.round(w / 2));
     const bh = Math.max(1, Math.round(h / 2));
-    rtA.setSize(bw, bh);
-    rtB.setSize(bw, bh);
+    if (targets?.width !== bw || targets.height !== bh) {
+      targets?.release();
+      targets = pool.acquire(bw, bh);
+    }
     texel.set(params.radius / bw, params.radius / bh);
   }
 
-  /** 输入纹理 → bright → H/V 两次分离高斯；结果留在 rtA（经 texture getter 取）。
-   *  offsetTexture：可选的 bloom 强度偏移通道（R），阈值判定前加和进亮度。 */
-  function render(renderer, inputTexture, offsetTexture = null) {
-    tColor.value = inputTexture;
-    tOffset.value = offsetTexture ?? blackTex;
-    renderer.setRenderTarget(rtA);
-    renderFullScreenPass(renderer, brightScene);
-    tSrc.value = rtA.texture;
-    uDir.value.set(texel.x, 0);
-    renderer.setRenderTarget(rtB);
-    renderFullScreenPass(renderer, blurScene);
-    tSrc.value = rtB.texture;
-    uDir.value.set(0, texel.y);
-    renderer.setRenderTarget(rtA);
-    renderFullScreenPass(renderer, blurScene);
+  function render(frame, scene, camera, composite) {
+    if (!targets) resize();
+    if (!hasVisibleBloomWriter(scene)) {
+      blur(frame, null, composite);
+      return;
+    }
+    offsetLease ??= pool.acquireOffset(input.width, input.height);
+    offsetLease.use(offset => {
+      const draw = () => renderBloomOffsetPass(frame, offset, scene, camera, offsetOptions);
+      if (contexts) frame.inRoom(contexts, draw);
+      else draw();
+      blur(frame, offset, composite);
+      frame.discard(offset);
+    });
+  }
+
+  /** 结果只在本次同步合成期间有效，下一条链会覆盖同尺寸的临时图。 */
+  function blur(frame, offset, composite) {
+    targets.use((rtA, rtB) => {
+      tColor.value = input.texture;
+      tOffset.value = offset?.texture ?? blackTex;
+      frame.fullscreen(prefix + '.bright', rtA, brightScene, { reads: offset ? [input, offset] : [input] });
+      tSrc.value = rtA.texture;
+      uDir.value.set(texel.x, 0);
+      frame.fullscreen(prefix + '.blurX', rtB, blurScene, { reads: [rtA] });
+      tSrc.value = rtB.texture;
+      uDir.value.set(0, texel.y);
+      frame.fullscreen(prefix + '.blurY', rtA, blurScene, { reads: [rtB] });
+      composite(rtA);
+      frame.discard(rtA);
+      frame.discard(rtB);
+    });
   }
 
   /** 实时改参（调试页 A/B 用；不动 shader 编译，只改 uniform）。 */
@@ -77,20 +98,19 @@ export function createBloomChain({ threshold = 1.45, knee = 0.35, radius = 1.4 }
     if (Number.isFinite(o)) { params.offsetScale = o; uOffsetScale.value = o; }
     if (Number.isFinite(r)) {
       params.radius = r;
-      texel.set(r / Math.max(1, rtA.width), r / Math.max(1, rtA.height));
+      if (targets) texel.set(r / targets.width, r / targets.height);
     }
   }
 
   function dispose() {
-    releaseGpuResource(rtA);
-    releaseGpuResource(rtB);
+    targets?.release();
+    offsetLease?.release();
+    offsetLease = null;
+    targets = null;
     releaseGpuResource(blackTex);
     disposeFullScreenPass(brightScene);
     disposeFullScreenPass(blurScene);
   }
 
-  return {
-    render, resize, dispose, setBloom, params,
-    get texture() { return rtA.texture; },
-  };
+  return { render, resize, dispose, setBloom, params };
 }

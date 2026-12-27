@@ -108,6 +108,24 @@ export function createCutscenePlayer({ sleep = null, sequencer = null, wipe = nu
   /** 取走"刚播完、还没被转场接走"的那一拍内容（取走即清）。 */
   const takeLastContent = () => { const s = lastContent; lastContent = null; return s; };
 
+  function clearStep() {
+    state.mode = 'idle';
+    state.script = null;
+    state.step = null;
+    state.phase = null;
+  }
+
+  // 宿主 cancelAll 会直接移除剧本尾闸，不能再靠它回 idle。还在等计时器或素材的
+  // 旧步骤也不能在新剧本上落幕、改阶段或切舞台。保留本局已读标记。
+  let generation = 0;
+  function resetAfterCancel() {
+    generation++;
+    activeScripts = 0;
+    gate = lastContent = null;
+    wipeCtl.end();
+    clearStep();
+  }
+
   // ---- step → 指令编译（时长型走 wait 分段 + 回执；dialogue 等人工闸门） ----
   // nextBox: 一个可变盒子，最终装着**下一步的编译结果**（play() 编译完才填）。
   // 只有 wipe 用它——见 'wipe' 分支的"目的地就位"。
@@ -116,6 +134,8 @@ export function createCutscenePlayer({ sleep = null, sequencer = null, wipe = nu
   // 不开闸），于是揭幕揭开的就是这一步的画面。与 start 的差异：preStage 不做"落位一帧
   // 再起过渡/开闸"这类只该发生一次的事——它是幂等的"摆好姿势"。
   function compileStep(script, step, nextBox = null) {
+    const current = generation;
+    const cancelled = () => current !== generation;
     switch (step.type) {
       case 'fade':
         return {
@@ -147,21 +167,26 @@ export function createCutscenePlayer({ sleep = null, sequencer = null, wipe = nu
             }
             wipeCtl.begin({ coverMs, revealMs });   // 黑幕由独立切幕层渲染（不在本 overlay 里）
             await wait(16);         // 让屏外初始 transform 渲染一帧，再起过渡
+            if (cancelled()) return;
             wipeCtl.toCover();
             await wait(coverMs);
+            if (cancelled()) return;
             beginStep(script, step);   // 全黑：现在才把这一拍摆上台面（内容在黑幕之下切换）
             // ★ 全黑中点：换景/预载/目的地就位。
             //   · atCover 可返回 Promise（战场预载就绪信号）——黑幕保持到兑现才揭幕；
             //   · 下一步的内容在这里**就位**（内容层在黑幕之下渲染），于是揭幕揭开的
             //     就是目的地本身——"切幕开始 → 目的地就位 → 切幕结束"。
             await step.atCover?.();
+            if (cancelled()) return;
             nextBox?.c?.preStage?.();
             if (holdMs > 0) await wait(holdMs); // 揭幕前的额外黑幕停留
+            if (cancelled()) return;
             wipeCtl.reveal();
             await wait(revealMs);
             // 幕布移出屏外后留一帧余量再卸层（CSS 过渡在合成器上可能比定时器晚一拍，
             // 早卸会看到黑幕被"切断"）；这点延迟不影响任何节拍
             await wait(80);
+            if (cancelled()) return;
             wipeCtl.end();
             emit(FINISH_EVENT, { id });
           },
@@ -179,10 +204,13 @@ export function createCutscenePlayer({ sleep = null, sequencer = null, wipe = nu
             beginStep(script, step);
             state.phase = 'enter';  // 先以 opacity 0 落位一帧，再起淡入过渡
             await wait(16);
+            if (cancelled()) return;
             state.phase = 'fadeIn';
             await wait(fadeInMs);
+            if (cancelled()) return;
             state.phase = 'hold';
             await wait(holdMs);
+            if (cancelled()) return;
             state.phase = 'fadeOut';
             await wait(fadeOutMs);
             emit(FINISH_EVENT, { id });
@@ -242,6 +270,7 @@ export function createCutscenePlayer({ sleep = null, sequencer = null, wipe = nu
             }
             try {
               for (const cmd of cmds) {
+                if (cancelled()) return;
                 const p = services.unitCommand(cmd);
                 if (!step.fireAndForget) await p;   // moveTo 等到达（描述符承诺必达，打断也 resolve）
               }
@@ -283,12 +312,7 @@ export function createCutscenePlayer({ sleep = null, sequencer = null, wipe = nu
           // 回 idle 的清理推迟到微任务：advance() 调用栈内 state.step 仍可同步读
           // （翻页循环的读取契约）；期间又有新剧本 play() 则不清（activeScripts > 0）
           Promise.resolve().then(() => {
-            if (activeScripts === 0 && state.mode !== 'idle') {
-              state.mode = 'idle';
-              state.script = null;
-              state.step = null;
-              state.phase = null;
-            }
+            if (activeScripts === 0 && state.mode !== 'idle') clearStep();
             // lastContent 保鲜期只到本任务结束：紧随其后的转场在同一微任务链里就把它
             // 取走；留到以后的皆是历史——玩家若先操作过别的界面（选卡/特写/面板），
             // 离房切幕会把早已收掉的旧对话当 hold 摆回屏上。
@@ -352,5 +376,5 @@ export function createCutscenePlayer({ sleep = null, sequencer = null, wipe = nu
   }
 
   // wipe：切幕器状态机（宿主把它交给 SceneWipeOverlay 渲染；独立使用时也在这里读到）
-  return { state, play, advance, choose, sceneTransition, pendingTriggers, wipe: wipeCtl };
+  return { state, play, advance, choose, sceneTransition, pendingTriggers, resetAfterCancel, wipe: wipeCtl };
 }

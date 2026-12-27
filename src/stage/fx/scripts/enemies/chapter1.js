@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { isAttackKind, isDebuffKind, isBuffKind } from '../../../../core/intentKinds.js';
 import { registerEnemyAct } from '../enemyAct.js';
+import { beginRake, fortressMelee, rakeHit } from './fortressMelee.js';
 import {
   registerEnemyHitTheme, registerEnemyNoLunge, registerEnemyLunge, registerEnemyHitBeat, enemyImpactBeat,
 } from '../../spells/enemyHitFx.js';
@@ -99,12 +100,10 @@ function slimePounce() {
   };
 }
 
-// 史莱姆命中主题「墨色胶冠溅」：等 approach 抵近（110ms ≈ 突进 140ms 的锋尖帧）
-// 再放——punchImpact 灰黑换肤 + gooCrown 墨色液冠 + 双层灰胶珠（gravity 落）。
+// 史莱姆命中主题「墨色胶冠溅」：从弹射落点触发，灰黑冲击 + 墨色液冠 + 双层胶珠。
 // 色彩事实源：史莱姆 = 灰黑，无绿。
 function slimeGooImpact() {
   return async (ctx, deps, args) => {
-    await ctx.wait(110);
     const { unit } = args;
     const s = unit._baseScale ?? 1;
     const at = { x: unit.position.x, y: unit.position.y + unitH(unit) * 0.50, z: unit.position.z };
@@ -133,10 +132,10 @@ async function pufferInflate({ ctx, deps, unit, player }) {
   const throat = { x: unit.position.x, y: unit.position.y + unitH(unit) * 0.42, z: unit.position.z ?? 0 };
   const dir = Math.sign((player?.position.x ?? unit.position.x - 1) - unit.position.x) || 1;
   // 深吸气：先收再涨（蓄气的呼吸节拍）+ 喉囊起胀（泡膜逐层鼓起随呼吸）
-  const puff = throatPuff(ctx, deps, {
+  const puff = ctx.spawn(c => throatPuff(c, deps, {
     at: throat, h: unitH(unit), dir, color: [0.72, 0.95, 0.45],
     ms: 900, lampIntensity: 300,
-  });
+  })).promise;
   await ctx.custom(unit.uniqueID, {
     durationMs: 260, ease: 'power2.inOut',
     onUpdate: (t) => {
@@ -156,10 +155,10 @@ async function pufferInflate({ ctx, deps, unit, player }) {
     onUpdate: (t) => unit.setPose({ squash: 1 - 0.24 * t, widen: 1 + 0.3 * t }),
   });
   // 峰压一圈声波环（气压外扩的形体）
-  const ring = wailRing(ctx, deps, {
+  const ring = ctx.spawn(c => wailRing(c, deps, {
     at: { x: throat.x, y: throat.y + 1, z: throat.z }, color: [0.55, 0.85, 0.40],
     size: 11 * Math.max(0.7, s), ms: 520,
-  });
+  })).promise;
   // 憋住微颤（气压读感）
   await ctx.custom(unit.uniqueID, {
     durationMs: 340, ease: 'none',
@@ -822,12 +821,13 @@ export function registerChapter1EnemyFx() {
   });
   // 幼年罗刹：狂乱连爪/力量蓄
   registerEnemyAct('youngRakshasa', async (a) => {
-    const { kinds } = a;
-    if (isBuf(kinds)) return rageSwell({})(a); // 力量2（爆怒）
-    if (isAtk(kinds)) return strikeWindup('crouch', { color: 0xd08868 })(a);
+    if (isAtk(a.kinds)) {
+      beginRake(a.unit, a.args?.hits);
+      return;
+    }
+    if (isBuf(a.kinds)) return rageSwell({})(a);
     return 'generic';
   });
-  registerEnemyHitTheme('youngRakshasa', {
-    pal: { color: [0.9, 0.4, 0.3], hot: [1.3, 0.7, 0.55], sparkColor: 0xf09070 },
-  });
+  registerEnemyLunge('youngRakshasa', fortressMelee);
+  registerEnemyHitBeat('youngRakshasa', rakeHit);
 }

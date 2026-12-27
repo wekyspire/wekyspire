@@ -1,4 +1,5 @@
 // 老虎机（slot）：转轮演出 + **恶魔 roll**（银行机超额取款的代价，演在老虎机上）+ **离房安慰奖**。
+import { releaseGpuResource } from '../gpuResources.js';
 import * as THREE from 'three';
 import { createSlotMachineRig } from '../scenes/interactive/slotMachineRig.js';
 import { buildSlotPanel } from '../panels/index.js';
@@ -195,8 +196,8 @@ export function createSlotMachine(ctx) {
     for (const p of d?.picks ?? []) {
       ctx.picker()?.removePickable(p.id);
       p.proxy?.parent?.remove(p.proxy);
-      p.proxy?.geometry?.dispose();
-      p.proxy?.material?.dispose();
+      releaseGpuResource(p.proxy?.geometry);
+      releaseGpuResource(p.proxy?.material);
     }
     if (d) d.picks = null;
     ctx.rigs().get('slot')?.demonChoiceGlow?.(false);   // 分格框辉光收场（rig 内渐出还原金框）

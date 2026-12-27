@@ -11,6 +11,9 @@
 //            可选磨刀火星（params.grindSparks）
 import { getSkillDefinition } from '../../../core/skills/registry.js';
 import { cardFlare, arcProjectile, slashSweep } from './blocks.js';
+import { DRAW } from '../../animator/castPoses.js';
+import { playPose, startPose } from '../../animator/PoseMixer.js';
+import { drawCut } from './drawCut.js';
 import { moonArcSweep } from './moonArc.js';
 
 export const bladeCast = {
@@ -38,6 +41,11 @@ export const bladeCast = {
           stretch, lampIntensity: lamp,
           trail: { color: 0xaec4e8, count: 1, ttl: 0.4, speed: 3, size: 0.6 },   // 拖尾拉长——刀光拖出「经过的痕迹」
         });
+
+      const actor = deps.playerUnit?.();
+      if (mode !== 'slash' && mode !== 'cleaveC') {
+        ctx.spawn(c => playPose(c, actor, DRAW, { power: mode === 'self' ? 0.52 : 0.73, durationMs: 340 }));
+      }
 
       if (mode === 'daggers') {
         const flareJob = cardFlare(ctx, deps, { color: prm.core, ms: 200, scale: 1.3 });
@@ -97,7 +105,9 @@ export const bladeCast = {
         // 够长优先；高阶劈探出更大（链路差异维度之一）
         const spanW = Math.max(46, (xMax - xMin) + (prm.spanExtra ?? 20));
         const cleaveMs = prm.cleaveMs ?? 225;
-        await flareJob;
+        const windup = startPose(ctx, actor, DRAW);
+        await Promise.all([flareJob, windup?.to(ctx, 'cut')]);
+        ctx.spawn(c => windup?.to(c));
         // 劈落瞬间一记微震（高阶才有：强力劈 0.8 / 裂空劈 1.3——链路差异维度之二）
         if (prm.cleaveShake) {
           ctx.spawn(async (c) => {
@@ -119,22 +129,19 @@ export const bladeCast = {
 
       if (mode === 'slash') {
         const flareJob = cardFlare(ctx, deps, { color: prm.core, ms: 190, scale: 1.3 });
-        // 斩的双重读感：冷白核疾射（快到认不出形状）+ 目标身上一记亮斩痕
-        // （slashSweep——刀光的「命中」交代；伤害拍还有 slash 变体细痕，两层不重复）
-        await Promise.all([
-          flareJob,
-          ...targets.map((u, i) => blade(ctx, origin, deps.unitAnchor(u), {
-            size: 3.2, ms: 130, stretch: 4.0, arcH: prm.arcH, lamp: i === 0 ? 300 : 0,
-          })),
-        ]);
-        for (const u of targets) {
-          slashSweep(ctx, deps, {
-            at: deps.unitAnchor(u), angle: -0.5 + Math.random() * 0.4,
-            ms: 260, scale: 0.8,
-            color: [0.95, 0.99, 1.15], fringe: [0.5, 0.7, 1.6], yOff: 0.9,
-          });
+        // 斩链先在展示位进阶，再结算伤害。这里让观众看清新卡，出刃由伤害拍接手。
+        if (def?.battlePromotesTo) {
+          await flareJob;
+          notify();
+          return;
         }
+        const motion = startPose(ctx, actor, DRAW);
+        await Promise.all([flareJob, motion?.to(ctx, 'cut')]);
+        const from = deps.playerAnchor?.() ?? origin;
+        const recover = ctx.spawn(c => motion?.to(c));
+        await Promise.all(targets.map(u => drawCut(ctx, deps, from, deps.unitAnchor(u))));
         notify();
+        await recover.promise;
         return;
       }
 

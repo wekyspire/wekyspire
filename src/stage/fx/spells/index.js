@@ -27,6 +27,7 @@
 //   参数合并 defaults ← 体系行 ← 逐卡行。观战兼容：模板选择只用 defId/series
 //   （两端同 bundle 反查），wire 契约零改动。
 import { getSkillDefinition } from '../../../core/skills/registry.js';
+import { fistWakeQuad, guardQuad } from './gauntlet.js';
 import { runScript } from '../script.js';
 import { uniform, uv } from 'three/tsl';
 import { spellQuad, linearColor, warmSpellQuad as warmVariant, compileWarmSpellQuads } from './blocks.js';
@@ -34,6 +35,7 @@ import { moonWarmQuad } from './moonArc.js';
 import { punchShade, slashShade, projectileShade, tracerShade, crystalShade, ringFlashShade, fireBurstShade, beamShade, veilShade, fireOrbShade, qiGatherShade, groundRingShade } from './shaders.js';
 import { emberBurst } from './emberBurst.js';
 import { castFlare } from './castFlare.js';
+import { fireWakeQuad } from './fireWake.js';
 import { fireballCast } from './fireballCast.js';
 import { fireRainCast } from './fireRainCast.js';
 import { igniteCast } from './igniteCast.js';
@@ -45,6 +47,7 @@ import { selfFlame } from './selfFlame.js';
 import { fuelCast } from './fuelCast.js';
 import { fireWhirlCast } from './fireWhirlCast.js';
 import { FIRE_WHIRL_ORBIT, FIRE_WHIRL_ORBIT_CHANT } from '../gpu/fireWhirlOrbit.js';
+import { drawCutQuad } from './drawCut.js';
 import { bladeCast } from './bladeCast.js';
 import { blockCast } from './blockCast.js';
 import { manaCast } from './manaCast.js';
@@ -430,14 +433,15 @@ export function runSpellFx({ defId, deps, notify, chantOff = false }) {
   let notified = false;
   const notifySafe = () => { if (!notified) { notified = true; try { notify?.(); } catch (_) {} } };
   const fn = hit.template.build({ ...hit.params, _defId: defId });   // _defId：模板内反查 def（目标口径等）
-  const h = runScript(async (ctx) => {
+  // 施术会比放行时刻活得长。跟随舞台登记，切房和跳过时释放动作、灯与投射物。
+  const run = deps.runScript ?? (body => runScript(body, { animator: deps.animator ?? null }));
+  const h = run(async (ctx) => {
     try {
       await fn(ctx, deps, notifySafe);
     } finally {
       notifySafe();   // 模板忘调/异常/被杀：兜底必达，不 Jam 节拍链
     }
-  }, { animator: deps.animator ?? null });
-  // 节拍保险丝（ANIM_TIMING.SKILL_USED = 5s）强杀指令时协程由舞台 dispose 链兜底收
+  });
   return { done: h.promise };
 }
 
@@ -446,7 +450,7 @@ export function runSpellFx({ defId, deps, notify, chantOff = false }) {
  * 机制：WebGPU 首用管线异步编译 0.3~1.5s，不预热 = 首施法
  * 面片黑一拍。变体按 (shade, 常量色字面量) 缓存——同构新材质走共享程序缓存）。
  * @param {string[]} deckDefIds 卡组 defId 列表
- * @param {object} deps 舞台服务袋 { renderer, camera, worldPool }（worldPool 可为 null：
+ * @param {object} deps 舞台服务袋 { compile, worldPool }（worldPool 可为 null：
  *   开屏预热无粒子池）
  */
 export function warmSpellFx(deckDefIds, deps) {
@@ -480,7 +484,7 @@ export function warmSpellFx(deckDefIds, deps) {
       }
     } catch (_) {}
   }
-  compileWarmSpellQuads(deps.renderer, deps.camera);
+  compileWarmSpellQuads(deps.compile);
 }
 
 /**
@@ -539,12 +543,19 @@ const beamQuad = (p) => () => spellQuad({
 });
 const keyOf = (tag, p) => `${tag}:${(p.color ?? []).join(',')}|${(p.hot ?? []).join(',')}|${(p.ember ?? []).join(',')}|${p.form ?? ''}`;
 const WARM_VARIANTS = new Map([
-  [TEMPLATES.bladeCast, (p) => p.mode === 'cleaveC'
-    ? [{ key: `moon:${(p.moonHot ?? []).join(',')}`, mk: moonWarmQuad(p) }]
-    : []],
-  [TEMPLATES.fistCast, (p) => [{ key: keyOf('qi', p), mk: qiQuad(p) }]],
-  [TEMPLATES.fireballCast, (p) => [{ key: keyOf('fireOrb', p), mk: fireOrbQuad(p) }]],
-  [TEMPLATES.igniteCast, (p) => [{ key: keyOf('fireOrb', p), mk: fireOrbQuad(p) }]],
+  [TEMPLATES.bladeCast, p => [
+    { key: 'blade:draw', mk: drawCutQuad },
+    ...(p.mode === 'cleaveC' ? [{ key: `moon:${(p.moonHot ?? []).join(',')}`, mk: moonWarmQuad(p) }] : []),
+  ]],
+  [TEMPLATES.fistCast, (p) => [
+    { key: keyOf('qi', p), mk: qiQuad(p) }, { key: 'fist:wake', mk: fistWakeQuad },
+  ]],
+  [TEMPLATES.fireballCast, p => [
+    { key: keyOf('fireOrb', p), mk: fireOrbQuad(p) }, { key: 'fire:wake', mk: fireWakeQuad },
+  ]],
+  [TEMPLATES.igniteCast, p => [
+    { key: keyOf('fireOrb', p), mk: fireOrbQuad(p) }, { key: keyOf('ring', p), mk: ringQuad(p) },
+  ]],
   [TEMPLATES.fuelCast, (p) => [{ key: keyOf('fireOrb', p), mk: fireOrbQuad(p) }]],
   [TEMPLATES.manaCast, (p) => [
     p.fire ? { key: keyOf('fireOrb', p), mk: fireOrbQuad(p) }
@@ -560,7 +571,9 @@ const WARM_VARIANTS = new Map([
       ? [{ key: keyOf('proj', p), mk: projQuad(p) }]
       : [{ key: keyOf('fire', p), mk: fireQuad(p) }, { key: keyOf('beam', p), mk: beamQuad(p) }]],
   [TEMPLATES.burnSurge, (p) => [{ key: keyOf('fire', p), mk: fireQuad(p) }, { key: keyOf('beam', p), mk: beamQuad(p) }]],
-  [TEMPLATES.blockCast, (p) => [{ key: keyOf('groundRing', p), mk: gRingQuad(p) }]],
+  [TEMPLATES.blockCast, (p) => [
+    { key: 'guard:lock', mk: guardQuad }, { key: keyOf('groundRing', p), mk: gRingQuad(p) },
+  ]],
   [TEMPLATES.fireWhirlCast, (p) => [{ key: keyOf('groundRing', p), mk: gRingQuad(p) }]],
   [TEMPLATES.emberBurst, (p) => [{ key: keyOf('proj', p), mk: projQuad(p) }, { key: keyOf('ring', p), mk: ringQuad(p) }]],
 ]);

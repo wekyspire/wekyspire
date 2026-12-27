@@ -249,11 +249,11 @@ export function rageSwell(opts = {}) {
       });
     }
     // ③ 炸开：怒压爆环 + 暖红峰灯 + 展姿一瞬
-    const ring = pressureBurst(ctx, deps, { at: ch, color: vein, size: 13 * Math.max(0.7, s), ms: 260 });
-    lampPulse(ctx, deps, {
+    const ring = ctx.spawn(c => pressureBurst(c, deps, { at: ch, color: vein, size: 13 * Math.max(0.7, s), ms: 260 })).promise;
+    ctx.spawn(c => lampPulse(c, deps, {
       name: 'light:fx0', at: { x: ch.x, y: ch.y, z: ch.z + 1.5 }, color: vein,
       peak: 300, attackMs: 60, decayMs: 300,
-    });
+    }));
     await ctx.custom(unit.uniqueID, {
       durationMs: 120, ease: 'power3.out',
       onUpdate: (t) => unit.setPose({ widen: 1.22 - 0.10 * t, squash: 0.96 + 0.02 * t, lean: 0.04 * (1 - t) }),
@@ -272,7 +272,7 @@ export function gatherFocus(opts = {}) {
   return async ({ ctx, deps, unit }) => {
     const s = sOf(unit);
     const ch = chestOf(unit);
-    const veins = drainVeins(ctx, deps, { at: ch, color: vein, size: size * Math.max(0.7, s), ms: 560 });
+    const veins = ctx.spawn(c => drainVeins(c, deps, { at: ch, color: vein, size: size * Math.max(0.7, s), ms: 560 })).promise;
     // 体周微尘内飘：随机角生成、直线直达胸口（ttl = 路程/速度，到达即融入焦点）
     // headless（无 document）跳过——glowTexture 要画布
     if (typeof document !== 'undefined') {
@@ -291,10 +291,10 @@ export function gatherFocus(opts = {}) {
         });
       }
     }
-    lampPulse(ctx, deps, {
+    ctx.spawn(c => lampPulse(c, deps, {
       name: 'light:fx1', at: { x: ch.x, y: ch.y, z: ch.z + 1.5 }, color: vein,
       peak: 260, attackMs: 300, decayMs: 320,
-    });
+    }));
     // 姿态：吸气压缩 + 微低头 → 静持（焦点末拍一闪承担视觉收束）
     await ctx.custom(unit.uniqueID, {
       durationMs: 200, ease: 'power2.out',
@@ -587,7 +587,7 @@ export function trembleWarn(opts = {}) {
   return async ({ ctx, deps, unit }) => {
     const ch = chestOf(unit, 1.15);
     const feet = feetOf(unit);
-    const ring = fuseRing(ctx, deps, { at: feet, size: 13 * Math.max(0.7, sOf(unit)), ms: durMs });
+    const ring = ctx.spawn(c => fuseRing(c, deps, { at: feet, size: 13 * Math.max(0.7, sOf(unit)), ms: durMs })).promise;
     ctx.spawn(async (c) => {
       // 火花随心跳加密外渗（搏动节拍两连发 ×2 组）
       for (let g = 0; g < 2; g++) {

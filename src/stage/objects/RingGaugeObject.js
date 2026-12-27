@@ -6,7 +6,7 @@
 // 低血量（<LOW_FRAC）时目标色向警示色过渡并白色脉动（语言同资源徽章高亮脉动）。
 
 import * as THREE from 'three';
-import { scheduleGpuDestroy } from '../gpuResources.js';
+import { releaseGpuResource, replaceGpuResource } from '../gpuResources.js';
 
 const SEGMENTS = 48;          // 整圆弧段细分
 const RATE = 7;               // 显示值趋近速率（/s）
@@ -167,16 +167,15 @@ export class RingGaugeObject extends THREE.Group {
       this._radius, this._radius + this._thickness, this._frac, SEGMENTS,
       this._fillStart, this._sweepMax, this._seamApex, this._fadeFrac,
     );
-    this._fill.geometry.dispose(); // 换几何：旧件已不在渲染路径上
-    this._fill.geometry = geo;
+    replaceGpuResource(this._fill, 'geometry', geo);
     this._fill.visible = this._frac > 0;
   }
 
   dispose() {
     for (const child of [...this.children]) {
-      scheduleGpuDestroy(child.geometry);
-      child.material?.map?.dispose?.();
-      child.material?.dispose?.();
+      releaseGpuResource(child.geometry);
+      releaseGpuResource(child.material?.map);
+      releaseGpuResource(child.material);
     }
     this.clear();
   }

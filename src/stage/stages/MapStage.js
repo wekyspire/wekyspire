@@ -10,8 +10,7 @@ import { TowerRulerObject } from '../objects/TowerRulerObject.js';
 import { floorGlyphKind } from '../objects/kindGlyphs.js';
 import { FloorPreviewObject } from '../objects/FloorPreviewObject.js';
 import { FloorChromeObject } from '../objects/FloorChromeObject.js';
-import { createParticlePool } from '../fx/gpu/particlePool.js';
-import { disposeObject3DResources, releaseGpuResource, scheduleGpuDestroy } from '../gpuResources.js';
+import { disposeObject3DResources, releaseGpuResource } from '../gpuResources.js';
 import { ZoneFrameObject } from '../objects/ZoneFrameObject.js';
 import { PanelObject } from '../objects/PanelObject.js';
 import { BubbleLayer } from '../objects/BubbleLayer.js';
@@ -72,19 +71,9 @@ export class MapStage {
     this._cameraFloor = null;
     this._riseTween = null;
     this._riseDone = null;
-    // 塔楼层世界 pass 由雪云管线接管（StageManager composeScene 钩子，BattleStage
-    // 体积光同范式）：mesh pass → 云 march（读场景深度）→ transmittance 合成。
-    // UI pass（uiScene）仍由 StageManager 在其后兜底渲染，不受影响。
-    this.composeScene = ({ renderer, scene, camera }) => {
-      this._wilderness?.clouds?.composeFrame({ renderer, scene, camera, lantern: this._facade.lantern });
-      const autoClear = renderer.autoClear;
-      renderer.autoClear = false;
-      try {
-        renderer.clearDepth();
-        renderer.render(this._chromeScene, camera);
-      } finally {
-        renderer.autoClear = autoClear;
-      }
+    this.renderView = {
+      kind: 'tower', world: this._wilderness.clouds, lantern: this._facade.lantern,
+      overlay: this._chromeScene, particles: [],
     };
     // 逻辑机位（视差的基座）：锚点摆位与爬升 tween 只写它，tick 统一把「机位 +
     // 鼠标视差偏移」落到共享相机（onEnter 设、onExit 还）
@@ -181,7 +170,7 @@ export class MapStage {
     this._cast = new Cast();
     this._fxScripts = new Set(); // 在途剧本协程（dispose 统一 kill）
     this._fxDisposeHooks = new Set(); // 舞台寿命钩子（剧本常驻效果收尾，dispose 统一回调）
-    // 世界 GPU 粒子池（楼层通过演出的灰；懒建于 onEnter——构造时还没拿到 stageManager._renderer）
+    // 世界 GPU 粒子池（楼层通过演出的灰；首次进入舞台时创建）
     this._fxPool = null;
     this._bus = null;       // 事件总线（选卡界面发 tooltip 用）
     this._onIntent = null; // 面板点击上行出口（setPanelIntentHandler 注入）
@@ -340,8 +329,8 @@ export class MapStage {
   _disposeRelicGhost(g, onDone) {
     this._relicFlights.delete(g);
     this.uiScene.remove(g);
-    scheduleGpuDestroy(g.geometry);
-    g.material.dispose();   // map 归槽位/图标缓存共享，只弃材质
+    releaseGpuResource(g.geometry);
+    releaseGpuResource(g.material);   // map 归槽位/图标缓存共享，只弃材质
     onDone?.();
   }
 
@@ -589,7 +578,7 @@ export class MapStage {
     this._lastPointer = { x, y };   // 滚轮门控要知道指针悬在哪（App 只转 deltaY）
     // 鼠标视差目标：画布相对像素 → 归一化 [-1,1]（x 右、y 上）。绝对位置驱动，
     // 鼠标静止时偏移保持，无需持续移动
-    const el = this._sm?._renderer?.domElement;
+    const el = this._sm?.canvas;
     if (el && el.clientWidth > 0 && el.clientHeight > 0) {
       this._mouseTarget.x = (x / el.clientWidth) * 2 - 1;
       this._mouseTarget.y = 1 - (y / el.clientHeight) * 2;
@@ -746,13 +735,12 @@ export class MapStage {
   // 帧驱动：状态栏整体过渡（资源点颜色渐变/弹跳 + 双血环弧长/低量脉动）
   onEnter(manager) {
     this._unsubTick?.();
-    // 世界 GPU 池懒建（幂等；renderer 在 manager 上）
     if (!this._fxPool) {
-      this._fxPool = createParticlePool(manager._renderer, { space: 'world', name: 'mapWorldFx' });
+      this._fxPool = manager.createParticlePool({ space: 'world', name: 'mapWorldFx' });
+      this.renderView.particles.push(this._fxPool);
       this.scene.add(this._fxPool.points);
     }
     this._unsubTick = manager.onTick((dt) => {
-      this._fxPool?.update(dt);            // 世界 GPU 粒子（楼层通过的灰）
       this._statusBar.update(dt);
       this._deckChip.update(dt);         // 卡组 chip 的 hover scale 包络
       this._loadout?.update(dt);         // 遗物装卸区（容量条缓动/图标抬升/弹回）
@@ -875,6 +863,7 @@ export class MapStage {
     this._wilderness = null;
     this._fxPool?.dispose();   // 世界 GPU 池（灰烬段/present 件）
     this._fxPool = null;
+    this.renderView = null;
     this.scene.fog = null;
     this._statusBar.dispose();
     this._topBar.dispose();

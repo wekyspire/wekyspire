@@ -4,11 +4,14 @@
 // 大世界层（塔楼层）= MapStage（ThreeJS）+ Three 面板（prep 等，见 stage/panels/）；
 // 战斗层（房间层）= BattleStage（ThreeJS）+ BattleHud 等叠加；休息阶段面板见 stage/panels/。
 // dialogue / cutscene overlay 由 Vue 渲染，跨后两层（CutsceneOverlay）。
-import { onMounted, onBeforeUnmount, ref, computed, provide, watch } from 'vue';
+import { onMounted, onBeforeUnmount, ref, shallowRef, computed, provide, watch } from 'vue';
+import gsap from 'gsap';
 import { StageManager } from '../stage/StageManager.js';
 import { MapStage } from '../stage/stages/MapStage.js';
 import { createRunController } from './runController.js';
 import { readSave } from './saves.js';
+import { renderCheckpoint, takeRenderResume, renderContext, recordRenderFailure } from './renderRecovery.js';
+import RenderRecovery from './components/RenderRecovery.vue';
 import StartScreen from './components/StartScreen.vue';
 import GameMenu from './components/GameMenu.vue';
 import BattleHud from './components/BattleHud.vue';
@@ -54,6 +57,8 @@ loadContent().catch(() => {});
 const canvas = ref(null);
 const frame = ref(null);
 const ctrl = ref(null);
+const renderFailure = shallowRef(null);
+const checkpoint = shallowRef(null);
 let stageManager = null;
 let mapStage = null;
 let detachTooltipForward = null; // 常驻 3D→tooltip 转发（随 ctrl 生命周期）
@@ -118,9 +123,18 @@ function startAssetPreload() {
   });
 }
 watch([assetsReady, contentReady], ([a, c]) => { if (a && c) window.__bootShell?.dismiss(); });
-// 兼容性检查 → 通过才启动预载（不通过则 GPU 门 fatal 卡死在壳上）
-(async () => {
-  const adapter = await probeWebGpuAdapter();
+// 明确不支持才由加载门提示。请求本身无响应时仍要提供诊断和重试入口。
+const adapterReady = (async () => {
+  let adapter;
+  try {
+    adapter = await probeWebGpuAdapter();
+  } catch (err) {
+    onRenderFailure({
+      kind: 'init', reason: err?.reason || 'adapter', at: new Date().toISOString(),
+      message: String(err?.message ?? err).slice(0, 360),
+    });
+    return;
+  }
   if (!adapter) {
     // 区分「非安全上下文」与「真不支持」（裸 IP 访问的场景）：http +
     // 非 localhost 下 navigator.gpu 根本不存在，失败页需要给出可操作的引导而非
@@ -159,6 +173,7 @@ const menuWipe = createSceneWipe();
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function newGame({ storyMode = false, loadSave = null, debugMode = false, route = 'body' } = {}) {
+  if (renderFailure.value) return;
   ctrl.value?.dispose(); // 战斗舞台释放 + 挂起演出瞬落
   detachTooltipForward?.();
   detachTooltipForward = null;
@@ -219,6 +234,17 @@ function onDebugRestart({ loadSave } = {}) {
  * 失败不阻塞正常流程（提示后落在开始界面）。
  */
 async function autoStartFromUrl() {
+  const resume = takeRenderResume();
+  if (resume !== undefined) {
+    if (!resume) {
+      showPopup('存档已变更', '请在标题界面选择要继续的游戏。');
+      return;
+    }
+    if (resume.debugMode) settings.debugMode = true;
+    await contentPromise?.catch(() => {});
+    if (contentReady.value) newGame({ loadSave: resume });
+    return;
+  }
   const params = new URLSearchParams(location.search);
   const wantDebug = params.get('debug') === '1';
   const saveName = params.get('save');
@@ -247,6 +273,7 @@ function toTitle() {
   stopMusic(); // 无尽模式回主菜单没有标题曲兜底，战斗 BGM 在此收掉（故事模式由 StartScreen 换轨）
   stopWind();  // 风声床只随局存在
   ctrl.value?.dispose(); // 战斗舞台释放 + 挂起演出瞬落
+  stageManager?.setStage(null); // 主菜单是 DOM，停止提交旧场景，回收 UI 后处理附件
   detachTooltipForward?.();
   detachTooltipForward = null;
   mapStage?.dispose();
@@ -268,6 +295,7 @@ function toTitle() {
 // 离房路径的 ascension（completeRoom 已拆 roomStage）不满足 roomStage 存活条件，自然回地图。
 // 路由本体在 stageDirector（runController 持有，一处派生）；此处只做 ctrl 就绪前的回落。
 function activeStage() {
+  if (renderFailure.value) return null;
   const c = ctrl.value;
   if (!c) return null;
   return c.director.inputStage(c.run.gameStage);
@@ -301,13 +329,26 @@ const onPointerUp = onPointer('handlePointerUp');
 // position:fixed 的 UI（面板/菜单/toast）以框为包含块，编排只依赖 16:9 画布）
 const fitFrame = () => fitGameFrame({ frame: frame.value, stageManager });
 
-let resizeHandler = null;
+function onRenderFailure(report) {
+  // 停止本次局面，保持独立 DOM 可操作。绝不在故障时把半结算的战斗写回检查点。
+  renderFailure.value = recordRenderFailure(report);
+  checkpoint.value = renderCheckpoint(ctrl.value?.run);
+  gsap.globalTimeline.pause();
+  detachTooltipForward?.();
+  detachTooltipForward = null;
+  ctrl.value?.dispose();
+  stopMusic({ fadeOut: 0 });
+  stopWind({ fadeOut: 0.15 });
+}
+
 let keyHandler = null;
 onMounted(async () => {
-  // WebGPU 门没过的设备：渲染器必然起不来，不 attach（加载门已卡死，canvas 保持黑）
-  if (gpuUnsupported.value) return;
-  stageManager = new StageManager();
+  // 预检失败时由加载门或恢复对话框接管。
+  await adapterReady;
+  if (gpuUnsupported.value || renderFailure.value || !canvas.value) return;
+  stageManager = new StageManager({ onRenderFailure, diagnosticContext: () => renderContext(ctrl.value) });
   await stageManager.attach(canvas.value); // async：WebGPURenderer.init 是异步的
+  if (renderFailure.value || !canvas.value) return;
   // 卡牌/UI 后处理链（辉光）：settings 下行 + 运行时热切换；?uipost=0 强制关（排障/低档机）
   if (new URLSearchParams(location.search).get('uipost') === '0') settings.fxPost = false;
   stageManager.setUiPostProcessing(settings.fxPost);
@@ -322,20 +363,20 @@ onMounted(async () => {
   const RES_H = { native: Infinity, qhd: 1440, fhd: 1080 };
   stageManager.setMaxRenderHeight(RES_H[settings.maxRenderRes] ?? Infinity);
   watch(() => settings.maxRenderRes, (t) => stageManager?.setMaxRenderHeight(RES_H[t] ?? Infinity));
-    fitFrame();
-    window.addEventListener('resize', fitFrame);
-    stageManager.start();
-    // 开屏全量 shader 预热（幕后暖场，开始界面背后渲染；?warmup=0 可关）：
-    // 房间首进/机器 zoom-in 的管线编译卡顿在此一次性预付
-    import('../stage/warmup.js').then(
-      ({ runBootWarmup }) => runBootWarmup(stageManager, {
-        whenContent: () => contentPromise ?? loadContent(),
-      }),
-    ).catch(() => {});
-    void autoStartFromUrl();
+  fitFrame();
+  window.addEventListener('resize', fitFrame);
+  stageManager.start();
+  // 开屏预热样卡与施术面片，房间在幕间切换时首绘。?warmup=0 可关闭开屏预热。
+  import('../stage/warmup.js').then(
+    ({ runBootWarmup }) => runBootWarmup(stageManager, {
+      whenContent: () => contentPromise ?? loadContent(),
+    }),
+  ).catch(() => {});
+  void autoStartFromUrl();
   // Esc = 游戏内弹出菜单开关（菜单级界面不响应；全局模态弹窗打开时让位，Esc 归弹窗取消）；
   // F9 = 调试面板开关（仅调试模式开着时响应——面板本身在同一条件下才渲染）
   keyHandler = (e) => {
+    if (renderFailure.value) return;
     if (e.key === 'Escape' && phase.value === 'game' && !menuDialogState().open) {
       menuOpen.value = !menuOpen.value;
       return;
@@ -350,13 +391,16 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   window.removeEventListener('resize', fitFrame);
   window.removeEventListener('keydown', keyHandler);
+  ctrl.value?.dispose();
+  mapStage?.dispose();
   stageManager?.dispose();
 });
 </script>
 
 <template>
   <!-- 16:9 取景框：JS 定尺寸（fitFrame），所有游戏 UI 都框在内部编排 -->
-  <div id="game-frame" ref="frame">
+  <RenderRecovery v-if="renderFailure" :report="renderFailure" :checkpoint="checkpoint" />
+  <div id="game-frame" ref="frame" :inert="renderFailure ? '' : null">
     <canvas
       id="stage-canvas" ref="canvas"
       @pointermove="onPointerMove"

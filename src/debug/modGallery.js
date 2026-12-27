@@ -8,6 +8,7 @@
 // 纯 dev 工具，不进构建、不写测试。打开：npm run dev 后访问 /modGallery.html。
 
 import * as THREE from 'three';
+import { createGalleryFrame } from './galleryFrame.js';
 import { WebGPURenderer } from 'three/webgpu';
 import { CardObject } from '../stage/objects/CardObject.js';
 import { CARD_WIDTH, CARD_HEIGHT } from '../stage/objects/cardMetrics.js';
@@ -39,9 +40,12 @@ document.body.appendChild(canvas);
 
 const renderer = new WebGPURenderer({ canvas, antialias: true });
 await renderer.init();
+const drawFrame = createGalleryFrame(renderer);
 renderer.setPixelRatio(window.devicePixelRatio);
 applyToneMapping(renderer, DEFAULT_TONE_MODE, 1);
 
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x07090f);
 const uiScene = new THREE.Scene();
 const uiCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 2000);
 uiCamera.position.set(0, UI_CAMERA_LOOK_AT_Y, UI_CAMERA_Z);
@@ -207,9 +211,7 @@ let frames = 0;
 renderer.setAnimationLoop(() => {
   const dt = clock.getDelta();
   for (const v of views.values()) v.updateFx(dt);
-  renderer.setClearColor(0x07090f, 1);
-  renderer.clear();
-  uiComposer.render(renderer, uiScene, uiCamera);
+  drawFrame({ scene, camera: uiCamera, uiScene, uiCamera, ui: uiComposer });
   frames++;
   window.__ready = frames > 2;
 });

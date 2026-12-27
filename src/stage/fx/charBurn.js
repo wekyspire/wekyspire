@@ -1,6 +1,6 @@
 // 烧毁/烧黑 modifier（TSL）：
 // 「shader 一旦写好可应用在任何 PCG mesh 上」——挂进任意材质
-// （主顾 = 族单例 M.wood / M.cloth：木件与布旗全族生效，合批散件与未合批活件一视同仁）。
+// （主顾 = 房间共享的木材和布料：合批散件与未合批活件一视同仁）。
 // 范式与 unitBodyFx.js 同源（细则见该文件头注）。两枚 uniform 节点
 // （剧本经 ctx.tweenRaw 直推 `.value` 标量字段）：
 //   uChar 0→1  烧黑：albedo 混向炭黑（双频 hash 噪波斑驳，不是匀色漆）
@@ -9,13 +9,11 @@
 //   uTime      秒计时（常驻剧本线性推）：只服务余烬闪，不进任何阈值判据
 // 顶点色由 NodeMaterial 在 colorNode 之后统一乘入——炭黑（近黑常量）会被顶点色
 // 轻微染色，视觉上可接受。
-// 铁律：族单例是进程级共享物——演出收尾/剧本 kill 必须 resetCharBurn 归零，
-// 否则下一场战斗的木件还带着上一场的烧痕。
+// 补丁只写当场的实例，不能改进程级模板。
 import {
   Fn, If, Discard, uniform, positionLocal, materialColor, materialEmissive,
   vec2, vec3, vec4, mix, sin, dot, floor, fract, step, smoothstep, oneMinus,
 } from 'three/tsl';
-import { materialOf } from '../scenes/kit/materials.js';
 
 const PATCH_KEY = '_charBurn';
 
@@ -36,7 +34,7 @@ const cbHash2 = Fn(([pos]) => {
 /**
  * 给材质挂烧毁特效（幂等：已挂过直接取原记录）。
  * 记录里**不反引 material**：挂在 userData 上的循环引用会让 Material.clone() 的
- * JSON 深拷贝直接抛错（族单例自首次挂载起终身携带，clone 即炸）。
+ * JSON 深拷贝直接抛错。
  * @returns {{ uChar, uBurn, uTime }}
  */
 export function attachCharBurn(material) {
@@ -75,24 +73,17 @@ export function attachCharBurn(material) {
   return rec;
 }
 
-/** 两枚值归零（演出收尾/剧本 kill 必调——族单例跨场景共享，不复位会漏进下一场）。 */
+/** 舞台中断时同时撤下烧黑和侵蚀。 */
 export function resetCharBurn(rec) {
   if (!rec) return;
   rec.uChar.value = 0;
   rec.uBurn.value = 0;
 }
 
-/**
- * 入场预热：把烧毁变体的 program 在黑幕期就编好，演出里只推 uniform 不再触发重编译。
- * 补丁只在用的那一拍挂上，needsUpdate 让两枚族单例当场重编译，在主线程上砸出
- * 715ms 空档，正好卡在爆发那一帧——先冻一下再跳出，比任何补间曲线都刺眼。
- * 必须拿**真实舞台场景**当 scene：program 缓存键含灯光状态与雾，空场景预热
- * 编出来的是另一个变体，等于白暖。
- */
-export function warmCharBurn({ renderer, scene, camera, families = CHAR_BURN_FAMILIES }) {
-  for (const fam of families) {
-    try { attachCharBurn(materialOf(fam)); } catch { /* 未知族：没有件可烧，跳过 */ }
+/** 黑幕内首次绘制前装好变体。首次绘制使用房间真实灯光和目标，转阶段只改 uniform。 */
+export function warmCharBurn(materialForFamily, families = CHAR_BURN_FAMILIES) {
+  for (const family of families) {
+    const material = materialForFamily(family);
+    if (material) attachCharBurn(material);
   }
-  // compileAsync 走驱动并行编译（不冻主线程）
-  renderer.compileAsync(scene, camera);
 }

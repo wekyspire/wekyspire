@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { WebGPURenderer } from 'three/webgpu';
 import { composeRoom } from '../stage/scenes/rooms/composeRoom.js';
+import { createGalleryFrame } from './galleryFrame.js';
 import { RECIPES } from '../stage/scenes/rooms/presets.js';
 import { createVolumetricMoonlight } from '../stage/scenes/volumetricMoon.js';
 import { applyToneMapping, DEFAULT_TONE_MODE } from '../stage/post/passes.js';
@@ -53,6 +54,7 @@ document.body.appendChild(canvas);
 
 const renderer = new WebGPURenderer({ canvas, antialias: true });
 await renderer.init(); // WebGPURenderer 异步初始化（TLA，es2022）
+const drawFrame = createGalleryFrame(renderer);
 renderer.setPixelRatio(window.devicePixelRatio);
 
 const scene = new THREE.Scene();
@@ -329,8 +331,8 @@ function rebuild() {
   const recipeId = selector.value;
   const seed = seedInput.value || 'demo';
   const recipe = RECIPES[recipeId];
-  if (room) { scene.remove(room.group); room = null; }
   if (composer) { composer.dispose?.(); composer = null; }
+  if (room) { room.dispose(); room = null; }
   clearAnchors();
 
   applyLightingTune(recipe);
@@ -525,8 +527,7 @@ renderer.setAnimationLoop(() => {
   }
   stepCamTween(dt);
   syncAnchorPins();
-  if (composer) composer.render(renderer, scene, camera);
-  else renderer.render(scene, camera);
+  drawFrame({ scene, camera, world: composer });
   window.__ready = true;
 });
 

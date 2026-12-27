@@ -188,7 +188,6 @@ export class FloorPreviewObject extends THREE.Group {
     for (const e of this._entries) {
       const img = this._unitArt.get(e.defId, 'enemy');
       if (!img?.width) continue;
-      const oldMap = e.mat.map;
       const tex = this._content.create(() => {
         const t = new THREE.Texture(img);
         t.colorSpace = THREE.SRGBColorSpace;
@@ -196,17 +195,12 @@ export class FloorPreviewObject extends THREE.Group {
         t.needsUpdate = true;
         return t;
       }, 'art');
-      e.mat.map = tex;
+      this._content.replace(e.mat, 'map', tex);
       e.mat.color.set(0xffffff);
       e.mat.needsUpdate = true;
       const aspect = img.width / img.height;
-      this._content.release(oldMap);
-      this._content.disposeNow(e.mesh.geometry);
       const h = STANDEE_H * (this._sig?.endsWith('|boss') ? 1.22 : 1);
-      e.mesh.geometry = this._content.create(
-        () => new THREE.PlaneGeometry(h * aspect, h),
-        'artGeo',
-      );
+      this._content.replace(e.mesh, 'geometry', new THREE.PlaneGeometry(h * aspect, h), 'artGeo');
       e.shadow.scale.x = aspect;   // 椭圆影随立牌宽度拉伸
       e.label.position.set(0, -h / 2 - NAME_GAP, 0.1);
     }

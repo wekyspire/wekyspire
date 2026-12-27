@@ -127,14 +127,15 @@ export function buildTowerSky(pose, weather, { paintedBank = false } = {}) {
   const bottom = uniform(new THREE.Color());
   const moon = uniform(1);
   const moonPos = uniform(new THREE.Vector2());
+  const disk = uniform(0);
   const backdrop = new MeshBasicNodeMaterial();
   // 一轮冷月在高空，薄云从月前渡过。月盘、内晕和散射圈分开，避免白圈硬贴天空。
   const d = uv().sub(0.5).mul(vec2(2.72, 1.20)).sub(moonPos).length();
-  const halo = smoothstep(0.0, 0.28, d).oneMinus().pow(3).mul(0.17)
-    .add(smoothstep(0, 0.093, d).oneMinus().mul(0.27))
-    .add(smoothstep(0.037, 0.040, d).oneMinus().mul(0.54));
+  const halo = smoothstep(0.0, 0.34, d).oneMinus().pow(2).mul(0.13)
+    .add(smoothstep(0, 0.108, d).oneMinus().mul(0.12))
+    .add(smoothstep(0.028, 0.041, d).oneMinus().mul(disk));
   backdrop.colorNode = vec4(mix(bottom, top, smoothstep(0.2, 0.95, uv().y))
-    .add(vec3(0.75, 0.89, 1).mul(moon.mul(halo))), 1);
+    .add(vec3(0.88, 0.92, 1).mul(moon.mul(halo))), 1);
   layer(backdrop, 2.72, 1.20, -20);
   const galaxyMap = art.get('远景_星河');
   galaxyMap.wrapS = THREE.MirroredRepeatWrapping;
@@ -249,8 +250,13 @@ export function buildTowerSky(pose, weather, { paintedBank = false } = {}) {
       flashTint.copy(weather.boltColor).multiplyScalar(weather.flash * 0.70);
       top.value.copy(flashTint).multiplyScalar(0.28).add(colors.top);
       bottom.value.copy(flashTint).multiplyScalar(0.08).add(colors.bottom);
-      moon.value = snow;
-      moonPos.value.set(px(0.252 + floor * 0.0024), 0.32 - Math.min(17, floor - 1) * 0.004);
+      // 在塔脚先认出雪雾中的一团微光。爬出地吹雪之后，才有能被云带遮住的月轮。
+      const lift = smooth(floor, 1, 12);
+      const low = snow * (1 - lift);
+      const gap = 0.5 + 0.5 * Math.sin(time * 0.19 - 1.36 + floor * 0.17);
+      moon.value = snow * (0.16 + lift * 0.62) * (0.62 + 0.38 * gap);
+      disk.value = (0.025 + lift * 0.38) * gap;
+      moonPos.value.set(px(0.239 + floor * 0.002), 0.36 - Math.min(17, floor - 1) * 0.0024);
       galaxy.visible = stars.visible = clear > 0.001;
       galaxy.material.opacity = clear;
       galaxy.position.y = -(floor - 55) * 0.004;
@@ -260,15 +266,21 @@ export function buildTowerSky(pose, weather, { paintedBank = false } = {}) {
       // 远云先抵达地平线，穿过云顶后逐渐沉到脚下。两层云的相对速度不相同。
       const sea = 0.25 + storm * 0.16 + mist * 0.22 - clamp((floor - 54) / 13, 0, 1) * 0.16;
       bandAt(canopy, 1.13 - storm * 0.22 - mist * 0.15, 0.20 - flow * 0.6,
-        0.84 * (1 - clear), colors.cloud, 0.73 + 0.24 * mist);
+        0.84 * (1 - clear) - 0.60 * low, colors.cloud, 0.73 + 0.24 * mist);
       bandAt(silk, 0.84 - Math.min(floor - 1, 17) * 0.004 - storm * 0.21, 0.28 - flow * 1.64,
-        0.94 * (1 - clear), colors.cloud, 0.76 + 0.36 * mist);
+        0.94 * (1 - clear) - 0.67 * low, colors.cloud, 0.76 + 0.36 * mist);
       bandAt(distant, sea + snow * 0.14, 0.71 - flow * 0.55,
-        0.93 - snow * 0.59, colors.cloud, 1.12 + 0.28 * mist);
+        0.93 - snow * 0.59 - 0.21 * low, colors.cloud, 1.12 + 0.28 * mist);
       bandAt(close, sea - 0.18 - snow * 0.11, 0.18 - flow,
-        0.99 - snow * 0.63, colors.cloud, 0.51 + 0.37 * mist);
-      bandAt(veil, 0.42 + Math.sin(time * 0.17) * 0.17, 0.61 - flow * 2.44,
-        mist * 0.56, colors.cloud, 1.18);
+        0.99 - snow * 0.63 - 0.19 * low, colors.cloud, 0.51 + 0.37 * mist);
+      // 复用近雾这一层。贴地的雪沫在门前轻轻掠过，升离塔脚即消失。
+      const drift = snow * (1 - smooth(floor, 1, 2.5));
+      const y = drift ? 0.24 - (floor - 1) * 0.47 + Math.sin(time * 0.27) * 0.026
+        : 0.42 + Math.sin(time * 0.17) * 0.17;
+      veil.band.renderOrder = drift ? -3 : -7;
+      veil.band.scale.y = nearScale * (drift ? 0.24 : 0.91);
+      bandAt(veil, y, 0.61 - flow * (drift ? 6.4 : 2.44),
+        mist * 0.56 + drift * 0.21, colors.cloud, 1.18);
       veil.band.position.y *= nearScale;
       if (snowbank) {
         snowbank.material.opacity = snow * (0.92 - clamp((floor - 1) * 0.021, 0, 0.44));
