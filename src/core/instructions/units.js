@@ -1,5 +1,5 @@
 import BattleInstruction from '../kernel/BattleInstruction.js';
-import { initGuard } from '../state/guard.js';
+import { deployDefense } from './effects.js';
 import { aliveEnemies, enemySlotCap, lowestFreeEnemySlot } from '../state/battleState.js';
 
 // 单位生命周期指令族：战斗中生成敌人或原位换班。与 combat/effects 等指令族同构：
@@ -38,7 +38,7 @@ export class UnitSpawnInstruction extends BattleInstruction {
       return true;
     }
     this.unit.side = 'enemy';
-    initGuard(this.unit, ctx.runState.storyMode);
+    deployDefense(ctx, this.unit, this);
     this.unit.slot = slot;
     // 年久失修自行垮塌，不算玩家的一次攻击，不触发击杀伤害订阅。
     if (old) {

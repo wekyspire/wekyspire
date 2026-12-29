@@ -2,7 +2,7 @@
 // 容量条是顶部槽位条 RelicSlotMeterObject）。
 //
 //   · 遗物显示 = 图标（有立绘 = 直出立绘无底无框；无立绘 = 方角厚描边底片 +
-//     特征字 + 稀有度描边，烘焙缓存）——hover 出效果详情（token 热区走全局 tooltip，
+//     特征字 + 稀有度描边）——hover 出效果详情（token 热区走全局 tooltip，
 //     与顶栏遗物同一契约），图标有抬升反馈；
 //   · 装备 = **点击**（超容量不放行，给摇头+染红反馈）或**拖拽到顶部资源行**
 //     （落点矩形由宿主经 bindStage 的 getDropRectLocal 实时供给，松手在外=弹回原位）；
@@ -18,7 +18,7 @@ import { TextBlockObject } from './TextBlockObject.js';
 import { sharedRelicArtCache } from '../art/relicArt.js';
 import { RARITY_COLORS } from './RelicScrollPickerObject.js';
 import { UI_FONT } from '../richtext/uiFont.js';
-import { releaseGpuResource } from '../gpuResources.js';
+import { GpuResourceScope, releaseGpuResource } from '../gpuResources.js';
 
 // ---- 观感常量（世界单位；面板内宽 ≈ 22.6wu，行 4 枚图标）----
 const ICON = 3.9;            // 图标边长
@@ -37,16 +37,13 @@ const C = {
 
 const rarityColor = (r) => RARITY_COLORS[r] ?? RARITY_COLORS.C;
 
-// ---- 图标烘焙（模块级缓存：同一遗物跨面板重建不重烘）----
-const _iconCache = new Map();
+// 3.9 个世界单位，即使 4K 也只占约 90 像素。保留拖动放大的余量。
 function iconTexture(relic) {
-  const key = `${relic.id}|${relic.canUse ? 1 : 0}`;
-  if (_iconCache.has(key)) return _iconCache.get(key);
-  const S = 3, W = 160;
+  const W = 160;
   const c = document.createElement('canvas');
-  c.width = c.height = W * S; // 逻辑 160px，3x 超采样
+  c.width = c.height = W;
   const g = c.getContext('2d');
-  g.scale(S, S);
+  g.imageSmoothingQuality = 'high';
   const col = rarityColor(relic.rarity);
   const art = sharedRelicArtCache.get(relic.name ?? '');
   if (art?.width) {
@@ -78,7 +75,6 @@ function iconTexture(relic) {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   tex.userData.usedArt = !!art?.width;   // 立绘晚到补烘的判据（见 _refreshArtIcons）
-  _iconCache.set(key, tex);
   return tex;
 }
 
@@ -106,26 +102,16 @@ function loadoutLayout(relics, widthWu) {
 
 let _seq = 0;
 
-// drop-target 区的「描边」烘焙（中间全透明、只有方角厚边线；颜色由材质运行时调）
-const _edgeTexCache = new Map();
-function zoneEdgeTexture(w, h) {
-  const key = `${Math.round(w * 10)}x${Math.round(h * 10)}`;
-  if (_edgeTexCache.has(key)) return _edgeTexCache.get(key);
-  const S = 3, Wpx = Math.round(w * 20), Hpx = Math.round(h * 20);
-  const c = document.createElement('canvas');
-  c.width = Wpx * S; c.height = Hpx * S;
-  const g2 = c.getContext('2d');
-  g2.scale(S, S);
-  const lw = 3.5;
-  g2.beginPath();
-  g2.roundRect(lw / 2 + 0.5, lw / 2 + 0.5, Wpx - lw - 1, Hpx - lw - 1, 0);
-  g2.lineWidth = lw;
-  g2.strokeStyle = '#ffffff';   // 白线（材质 color 上色）
-  g2.stroke();
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  _edgeTexCache.set(key, tex);
-  return tex;
+// 拖动时只描背包的矩形边，不为每种行数烘整张透明贴图。
+function zoneEdgeGeometry(w, h) {
+  const x = w / 2, y = h / 2, line = 0.175;
+  function rect(path, a, b) {
+    path.moveTo(-a, -b).lineTo(-a, b).lineTo(a, b).lineTo(a, -b).closePath();
+    return path;
+  }
+  const edge = rect(new THREE.Shape(), x, y);
+  edge.holes.push(rect(new THREE.Path(), x - line, y - line));
+  return new THREE.ShapeGeometry(edge);
 }
 
 export class RelicLoadoutObject extends THREE.Group {
@@ -152,24 +138,21 @@ export class RelicLoadoutObject extends THREE.Group {
     this._drag = null;           // 拖拽态（见 onMove）
     this._press = null;          // 按下候选（阈值内 = 点击）
     this._spring = null;         // 弹回动画
+    this._gpu = new GpuResourceScope('relicLoadout');
     this._buildStatic(relics);
-    // 立绘晚到补烘（PropArtCache 契约）：图标首烘若赶上立绘未解码，特征字占位会被
-    // 模块缓存固化——订阅任意加载完成事件，复查占位图标，就绪即作废缓存重烘。
     this._unsubArt = sharedRelicArtCache.addOnLoad(() => this._refreshArtIcons());
   }
 
-  /** 立绘解码完成回调：把还在用特征字占位的图标换成真立绘（缓存作废 + 材质重挂）。 */
+  /** 立绘解码完成回调：把还在用特征字占位的图标换成真立绘。 */
   _refreshArtIcons() {
     for (const [, e] of this._icons) {
       if (e.mat.map?.userData?.usedArt) continue;
       if (!sharedRelicArtCache.get(e.relic.name ?? '')?.width) continue;
-      for (const [k, t] of _iconCache) {
-        if (k.startsWith(`${e.relic.id}|`)) { _iconCache.delete(k); releaseGpuResource(t); }
-      }
       const fresh = iconTexture(e.relic);
-      e.mat.map = fresh;
-      e.mat.color.set(0xffffff);
-      e.mat.opacity = 1;
+      for (const ghost of [this._drag?.ghost, this._spring?.ghost]) {
+        if (ghost && ghost.material.map === e.mat.map) ghost.material.map = fresh;
+      }
+      this._gpu.replace(e.mat, 'map', fresh);
       e.mat.needsUpdate = true;
     }
   }
@@ -207,10 +190,6 @@ export class RelicLoadoutObject extends THREE.Group {
   // ================= 布局 =================
 
   _buildStatic(relics) {
-    for (const child of [...this.children]) this._disposeChild(child);
-    this._icons.clear();
-    this._pickIds = [];
-    this._zone = null;
 
     const W = this._widthWu;
     const { bag, ns, bagRows, nsRows, perRow, nsPer, height: H } = loadoutLayout(relics ?? [], W);
@@ -257,16 +236,14 @@ export class RelicLoadoutObject extends THREE.Group {
       this.add(label);
     }
     const zTop = topY - LABEL_H;
-    const edgeTex = zoneEdgeTexture(W - 0.15, zoneH - LABEL_H - 0.15);
     const border = new THREE.Mesh(
-      new THREE.PlaneGeometry(W - 0.15, zoneH - LABEL_H - 0.15),
+      zoneEdgeGeometry(W - 0.15, zoneH - LABEL_H - 0.15),
       new THREE.MeshBasicMaterial({
         color: C.zoneGlow, transparent: true, opacity: 0.0,
-        ...(edgeTex ? { map: edgeTex } : {}),
       }),
     );
     border.position.set(0, zTop - (zoneH - LABEL_H) / 2, Z.zone);
-    this.add(border);
+    this.add(this._gpu.adopt(border));
     this._zone = {
       x0: -W / 2, x1: W / 2, y0: zTop - (zoneH - LABEL_H), y1: zTop,
       border, glow: 0, glowT: 0,
@@ -296,7 +273,7 @@ export class RelicLoadoutObject extends THREE.Group {
     mat.map = tex;
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
     mesh.name = 'tile';
-    g.add(mesh);
+    g.add(this._gpu.adopt(mesh));
     const pid = `prepRelic:${zone}:${this._uid}:${relic.id}`;
     g.userData.token = { type: 'relic', payload: { relicId: relic.id } };  // hover → 全局 tooltip
     g.userData.relicLoadout = { relic, zone, size, baseY: null };
@@ -503,18 +480,11 @@ export class RelicLoadoutObject extends THREE.Group {
     }
     for (const id of this._pickIds) this._picker?.removePickable(id);
     this._pickIds = [];
-    for (const child of [...this.children]) this._disposeChild(child);
+    for (const child of [...this.children]) {
+      if (child instanceof TextBlockObject) child.dispose();
+    }
+    this.clear();
     this._icons.clear();
-  }
-
-  _disposeChild(child) {
-    // 几何与材质随清场释放；贴图（图标/区边）归模块级缓存跨面板复用，不随实例销毁
-    child.traverse?.((o) => {
-      releaseGpuResource(o.geometry);
-      if (o !== child) releaseGpuResource(o.material);
-    });
-    if (child.material && child.isMesh) releaseGpuResource(child.material);
-    child.dispose?.();   // TextBlockObject 等自带完整释放
-    child.parent?.remove(child);
+    this._gpu.dispose();
   }
 }

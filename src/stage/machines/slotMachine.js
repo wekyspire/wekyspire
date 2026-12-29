@@ -66,10 +66,10 @@ export function createSlotMachine(ctx) {
    * 拒拉即并圈（回调串到在转那圈的收尾拍，rig 内部消化，宿主零轮询）。
    * @returns 是否接手（无 rig → false，编排器自行落定）
    */
-  function playSlotSpin({ tier }, onDone) {
+  function playSlotSpin({ tier, paid }, onDone) {
     const rig = ctx.rigs().get('slot');
     if (!rig) return false;
-    return rig.pull({ tier, symbols: symbolsForTier(tier ?? 'none'), onDone });
+    return rig.pull({ tier, paid, symbols: symbolsForTier(tier ?? 'none'), onDone });
   }
 
   // ---- 恶魔 roll（银行机超额取款的代价）----
@@ -210,7 +210,7 @@ export function createSlotMachine(ctx) {
     if (!entry) return;
     ctx.bubbles().say('room:demon', {
       ...ctx.midAnchorOf(entry, 1.5),
-      text: '恶魔 roll 还没选词条呢。',
+      text: '点一个转轮，选取诅咒。',
       kind: 'thought',
       duration: 2.6,
       tint: 0xff9a9a,
@@ -291,10 +291,11 @@ export function createSlotMachine(ctx) {
 
   return {
     kinds: ['slot'],
+    locksFocus: () => !!demon || !!gift,
     createRig: (entry) => createSlotMachineRig({ object: entry.object, parts: entry.parts }),
     // 怼脸处方：主体（转轮窗 + 拉杆 + 下半身的投料口/计数器）占屏 0.88，底边抬到 0.26
     // ——窗口顶到上缘、操作区露在操纵条之上（操纵条占屏幕下沿 ~25%）
-    focusOf: () => ({ fracH: 0.88, bottom: 0.26, pad: 0.92, subject: slotSubject }),
+    focusOf: () => ({ fracH: 0.65, bottom: 0.23, pad: 0.92, subject: slotSubject }),
     panel: (name, snap) => buildSlotPanel(snap),
 
     /** 老虎机正面的**投料口/计数器**热区（rig 给的可点件）：点它就是"粉碎物品"入口；
@@ -333,7 +334,7 @@ export function createSlotMachine(ctx) {
       return true;
     },
 
-    /** pointerUp 点选（先于 pickerKit 路由）：安慰奖演出中选一件货。 */
+    /** pointerUp 点选（全屏选择界面收起后）：安慰奖演出中选一件货。 */
     handlePointerUp(hit) {
       if (!gift?.active) return false;
       const id = gift.pickIndexOf(hit);
@@ -344,7 +345,7 @@ export function createSlotMachine(ctx) {
     /** 吞掉型点击：恶魔词条（转轮热区）+ 投料口 + 拉杆。 */
     handleClick(hit) {
       // 恶魔 roll 选择阶段：点**转轮本身**即承受那根盘对应的词条（转出来的就是诅咒）
-      if (hit?.kind === 'token' && demon?.phase === 'choose' && hit.id?.startsWith('room:demon:')) {
+      if (hit?.kind === 'token' && demon?.phase === 'choose' && ctx.snap()?.bank?.pendingRoll && hit.id?.startsWith('room:demon:')) {
         const pick = demon.picks?.find(p => p.id === hit.id);
         if (pick) ctx.intent({ action: 'bankPick', id: pick.optionId });
         return true;
@@ -353,15 +354,15 @@ export function createSlotMachine(ctx) {
       // 恶魔 roll 挂着 = 拉杆锁定——core 同款守卫，这里只吞掉不解释）
       if (hit?.id === 'room:lever') {
         if (ctx.snap()?.bank?.pendingRoll) return true;
+        if (ctx.focused() !== 'slot') { ctx.focusMachine('slot'); return true; }
         const s = ctx.snap()?.slot ?? {};
         if (s.canSpin && !s.spinning) ctx.intent({ action: 'spin' });
-        else if (ctx.focused() !== 'slot') ctx.focusMachine('slot');   // 拉不了：先怼脸（面板按钮同态禁用）
         return true;
       }
       // 投料口：进度满 = 直接进"粉碎物品"链（对话 → 选卡/遗物）；没满就先聚焦机器（看得出还差几次）
       if (hit?.id?.startsWith('room:crusher:')) {
         const rig = ctx.rigs().get('slot');
-        if (rig?.devourReady?.()) {
+        if (ctx.focused() === 'slot' && rig?.devourReady?.()) {
           rig.setCrusherHover?.(false);   // 对话/全屏界面期间 hover 事件断流，先收掉高亮
           ctx.intent({ action: 'requestDevour' });
           return true;
@@ -404,7 +405,7 @@ export function createSlotMachine(ctx) {
         const entry = ctx.entryOf('slot');
         if (entry) ctx.bubbles().say('room:slot', {
           ...ctx.midAnchorOf(entry, 1.5),
-          text: '机器还吐着一份奖励呢——收下或者放弃它。',
+          text: '还有一份奖品没领。',
           kind: 'thought',
           duration: 2.6,
           tint: 0xffd75e,

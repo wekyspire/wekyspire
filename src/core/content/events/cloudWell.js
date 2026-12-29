@@ -12,8 +12,8 @@ function draw(run) {
 
 encounter(3, {
   id: 'cloudWell', name: '井底有风',
-  pages: [{ speaker: '旁白', text: '你朝井里丢了颗石头。石头过了一会儿又飞上来，棱角给磨圆了。' }],
-  prompt: '往下看时，井底的你正仰着头。',
+  pages: [{ speaker: '旁白', text: '你丢进井里的石子又飞了上来。接住一看，尖角已经磨平了。' }],
+  prompt: '井底也有个骑士。他仰头看着你，伸出手来。',
   choices(run) {
     const pick = draw(run);
     return [
@@ -26,7 +26,7 @@ encounter(3, {
   resolve(run, choice, ctx) {
     const source = '井底有风';
     if (choice === 'shout') {
-      return { ...result('一声钟响。井口慢慢浮起一只船头。'), outcome: { battle: ['ferryKeeper', 'wellBell'] } };
+      return { ...result('井下响了钟。一截船头贴着你鼻尖升了上来。'), outcome: { battle: ['ferryKeeper', 'wellBell'] } };
     }
     if (choice === 'polish') {
       const pick = draw(run);
@@ -35,6 +35,6 @@ encounter(3, {
       return result('接牌时，两副铁手套重重地磕了一下。井底的你也在甩手。');
     }
     grantManaBonus(ctx, 2, { source });
-    return result('井里没有水，倒有一股薄荷味。');
+    return result('井风灌进头盔，把额前的汗吹干了。');
   },
 });

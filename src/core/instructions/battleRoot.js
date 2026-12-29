@@ -1,14 +1,14 @@
 import BattleInstruction from '../kernel/BattleInstruction.js';
 import { cloneSkillRuntime } from '../state/skillRuntime.js';
 import { moveCard, aliveEnemies } from '../state/battleState.js';
-import { initGuard, PLAYER_TURN_SHIELD } from '../state/guard.js';
+import { PLAYER_TURN_SHIELD } from '../state/guard.js';
 import { enterBattle } from '../skills/helpers.js';
 import { keywordsOf } from '../skills/cardModifiers.js';
 import { getAbilityDefinition } from '../abilities/registry.js';
 import { getRelicDefinition } from '../relics/registry.js';
 import { activeRelics, refreshRunModifiers } from '../run/prep.js';
 import { refreshIntentions } from './aiAct.js';
-import { AddEffectInstruction } from './effects.js';
+import { AddEffectInstruction, deployDefense } from './effects.js';
 import { applyPendingDebuffsToBattle } from '../run/rooms/bank.js';
 import { getEnemyDefinition } from '../enemies/registry.js';
 import { getAllyDefinition } from '../allies/registry.js';
@@ -91,22 +91,10 @@ export class PreBattleInstruction extends BattleInstruction {
           ctx.kernel.addSubscription({ window: 'battle', ...sub, owner: `relic:${relicId}` });
         }
       }
-      // 防御走效果轨（EFFECTS.md「防御」词条对齐）：defense 不是角色数值，数值面板显示不出。
-      // 各单位 base 防御在 PreBattle 统一转为「防御」效果：敌人 createUnit 的 defense、遗物 runModifiers
-      // （龙鳞碎片=战斗开始防御2）；此后对防御的一切增减一律 AddEffect。
       for (const unit of [player, ...aliveEnemies(battleState), ...battleState.allies]) {
-        if (unit.defense > 0) {
-          ctx.kernel.submitInstruction(new AddEffectInstruction({
-            target: unit, effectId: 'defense', stacks: unit.defense,
-          }), this);
-          unit.defense = 0;
-        }
+        deployDefense(ctx, unit, this);
       }
-      // 敌人开场效果（Boss 设计需要「开场自带炎魔/暴怒/格挡」之类状态）。
-      // def.onBattleStart(ctx, unit)：此时内核活着（本指令执行中），一切世界变更
-      // 一律提交指令（AddEffect / GainShield……），PRE 修饰与播报同管线——不直改字段。
       for (const unit of aliveEnemies(battleState)) {
-        initGuard(unit, runState.storyMode);
         getEnemyDefinition(unit.defId).onBattleStart?.(ctx, unit);
       }
 

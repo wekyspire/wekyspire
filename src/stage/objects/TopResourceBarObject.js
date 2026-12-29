@@ -17,7 +17,7 @@ import { WORLD_HEIGHT, UI_CAMERA_LOOK_AT_Y } from '../StageManager.js';
 import { sharedRelicArtCache } from '../art/relicArt.js';
 import { DECK_VIEW_Z } from './DeckChipObject.js';
 import { UI_FONT } from '../richtext/uiFont.js';
-import { releaseGpuResource, replaceGpuResource } from '../gpuResources.js';
+import { ownGpuResource, releaseGpuResource, replaceGpuResource } from '../gpuResources.js';
 
 const SLOT = 4.0;   // 单个遗物槽边长（世界单位）
 const GAP = 0.9;    // 槽间距
@@ -43,7 +43,7 @@ export class TopResourceBarObject extends THREE.Group {
     this._relics = [];
     this._relicArtPending = false;
     this._deckChip = null;   // 卡组按钮（attachDeckChip 注入，只摆位不持有）
-    // 立绘晚到补烘（PropArtCache 契约）：setRelics 是签名去重的——冷加载首拍若赶在
+    // 立绘晚到补烘：setRelics 是签名去重的——冷加载首拍若赶在
     // 立绘解码前，特征字占位会被签名挡住永不重烘。
     // 订阅任意加载完成，占位行就绪后整行重建。
     this._unsubArt = sharedRelicArtCache.addOnLoad(() => {
@@ -255,7 +255,7 @@ function makeRelicSlot(relic) {
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(SLOT, SLOT), material);
   mesh.name = 'tile';
   slot.userData.tileMap = material;   // 供占位判定（材质即 map 载体）
-  material.map = bakeRelicSlot(relic, Math.ceil(SLOT * 10));
+  material.map = ownGpuResource(bakeRelicSlot(relic, Math.ceil(SLOT * 10)), 'relicSlot');
   material.needsUpdate = true;
   slot.add(mesh);
   return slot;

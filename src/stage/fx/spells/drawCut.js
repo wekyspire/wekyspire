@@ -30,6 +30,7 @@ export function drawCutQuad(t = uniform(0)) {
 }
 
 export async function drawCut(ctx, deps, origin, target) {
+  deps.sound?.('air', { rate: 0.91, pan: -0.14 });
   const t = uniform(0);
   const { quad, release } = drawCutQuad(t);
   ctx.onKill(release);

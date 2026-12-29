@@ -77,7 +77,7 @@ export function createVendingMachine(ctx) {
   /** 点商品卡：买得起 → 上行购买意图；买不起 → 盘子摇头 + 一句泡泡（不是"点了没反应"）。 */
   function _buyGoods(index) {
     const it = ctx.snap()?.shop?.items?.[index];
-    if (!it || it.sold) return false;
+    if (!it || it.sold || ctx.snap()?.shop?.pending) return false;
     if (!it.affordable) {
       for (const rig of ctx.rigs().values()) rig.deny?.();
       // 泡泡挂在**被点的那件货**上方（不是机器顶）：怼脸取景里机器顶在画外，
@@ -170,6 +170,10 @@ export function createVendingMachine(ctx) {
 
   return {
     kinds: ['vending'],
+    locksFocus: () => {
+      for (const [name, rig] of ctx.rigs()) if (name.startsWith('shop') && rig.isBusy?.()) return true;
+      return false;
+    },
     createRig: (entry) => createVendingMachineRig({
       object: entry.object, parts: entry.parts,
       // 出货演出播完 → 回执宿主（宿主再播"物品到手"的获得特写；演出顺序不能被特写盖掉）
@@ -177,7 +181,7 @@ export function createVendingMachine(ctx) {
     }),
     // 售货机同样怼脸（点售货机要看清货架上的商品与价格）：
     // 主体 = **货架区开口**（不含底座/操作列/顶牌），底边抬到操纵条之上（两排货 + 价格全露出来）
-    focusOf: () => ({ fracH: 0.62, bottom: 0.36, pad: 0.95, subject: vendingSubject }),
+    focusOf: () => ({ fracH: 0.68, bottom: 0.2, pad: 0.95, subject: vendingSubject }),
     // 售货机：**只压暗外围、不打正面补光**——柜内商品是 unlit 自发光（补光照不到），
     // 而打进敞开玻璃柜的补光会把柜内背板照爆（怼脸时柜子中间一团白光，把两排货糊掉）。
     // 焦点补光的高度也压到**下半身**（出货口一带）：光心落在货架之下，柜内背板不被照爆。
@@ -209,7 +213,7 @@ export function createVendingMachine(ctx) {
         if (!ctx.markers().some(m => m.name === name) && !_spawnShopMachine(name, i)) break;
         const rig = ctx.rigs().get(name);
         rig?.setStock(items.slice(i * cap, (i + 1) * cap));
-        rig?.setDisplay(`余额 ${ctx.snap().money ?? 0}`);
+        rig?.setDisplay(`${ctx.snap().money ?? 0}`);
       }
       _syncGoodsPickables();
       if (shop.pending && ctx.panelKind() !== 'shop') ctx.openPanel('shop');

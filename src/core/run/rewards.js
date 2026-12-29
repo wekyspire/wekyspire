@@ -328,16 +328,6 @@ export function spawnRewards(run, { channel = 'normal' } = {}) {
 // packId = 所开卡包：'body'（基础包）走 BODY_PACK_INJECT 高浓度参数且命中后可再
 // 换第二张；其余包/训练抓牌（不传）维持 COMMON_INJECT 单张口径。
 function injectCommon(run, choices, channel = 'normal', packId = null) {
-  // 肉鸽首胜只替换一个位置，保留本路线的另外两张。训练房不传 packId，照常抽取。
-  if (packId && !run.storyMode && run.floor === 1 && channel === 'normal' && choices.length) {
-    const pool = commonPool(run, rewardTierCap(channel)).filter(def => def.openingChoice);
-    if (pool.length) {
-      const slot = run.rng.int(0, choices.length - 1);
-      choices[slot] = rollTiered(run, pool, 1, rewardTierTable(channel))[0].id;
-      run.commonPity = 0;
-      return { injected: true, slot };
-    }
-  }
   const spec = packId === 'body' ? BODY_PACK_INJECT : COMMON_INJECT;
   const pity = run.commonPity ?? 0;
   const inject = pity + 1 >= spec.pity || run.rng.next() < spec.chance;

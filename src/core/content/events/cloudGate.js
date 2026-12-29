@@ -15,7 +15,7 @@ registerEvent({
     return {
       pages: [{ speaker: '旁白', text: hasFlag(run, 'cloudLetter')
         ? '临走前，你在信背上写了“我这儿放晴了”，折了架纸飞机。它一头扎进云里。'
-        : '你在门槛上坐了一会儿。云在脚下翻了个身。' }],
+        : '你在门槛上坐下，解开护膝的绑带。腿上勒出了两道深印。' }],
       outcome: { victory: true },
     };
   },

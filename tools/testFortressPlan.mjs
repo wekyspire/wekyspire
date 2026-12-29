@@ -246,9 +246,15 @@ for (const towerFloor of [1, 2, 7, 17]) {
   const before = motes[0].rate;
   for (const event of ['impact', 'bossReveal', 'guardBreak', 'phaseChange']) {
     interior.interactions[event].respond(null, { id: 'corruptSource' });
-    interior.update(0.14, pool);
+    const hits = [];
+    const sound = name => hits.push(name);
+    interior.update(0.14, pool, sound);
     assert(motes[0].rate > before + 5);
-    interior.update(3.5, pool);
+    assert.deepEqual(hits, [], '闸齿悬空时不能提前敲响');
+    interior.update(3.5, pool, sound);
+    interior.update(0.02, pool, sound);
+    const dropGate = gate && (event === 'bossReveal' || event === 'phaseChange');
+    assert.deepEqual(hits, dropGate ? ['gate'] : [], '大步进跨过落点只敲一声');
     if (gate) {
       const drop = event === 'impact' ? 0 : event === 'phaseChange' ? 8.4 : 3.8;
       assert.equal(gate.position.y, interior.group.position.y - drop);

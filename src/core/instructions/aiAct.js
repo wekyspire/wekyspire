@@ -1,3 +1,4 @@
+import { AddEffectInstruction } from './effects.js';
 import BattleInstruction from '../kernel/BattleInstruction.js';
 import { aliveAllies, aliveEnemies } from '../state/battleState.js';
 import { getAllyDefinition } from '../allies/registry.js';
@@ -18,6 +19,17 @@ export default class AIActInstruction extends BattleInstruction {
     if (this._stage === 0) {
       this._stage = 1;
       if (this.unit.isDead()) return true;
+      // 破防占用一次真正的行动机会。额外玩家回合、转段净化均不能吞掉这次恢复。
+      const u = this.unit;
+      if (u.guard?.broken) {
+        u.guard.broken = false;
+        u.guard.lost = 0;
+        if (u.getEffectStacks('stun')) ctx.kernel.submitInstruction(
+          new AddEffectInstruction({ target: u, effectId: 'stun', stacks: -1 }), this);
+        if (u.normalDefense) ctx.kernel.submitInstruction(
+          new AddEffectInstruction({ target: u, effectId: 'defense', stacks: u.normalDefense }), this);
+        return false;
+      }
       // 敌方行动起手播报（fx 五模板通配）：意图快照（kinds/hits 标量）→ 舞台剧本
       // 按模板分流（攻击类不演、施法类起手）。瑞米等盟友（side 'player'）不报；
       // 晕眩行动被 PRE veto 在本 stage 之前，播报天然不发。
@@ -67,9 +79,10 @@ function withMomentumBonus(unit, intention) {
   return intention;
 }
 
-// 单位意图：晕眩 → 预告「跳过行动」（其下回合行动必被 PRE veto 跳过）；否则定义意图吃蓄势加成。
+// 恢复防御占用本次行动，外显与普通眩晕一致。
 function unitIntention(def, unit, ctx) {
-  if (unit.getEffectStacks('stun') > 0) return { kinds: ['stun'], note: '晕眩：跳过行动' };
+  if (unit.guard?.broken) return { kinds: ['stun'], note: '恢复防御' };
+  if (unit.getEffectStacks('stun') > 0) return { kinds: ['stun'], note: '跳过行动' };
   return withMomentumBonus(unit, intentionOf(def, unit, ctx));
 }
 

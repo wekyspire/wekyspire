@@ -175,7 +175,7 @@ export class RunDriver {
           beginTraining(run);
           if (run.gameStage === 'ascension') break;
         }
-        if (!run.roomData?.drawChoices && !run.roomData?.pendingUpgrade) {
+        if (!run.roomData?.optionalDone && !run.roomData?.drawChoices && !run.roomData?.pendingUpgrade) {
           trainDrawChoices(run);
           trainDraw(run, run.roomData.drawChoices[0]);
         }
@@ -192,12 +192,10 @@ export class RunDriver {
           if (!card) throw new Error('训练尾款候选意外耗尽（pendingUpgrade 未清但无可升卡）');
           trainUpgrade(run, card.uniqueID);
         }
-        // 篝火：瑞米被打跑则找回，否则休整（保命优先）
-        if (campOptions(run).includes('recoverRemi')) campRecoverRemi(run);
-        else campRest(run);
-        break;
+        // 合并房可能已先使用篝火，进阶或读档回房后沿用本房的使用记录。
+        // fall through
       case 'campRest':
-        // 休息事件房（无训练）：缺省休整一次（瑞米被打跑则先找回）
+        if (run.roomData?.campUsed) break;
         if (campOptions(run).includes('recoverRemi')) campRecoverRemi(run);
         else campRest(run);
         break;

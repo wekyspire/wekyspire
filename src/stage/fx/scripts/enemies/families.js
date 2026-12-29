@@ -536,7 +536,8 @@ export function wailFx(opts = {}) {
         onUpdate: (t) => unit.setPose({ lean: lean * t, squash: 1 + 0.07 * t }),
       });
       settlePose(ctx, unit, 260);
-      const mouth = { x: hd.x + toward * 1.2 * s, y: hd.y - 2.2 * s, z: hd.z };
+      if (opts.howl) deps.sound?.('howl', { pan: 0.27, rate: rings > 2 ? 0.88 : 1.11 });
+      const mouth = (opts.mouth && unit.bodyAnchor?.(...opts.mouth)) || { x: hd.x + toward * 1.2 * s, y: hd.y - 2.2 * s, z: hd.z };
       const ring = wailRing(ctx, deps, {
         at: mouth, color: themeColor, mode: 'crystal',
         size: (14 + rings * 1.6) * Math.max(0.7, s), ms: ringMs,
@@ -546,7 +547,7 @@ export function wailFx(opts = {}) {
         size: 3.8, color: 0xbfd8ea, rate: 16, z: mouth.z,
       });
       if (breath) ctx.onKill(() => breath.stop());
-      deps.particles?.spawn?.(hd.x, hd.y, { color: 0xd8ecf8, count: Math.max(4, upMotes - 2), speed: 2.2, size: 1.1, ttl: 1.0, gravity: -14, z: hd.z });
+      deps.particles?.spawn?.(mouth.x, mouth.y, { color: 0xd8ecf8, count: Math.max(4, upMotes - 2), speed: 2.2, size: 1.1, ttl: 1.0, gravity: -14, z: mouth.z });
       ctx.spawn((c) => lampPulse(c, deps, {
         name: 'light:fx0', at: { x: mouth.x, y: mouth.y, z: (mouth.z ?? 0) + 2 },
         color: [0.55, 0.72, 1.30], peak: 300, attackMs: 90, decayMs: 420,

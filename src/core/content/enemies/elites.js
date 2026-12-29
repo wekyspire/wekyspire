@@ -35,7 +35,7 @@ registerSkill({
 registerEnemy({
   difficulty: { base: 10, floorMin: 4, floorMax: 10, elite: true },
   id: 'snowwolf', name: '雪狼',
-  createUnit: () => new Enemy({ defId: 'snowwolf', name: '雪狼', maxHp: 108 }),
+  createUnit: () => new Enemy({ defId: 'snowwolf', name: '雪狼', maxHp: 108, guardThreshold: 36 }),
   act(actx) {
     const atk = actx.unit.getStat('attack');
     if (actx.unit.actionIndex === 0) {
@@ -128,12 +128,7 @@ registerEnemy({
 registerEnemy({
   difficulty: { base: 10, floorMin: 4, floorMax: 10, elite: true },
   id: 'rockPangolin', name: '碎岩穿山甲',
-  createUnit: () => new Enemy({ defId: 'rockPangolin', name: '碎岩穿山甲', maxHp: 88 }),
-  onBattleStart(ctx, unit) {
-    // 花岗岩甲：固定减伤 2 走「防御」效果轨（玩家可见），同 MEFM-1 铁壳口径
-    ctx.kernel.submitInstruction(new AddEffectInstruction({
-      target: unit, effectId: 'defense', stacks: 2 }));
-  },
+  createUnit: () => new Enemy({ defId: 'rockPangolin', name: '碎岩穿山甲', maxHp: 88, normalDefense: 2 }),
   act(actx) {
     const { unit, player } = actx;
     if (unit.actionIndex % 2 === 0) {

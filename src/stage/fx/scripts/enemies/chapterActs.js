@@ -10,6 +10,7 @@ import { inkStrokes, showInk } from '../../inkGeometry.js';
 import { strikeWindup, dazeSway, gatherFocus } from './families.js';
 import { playEdgeSurge, unitH, plateSeal, wailRing, zapArc } from './fxPieces.js';
 import { chest, pulse, volley, thunder, mend, brushFlight } from './brushFlights.js';
+import { performPalaceAct } from './palaceActs.js';
 import { registerShellScript, fireWings, unfold } from './shellWings.js';
 
 const rgb = hex => new THREE.Color(hex).toArray();
@@ -33,7 +34,7 @@ function shieldUp(a, color) {
 }
 function call(a, color, mode = 'plain') {
   const { unit, ctx, deps } = a;
-  const at = chest(unit, 0.73);
+  const at = a.origin?.('call') ?? chest(unit, 0.73);
   pulse(a, at, color);
   return Promise.all([pause(a, 214), wailRing(ctx, deps, {
     at, color: rgb(color), size: unitH(unit) * 0.87, ms: 533, mode,
@@ -103,7 +104,7 @@ function support(a, color) {
   const { args, ctx, deps, unit, kinds } = a;
   switch (args.fx) {
     case 'grounded': {
-      const at = chest(unit, 0.64);
+      const at = a.origin?.('bolt') ?? chest(unit, 0.64);
       const floor = unit.position.clone();
       pulse(a, floor, ice, 230);
       return Promise.all([-1, 1].map(side => zapArc(ctx, deps, {
@@ -151,8 +152,10 @@ function actors(ids, color, attack, { ranged = false, prepare } = {}) {
     if (ranged) registerEnemyNoLunge(id);
     registerEnemyHitTheme(id, { pal });
     registerEnemyAct(id, a => {
-      if (a.kinds.some(isAttackKind)) return attack(a);
-      return (prepare?.(a) ?? support(a, color));
+      const attacks = a.kinds.some(isAttackKind);
+      const act = attacks ? attack : next => prepare?.(next) ?? support(next, color);
+      if (a.deps.palace && a.unit.motion) return performPalaceAct(a, act, color, attacks && !ranged);
+      return act(a);
     });
   }
 }
@@ -202,7 +205,9 @@ export function registerChapterActs(registerScript) {
   ranged('recruitGunner recruitGunnerB recruitGunnerC sniper sniperB', brass, 'slug', { ms: 237 });
   ranged('apprentice apprenticeB apprenticeC channeler', ice, 'mist', { arc: 4.25 });
   ranged('burnBot burnBotB burnBotC', red, 'fire', { arc: 2.4 });
-  ranged('bugler lateBugler', brass, 'bell', {}, a => call(a, brass));
+  ranged('bugler lateBugler', brass, 'bell', {}, a =>
+    a.args.fx === 'muster' && a.targets.length
+      ? Promise.all([call(a, brass), mend(a, 'bell', brass)]) : call(a, brass));
   ranged('lampClerk', brass, 'bead', { arc: 8.5 });
   actors('wireGuard', ice, a => thunder(a, ice), { ranged: true });
   const twin = (color, sky) => a => {
@@ -221,7 +226,9 @@ export function registerChapterActs(registerScript) {
     }
     return volley(a, 'fire', red, { arc: 7, scale: 1.32 });
   }, { ranged: true });
-  ranged('bishopMarchand', brass, 'fire', { arc: 8, scale: 1.28 });
+  ranged('bishopMarchand', brass, 'fire', { arc: 8, scale: 1.28 }, a =>
+    a.kinds.includes('debuff') ? volley(a, 'mist', 0xb35b65, { arc: -4.3, scale: 1.21 })
+      : mend(a, 'star', 0xffcf86));
 
   // 第三章。井里穿出的回声、断桥石粉、代班程序的纸页。
   ranged('echoShade', 0x98c9bc, 'wind', { arc: -2.7 });

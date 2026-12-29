@@ -125,7 +125,8 @@ export function createRunMachines(ctx) {
     } catch (err) {
       console.warn('[bank]', err.message);
     }
-    ctx.notify();
+    // 轮盘根据 pendingRoll 的消失启动退场。此时队列已在等退场回执，不能等空闲才推快照。
+    ctx.notify({ force: kind === 'pick' });
     if (run.bank?.pendingRoll) maybeNarrateDemonRoll();   // 恶魔 roll 挂起：解说在 overdraft 入账那拍触发
   }
 
@@ -224,7 +225,7 @@ export function createRunMachines(ctx) {
       durationMs: 4000, // 前端卡死保险丝：超时强杀时 onEnd 载荷照样揭示
       start: ({ id }) => {
         const done = () => dedicatedSequencer.finish(id, { reason: 'frontend' });
-        if (!ctx.panelStage()?.playSlotSpin?.({ id, tier: prize.tier }, done)) done();
+        if (!ctx.panelStage()?.playSlotSpin?.({ id, tier: prize.tier, paid: prize.free ? 0 : prize.cost }, done)) done();
       },
       onEnd: () => {
         slot.lastSpin = prize; // 结果在动画落定后揭示（渐进揭示语义）

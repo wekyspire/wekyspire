@@ -17,7 +17,7 @@ import { TextBlockObject } from './TextBlockObject.js';
 import { ButtonObject } from './ButtonObject.js';
 import { CardObject } from './CardObject.js';
 import { CheckBadgeObject } from './CheckBadgeObject.js';
-import { CARD_WIDTH, CARD_HEIGHT } from './cardMetrics.js';
+import { CARD_WIDTH, CARD_HEIGHT, CARD_TILT_DEPTH } from './cardMetrics.js';
 import { WORLD_HEIGHT, UI_CAMERA_LOOK_AT_Y } from '../StageManager.js';
 import { releaseGpuResource } from '../gpuResources.js';
 
@@ -57,9 +57,9 @@ const FORMS = {
   // 下沿停靠（场景式休息房的机器操纵条：整组贴到接近屏幕下边沿，
   // 字号大一档，文字统一白字黑边）。`font` = 各行烘焙字号（逻辑像素，10px/wu）。
   dock: {
-    width: 580, padX: 24, padY: 14,
-    rowH: { title: 34, text: 24, sub: 21, button: 36, main: 44, gap: 11, tiles: 96, cards: 260 },
-    font: { title: 24, sub: 16, text: 18 },
+    width: 940, padX: 20, padY: 12,
+    rowH: { title: 48, text: 40, sub: 36, button: 56, main: 66, gap: 10, tiles: 92, cards: 260 },
+    font: { title: 30, sub: 24, text: 26 },
   },
 };
 // dock 形态：整组内容底边贴这条 y（UI 取景带下沿在 look_at_y - 50，故 -44 = 距下边沿 6）
@@ -251,7 +251,7 @@ export class PanelObject extends THREE.Group {
 
   /** hover：按钮抬亮 / 卡面高亮（命中变化时先清旧的）。 */
   onHover(hit) {
-    const id = (hit?.kind === 'button' && this._buttons.has(hit.id)) ? hit.id
+    const id = ((hit?.kind === 'button' || hit?.kind === 'token') && this._buttons.has(hit.id)) ? hit.id
       : (hit?.kind === 'card' || hit?.kind === 'token') && this._cardActions.has(hit.id) ? hit.id
         : null;
     if (id === this._hoveredId) return;
@@ -260,19 +260,20 @@ export class PanelObject extends THREE.Group {
     // 高亮 = hover **或** 已勾选：非 hover 的卡若一律设回 normal，
     // 指针一移开，勾选高亮就被抹掉（勾选状态还在、视觉提示没了）。
     for (const entry of this._cards) {
+      entry.object.setShiftHover(entry.id === id);
       entry.object.setVisualState(entry.id === id || entry.selected ? 'highlighted' : 'normal');
     }
   }
 
   /** 点击路由：按钮（enabled）与整卡命中各自把 widget.action 交给宿主。 */
   onClick(hit) {
-    if (hit?.kind === 'button') {
+    if ((hit?.kind === 'button' || hit?.kind === 'token') && this._buttonActions.has(hit.id)) {
       const entry = this._buttonActions.get(hit.id);
       if (!entry || !entry.enabled) return false;
       this._onIntent?.(entry.action ?? null);
       return true;
     }
-    if (hit?.kind === 'card' && this._cardActions.has(hit.id)) {
+    if ((hit?.kind === 'card' || hit?.kind === 'token') && this._cardActions.has(hit.id)) {
       // 第二参携带 pickId：得卡演出（cardGrantFlight）要按它找到并摘下被点的那张卡
       this._onIntent?.(this._cardActions.get(hit.id), { pickId: hit.id });
       return true;
@@ -292,12 +293,16 @@ export class PanelObject extends THREE.Group {
     this._cardActions.delete(pickId);
     this._picker?.removePickable(pickId);
     if (entry.badge) { entry.object.remove(entry.badge); entry.badge.dispose(); entry.badge = null; }
+    // 接手的飞行层在 uiScene 根下。拾取结束时记住画面上的原位，避免丢掉面板偏移。
+    entry.object.setShiftHover(false);
+    this.localToWorld(entry.object.position);
     this.remove(entry.object);
     return entry;
   }
 
   /** 命中是否落在本面板内（模态形态的"点背景关闭"判定用）。 */
   ownsHit(hit) {
+    if (hit?.kind === 'token' && (this._buttons.has(hit.id) || this._rowPickIds.has(hit.id))) return true;
     if (hit?.kind === 'button') return this._buttons.has(hit.id);
     if (hit?.kind === 'card' || hit?.kind === 'token') return this._cardActions.has(hit.id);
     return false;
@@ -359,7 +364,7 @@ export class PanelObject extends THREE.Group {
     const items = w.items ?? [];
     const isCards = w.kind === 'cards';
     const cardScale = this._gridCardScale(w);
-    const itemW = isCards ? CARD_WIDTH * cardScale : TILE.width / PX_PER_WU;
+    const itemW = isCards ? CARD_WIDTH * cardScale : (w.tileWidth ?? TILE.width) / PX_PER_WU;
     const gap = TILE.gap / PX_PER_WU;
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
@@ -376,7 +381,7 @@ export class PanelObject extends THREE.Group {
           uniqueID: pickId, cardWidth: CARD_WIDTH, cardHeight: CARD_HEIGHT, bakeFace: this._bakeFace,
         });
         obj.setCard(data);
-        obj.position.set(x, cy, Z.CONTENT);
+        obj.position.set(x, cy, Z.CONTENT + CARD_TILT_DEPTH);
         obj.scale.set(cardScale, cardScale, 1);
         this.add(obj);
         const selected = !!item.active;
@@ -386,7 +391,7 @@ export class PanelObject extends THREE.Group {
           // 只靠材质变亮不够——hover 也是变亮，语义会被抢走；勾选需要独立记号。
           const badge = new CheckBadgeObject({ size: BADGE_PX });
           const m = BADGE_MARGIN / PX_PER_WU;
-          badge.position.set(CARD_WIDTH / 2 - m, -CARD_HEIGHT / 2 + m, 0.01); // 卡牌局部：右下角外沿向内
+          badge.position.set(CARD_WIDTH / 2 - m, -CARD_HEIGHT / 2 + m, CARD_TILT_DEPTH); // 卡牌局部：右下角外沿向内
           obj.add(badge);
           obj.userData.selectionBadge = badge;
         }
@@ -394,12 +399,12 @@ export class PanelObject extends THREE.Group {
         this._picker?.addPickable(pickId, obj, { kind: 'card', cardObject: obj, space: 'ui' });
         this._cards.push({ id: pickId, object: obj, data, selected, badge: obj.userData.selectionBadge ?? null });
       } else {
-        const pickId = `${w.idPrefix}:${item.id}`;
+        const pickId = item.pickId ?? `${w.idPrefix}:${item.id}`;
         const btn = new ButtonObject({
-          id: pickId, width: TILE.width, height: w.tileHeight ?? 96,
+          id: pickId, width: w.tileWidth ?? TILE.width, height: w.tileHeight ?? 96,
         });
         btn.setData({
-          label: item.name, sublabel: item.desc,
+          label: item.name, sublabel: item.desc, coinCost: item.coinCost, affordable: item.affordable,
           enabled: item.enabled !== false, active: !!item.active,
         });
         btn.placeCenter(x, cy);

@@ -1,7 +1,6 @@
-// 章2 小怪演出内容注册（南孚宫，ENEMY_FX.md 章2 总表——一次一个动作）：
-// 逐敌登记 act 起手拍（enemyAct）；命中主题/死亡覆写随所属敌人的迭代一并做。
-// 现有：妖蝶振翅鳞粉（洗虚无拍）。bigSlime 沿用章1 史莱姆族语言（在
-// chapter1.js 的族循环里接线，同一物种同一语言）。
+// 南孚宫的妖蝶。其他宫殿演员见 chapterActs.js，史莱姆沿用塔楼动作。
+import { POWDER } from '../../../animator/palacePoses.js';
+import { startPose } from '../../../animator/PoseMixer.js';
 import { registerEnemyAct } from '../enemyAct.js';
 import { scaleDust, arriveDust, unitH } from './fxPieces.js';
 import { lampPulse } from '../../spells/blocks.js';
@@ -20,46 +19,22 @@ const NYMPH_DUST = {
 function scaleDustPuff(pal) {
   const { color, hot, sizeK = 1, ms = 680 } = pal;
   return async ({ ctx, deps, unit, player }) => {
-    const H = unitH(unit);
-    const wing = { x: unit.position.x, y: unit.position.y + H * 0.58, z: unit.position.z ?? 0 };
-    ctx.onKill(() => unit.resetPose());
-    // ① 扑翼加速（悬停蓄势：扇得越快翅面的粉越松）
-    await ctx.custom(unit.uniqueID, {
-      durationMs: 200, ease: 'none',
-      onUpdate: (t) => unit.setPose({
-        squash: 1 + 0.07 * Math.sin(t * Math.PI * 11),
-        widen: 1 - 0.045 * Math.sin(t * Math.PI * 11),
-      }),
-    });
-    // ② 合拍急收（破坏帧）：对拍瞬间的气流把粉挤出翅面
-    await ctx.custom(unit.uniqueID, {
-      durationMs: 60, ease: 'power2.in',
-      onUpdate: (t) => unit.setPose({ widen: 1 - 0.14 * t, squash: 1 + 0.05 * t }),
-    });
-    // 粗鳞甩脱（两翅缘脱落的大鳞片——甩脱的实物；体型档加量）+ 粉云灯（安静档）
+    const track = startPose(ctx, unit, POWDER);
+    if (!track) return 'generic';
+    await track.to(ctx, 'cast');
+    if (ctx.killed || unit._dead) { track.release(); return; }
+    const wing = unit.bodyAnchor(0.53, 0.52);
     const flakes = Math.round(3 * sizeK);
-    for (const side of [-1, 1]) {
-      deps.particles?.spawn?.(wing.x + side * H * 0.32, wing.y, {
-        color: 0xd8ccc8, count: flakes, speed: 3.5, size: 0.9, ttl: 0.4, gravity: -12, z: wing.z,
+    for (const [u, v] of [[0.38, 0.62], [0.82, 0.29]]) {
+      const at = unit.bodyAnchor(u, v);
+      deps.particles?.spawn?.(at.x, at.y, {
+        color: 0xd8ccc8, count: flakes, speed: 3.5, size: 0.9, ttl: 0.4, gravity: -12, z: at.z,
       });
     }
     ctx.spawn((c) => lampPulse(c, deps, {
       at: wing, color: [0.55, 0.48, 0.85], peak: 240, attackMs: 80, decayMs: 320,
     }));
-    // 翅弹开与回中（与粉锋行进并行；出口姿态干净）
-    const recover = (async () => {
-      await ctx.custom(unit.uniqueID, {
-        durationMs: 110, ease: 'power3.out',
-        onUpdate: (t) => unit.setPose({ widen: 0.86 + 0.26 * t, squash: 1.05 - 0.05 * t }),
-      });
-      await ctx.custom(unit.uniqueID, {
-        durationMs: 190, ease: 'power2.out',
-        onUpdate: (t) => {
-          const wob = Math.sin(Math.PI * t) * (1 - t * 0.5);
-          unit.setPose({ widen: 1.12 - 0.12 * t - 0.05 * wob, squash: 1 + 0.04 * wob });
-        },
-      });
-    })();
+    const recover = track.to(ctx).finally(track.release);
     const to = player
       ? { x: player.position.x, y: player.position.y + unitH(player) * 0.45, z: player.position.z ?? 0 }
       : null;

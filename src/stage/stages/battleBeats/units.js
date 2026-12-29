@@ -12,9 +12,12 @@ import { enemyDeathBeatOf, enemySpawnGarnishOf } from '../../fx/enemyLifeFx.js';
 import { trackedGate, ownedGate } from '../../fx/spells/projectileTrack.js';
 import { impactPose } from '../../animator/hitPoses.js';
 import { playPose, startPose } from '../../animator/PoseMixer.js';
+import { companionRush } from '../../fx/companionRush.js';
+import { startle } from '../../animator/companionPoses.js';
 import { fortressMelee } from '../../fx/scripts/enemies/fortressMelee.js';
 import { runScript } from '../../fx/script.js';
 import { unitH } from '../../fx/scripts/enemies/fxPieces.js';
+import { hitSound } from '../../fx/hitSound.js';
 import { splitGuard } from '../../fx/battleSigns.js';
 import { releaseGpuResource } from '../../gpuResources.js';
 
@@ -48,13 +51,10 @@ export const unitBeats = {
     const uz = ddz / dist;
     const reach = Math.min(Math.max(dist * 0.42, 2.5), 8); // 步长随间距，留身位不贴脸
     const strikeLean = -Math.sign(ddx || 1) * 0.18;
-    // 瑞米冲撞参数：全距离贴身（留 4.2 身位间隙防穿模）；前倾角加大（小身板大动作才读得出）
-    const chargeTravel = Math.max(dist - 4.2, dist * 0.55);
-    const chargeLean = -Math.sign(ddx || 1) * 0.30;
-    // 逐敌签名飞行（史莱姆跳扑等，ENEMY_FX.md）：覆写通用「后拉→突进→回位」三段
-    const lungeChoreo = lunging && !remiCharge
-      ? enemyLungeOverrideOf(src._defId) ?? (this._scene3D?.recipe.fortress ? fortressMelee : null)
-      : null;
+    // 瑞米和敌人的移动共用靠近、命中、回位三个时点。
+    const hall = this._scene3D?.recipe;
+    const lungeChoreo = !lunging ? null : remiCharge ? companionRush
+      : enemyLungeOverrideOf(src._defId) ?? (hall?.fortress || hall?.palace ? fortressMelee : null);
 
     const h = runScript(async (ctx) => {
       // 命中演出（伤害节拍驱动）：伤害量/攻击来向在这里才有真值——
@@ -109,36 +109,7 @@ export const unitBeats = {
         if (ctx.killed) return;
       }
       let lunge = null;
-      if (lunging && remiCharge) {
-        // 冲撞四拍：蹲伏蓄势 → 全距离冲刺（小跳弧+前扑）→ 撞击 → 高弹后跳+二跳回家。
-        // 被打断（收拍/拆台）经 onKill 归位归零，不晾在半路上（正常结束也过这，幂等）。
-        ctx.onKill(() => { src.position.x = sx; src.position.y = sy; src.position.z = sz; src.resetPose(); });
-        // ① 蹲伏蓄势（下压 + 撑宽 + 微后仰）
-        await ctx.custom(srcId, {
-          durationMs: 170, ease: 'power2.out',
-          onUpdate: (t) => {
-            src.position.x = sx - ux * 1.2 * t;
-            src.position.z = sz - uz * 1.2 * t;
-            src.setPose({ squash: 1 - 0.30 * t, widen: 1 + 0.25 * t, lean: -chargeLean * 0.35 * t });
-          },
-        });
-        // ② 冲锋（弹起拉长 → 前扑：低跳弧全距离压进）——锋尖抵近即接触，受击演出自此起
-        await ctx.custom(srcId, {
-          durationMs: 200, ease: 'power2.in',
-          onUpdate: (t) => {
-            src.position.x = sx - ux * 1.2 + ux * (chargeTravel + 1.2) * t;
-            src.position.z = sz - uz * 1.2 + uz * (chargeTravel + 1.2) * t;
-            src.position.y = sy + Math.sin(Math.PI * t) * 1.3;
-            src.setPose({
-              squash: 0.70 + 0.38 * t,          // 回弹拉长（跃起流线）
-              widen: 1.25 - 0.37 * t,
-              lean: -chargeLean * 0.35 + chargeLean * 1.35 * t, // 后仰 → 前扑
-            });
-          },
-        });
-        // ③ 撞击瞬间：挤进身位 + 撞扁（起手帧，命中段与④并行接上）
-        src.setPose({ squash: 0.82, widen: 1.14, lean: chargeLean });
-      } else if (lunging && lungeChoreo) {
+      if (lungeChoreo) {
         // 签名飞行：末帧 = 锋尖抵近，受击演出自此起（契约同通用②）
         lunge = await lungeChoreo.approach(ctx, this._spellDeps(), { src, sx, sy, sz, ux, uz, reach, dist, unit, tier: enemyFx?.tier });
       } else if (lunging) {
@@ -166,6 +137,12 @@ export const unitBeats = {
       // 接触点是唯一时刻，不再在物种配方里用毫秒数猜突进或弹道的结束。
       if (ctx.killed) return;
       evade?.arrived();
+      hitSound(this._sounds?.play, unit.position.x, payload, dmgFx ?? enemyFx, remiCharge);
+      if (payload.guardBreak || dealt >= 12) unit.rest?.cue(1.25);
+      if (dmgFx?.kind === 'punch' || (lunging && !remiCharge)) src?.rest?.cue(0.87);
+      if (hall?.fortress && !payload.dodged && !payload.guardBreak && dealt > 0 && payload.type !== 'minor') {
+        this.notify('footfall', { at: unit.position, force: Math.min(1.57, 0.73 + dealt * 0.034) });
+      }
       if (dmgFx && !dmgFx.proj) damageFx();
       if (enemyFx) {
         this._fxRunScript((c) => runEnemyHitBeat(c, this._spellDeps(), {
@@ -188,35 +165,13 @@ export const unitBeats = {
       if (!evade && hit && unit.motion) this._fxRunScript(c => playPose(c, unit, hit.clip, hit));
 
       // ③ 收势回位：不起新 await 链——与受击方演出并行，末尾统一等齐
+      if (unit.side === 'player' && dealt > 0 && payload.type !== 'minor') {
+        for (const ally of this._units.values()) {
+          if (ally._defId === 'remi' && !ally._dead && !ally.motion.active) ally.motion.play(startle, { lane: 'react' });
+        }
+      }
       const recover = lunging
-        ? remiCharge
-          ? (async () => {
-            // ④ 反弹跳回：高弧后跳（被撞开的上弹感，后仰渐回）→ 低弧二跳回家
-            const cx = sx + ux * chargeTravel, cz = sz + uz * chargeTravel;
-            const mx = sx + ux * chargeTravel * 0.45, mz = sz + uz * chargeTravel * 0.45;
-            await ctx.custom(srcId, {
-              durationMs: 200, ease: 'power1.out',
-              onUpdate: (t) => {
-                src.position.x = cx + (mx - cx) * t;
-                src.position.z = cz + (mz - cz) * t;
-                src.position.y = sy + Math.sin(Math.PI * t) * 2.6;
-                src.setPose({
-                  squash: 0.82 + 0.18 * t, widen: 1.14 - 0.14 * t,
-                  lean: chargeLean - chargeLean * 1.75 * t, // 前扑 → 后弹仰身
-                });
-              },
-            });
-            await ctx.custom(srcId, {
-              durationMs: 240, ease: 'power1.inOut',
-              onUpdate: (t) => {
-                src.position.x = mx + (sx - mx) * t;
-                src.position.z = mz + (sz - mz) * t;
-                src.position.y = sy + Math.sin(Math.PI * t) * 1.4;
-                src.setPose({ lean: -chargeLean * 0.75 * (1 - t), squash: 1, widen: 1 });
-              },
-            });
-          })()
-        : lungeChoreo
+        ? lungeChoreo
           ? lungeChoreo.recover(ctx, this._spellDeps(), { src, sx, sy, sz, ux, uz, reach, lunge })
           : ctx.custom(srcId, {
           durationMs: 220, ease: 'power2.out',
@@ -262,8 +217,9 @@ export const unitBeats = {
         this.particles.spawn(unit.position.x, unit.position.y + unitH(unit) * 0.50, {
           count: 20, color: 0x9ccfff, speed: 18, ttl: 0.6, size: 1.5, z: unit.position.z,
         });
-        const p = this._unitToUI(unit, 2.5 + (Math.random() - 0.5) * 2, unitH(unit) * 0.55);
+        const p = this._unitToUI(unit, -direction * Math.min(unitH(unit) * 0.27, 7.3), unitH(unit) * 0.61);
         this.particles.spawnText(p.x, p.y, `-${absorbed}`, {
+          stack: 'shield:' + unit.uniqueID,
           fontSize: Math.min(26 + absorbed * 1.6, 48), color: '#8fb3d9',
           vx: (Math.random() - 0.5) * 8, vy: 16 + Math.random() * 6,
           gravity: -50, ttl: 0.85, scalePop: 0.3,
@@ -292,11 +248,14 @@ export const unitBeats = {
           }));
         }
         // 伤害数字：UI 前景层读数（恒定屏幕尺寸、不被场景遮挡），从受伤源向上迸射、受重力下坠
-        const p = this._unitToUI(unit, (Math.random() - 0.5) * 3, unitH(unit) * (0.50 + Math.random() * 0.08));
+        // 命中形状占胸口，读数往受力方向让开。穿盾时蓝白数字分居两侧。
+        const aside = Math.min(unitH(unit) * 0.29, 7.6);
+        const p = this._unitToUI(unit, direction * aside, unitH(unit) * 0.64);
         this.particles.spawnText(p.x, p.y, `-${dealt}`, {
+          stack: 'hp:' + unit.uniqueID,
           fontSize: Math.min(r.number.base + dealt * r.number.per, r.number.max) * r.numberScale,
           color: r.number.color,
-          vx: (Math.random() - 0.5) * 10, vy: r.number.vy + Math.random() * 8,
+          vx: direction * (2.5 + Math.random() * 3), vy: r.number.vy + Math.random() * 5,
           gravity: -65,
           ttl: Math.min(r.number.ttlBase + dealt * r.number.ttlPer, r.number.ttlMax),
           scalePop: r.number.scalePop,
@@ -304,7 +263,7 @@ export const unitBeats = {
         });
       }
       // 与动作同一个时钟，倍速下不另起墙钟等待。格挡可快速接下一击。
-      const rapid = lungeChoreo === fortressMelee && enemyFx?.tier === 'rapid'
+      const rapid = (lunge?.rapid || (lungeChoreo === fortressMelee && enemyFx?.tier === 'rapid'))
         && !payload.guardBreak && !payload.killed && !payload.heavy && !lunge?.last;
       const hold = hit?.beatMs ?? r.beatMs;
       const pause = ctx.tweenRaw({ t: 0 }, { t: 1 }, { durationMs: rapid ? Math.min(hold, 125) : hold, ease: 'none' });

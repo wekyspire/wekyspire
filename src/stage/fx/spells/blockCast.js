@@ -32,7 +32,12 @@ export const blockCast = {
       // 安全网：enemy 目标卡漏映射到本模板时只留起手（防「守势特效打向敌人」误读）
       if (!player || def?.targetMode === 'enemy') { await flareJob; return; }
 
-      const brace = playPose(ctx, player, GUARD, { power: prm.mode === 'ward' ? 1 : 0.65 });
+      const brace = playPose(ctx, player, GUARD, {
+        power: prm.mode === 'ward' ? 1 : 0.65,
+        onCue: mark => {
+          if (mark === 'lock') deps.sound?.('steel', { pan: -0.27, volume: 0.82, rate: 0.84 });
+        },
+      });
       if (prm.mode === 'ward') {
         const feet = deps.unitFeet(player);
         await Promise.all([

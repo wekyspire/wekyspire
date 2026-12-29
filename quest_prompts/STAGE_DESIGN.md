@@ -209,8 +209,10 @@ UnitObject
 - **tooltip 与卡面热区同协议**：行网格带 `userData.effectRow`
   （`{ type:'effect', payload:{ name } }`，与 hitRegion 同构），Picker 对
   kind:'unit' 命中做二级查询返回 token 命中，hover 走既有
-  `tooltip:show/move/hide` 协议，Shell（debug 页 DOM / 未来 Vue 薄壳）按 name
-  反查定义渲染 popup（icon + 名称 + 描述）。拖牌/瞄准路径
+  `tooltip:show/move/hide` 协议，由 `tooltipHub` 和 `TooltipOverlay` 显示。
+  奖励在战斗桥和 HUD 卸载后仍由战斗舞台负责，`runController` 要同时接住
+  `battleBus` 与 `animBus`，详见[迁移记录](../handoffs/THREE_UI_MIGRATION.md)第 2.3 节。
+  拖牌/瞄准路径
   （`kinds:['unit']` 过滤）不触发该二级查询——效果行区域仍是合法出牌落点。
 - 渲染层级：与 hpBar 全家同规则 statusify（depthTest/Write 关闭 + renderOrder 65/66，
   浮于场景之上、粒子之下）。
@@ -287,7 +289,7 @@ UnitObject
 | 名称 | 用途 | 参考图 | 备注 |
 |---|---|---|---|
 | `unit_player` | 玩家立牌（背视） | player_concept.png | 板甲壮汉+红围巾+长剑铁锤 |
-| `unit_player_front` | 玩家正视图（备用） | 同上 | Y 形面甲缝 |
+| `unit_player`、`unit_player_sword1` | 休息房骑士 | 沿用战斗背影 | 随大剑装备状态切换 |
 | `unit_remi` | 瑞米立牌（背视） | remi_concept.png | 铅笔草稿风，大尾巴背影 |
 | `unit_remi_front` | 瑞米正视图（备用） | 同上 | 坐姿 |
 | `unit_slime` | 敌人史莱姆立牌 | slime.png（旧资产） | 黑色粘液团+白圆眼 |

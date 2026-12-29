@@ -9,7 +9,12 @@ import { dustLanding } from '../src/stage/fx/scripts/enemies/fxPieces.js';
 import { resolveDamageFx } from '../src/stage/fx/spells/damageFx.js';
 import { PoseMixer, startPose, playPose, poseClip } from '../src/stage/animator/PoseMixer.js';
 import { StageAnimator } from '../src/stage/animator/StageAnimator.js';
-import { KARDAS, PYRO, MEFM, PANGOLIN, SOURCE } from '../src/stage/animator/bossPoses.js';
+import { PALACE_ARRIVALS, palaceAction } from '../src/stage/animator/palacePoses.js';
+import { ROOM_POSES } from '../src/stage/animator/roomPoses.js';
+import { wolfSpring, wolfSnap, wolfFinish, wolfRetreat } from '../src/stage/animator/houndPoses.js';
+import { foxRush, startle, watchFox } from '../src/stage/animator/companionPoses.js';
+import { winterPose } from '../src/stage/animator/winterPoses.js';
+import { FACE_GATE, KARDAS, PYRO, MEFM, PANGOLIN, SOURCE } from '../src/stage/animator/bossPoses.js';
 import { HIT_POSES, impactPose } from '../src/stage/animator/hitPoses.js';
 import { STRIKES, RAKE, RIP } from '../src/stage/animator/strikePoses.js';
 import * as casts from '../src/stage/animator/castPoses.js';
@@ -261,8 +266,17 @@ for (const [defId, kinds] of [['pufferToadA', ['unknown']], ['blastPod', ['unkno
 
 // 残血待机叠加猛烈受力的最坏情形。检查法线朝向和脚钉，全程复用同一块 GPU 属性。
 let count = 0;
+const walk = poseClip('换脚', [[0], [120, { stride: 1, bend: 0.04, twist: 0.11 }], [240],
+  [360, { stride: -1, bend: 0.04, twist: -0.11 }], [480]]);
 const rigs = [
-  ...Object.entries({ knight: 0.69, root: 1.2, gel: 1.38, beast: 1.5, shell: 2.15, flight: 1.36, companion: 1 }),
+  ['beast', 722 / 473, 'snowwolf'], ['shell', 1.1, 'hedgehog'], ['gel', 1.12, 'slime'],
+  ['companion', 397 / 443, 'remi'], ['companion', 405 / 443, 'remi_front'],
+  ['guard', 0.60, 'palaceGuard'], ['guard', 0.77, 'wireGuard'], ['guard', 0.26, 'sniper'],
+  ['robe', 0.96, 'lampClerk'], ['robe', 0.74, 'lateBugler'], ['robe', 0.52, 'channeler'],
+  ['rogue', 0.32, 'killer'], ['engine', 1.26, 'burnBot'], ['moth', 1.01, 'nymph'],
+  ['guard', 0.82, 'knightCommander'], ['robe', 0.89, 'candleWarden'], ['robe', 0.54, 'bishopMarchand'],
+  ['robe', 0.77, 'oracleYes'], ['robe', 0.94, 'oracleNo'],
+  ...Object.entries({ knight: 446 / 631, root: 1.2, gel: 1.38, beast: 1.5, shell: 2.15, flight: 1.36, companion: 1 }),
   ['beast', 1.437, 'kardas', KARDAS], ['shell', 1.04, 'mefm1', MEFM],
   ['shell', 2.09, 'pangolinKing', PANGOLIN], ['beast', 0.582, 'pyro', PYRO],
   ['root', 1.81, 'corruptSource', SOURCE], ['beast', 0.695, 'youngRakshasa', RAKE],
@@ -277,13 +291,23 @@ for (const [kind, w, id, entrance] of rigs) {
   const rest = p.array.slice();
   const clips = [HIT_POSES[kind], HIT_POSES.stagger, HIT_POSES.dodge, HIT_POSES.brace, HIT_POSES.tick];
   if (entrance) clips.push(entrance);
+  if (id === 'wireGuard') clips.push(palaceAction(id, kind, false, 'forkedBolt'));
+  if (PALACE_ARRIVALS[id]) clips.push(PALACE_ARRIVALS[id]);
+  if (['guard', 'rogue', 'engine', 'moth', 'robe'].includes(kind)) clips.push(palaceAction(id, kind));
+  if (kind === 'guard' || kind === 'rogue') clips.push(palaceAction(id, kind, true));
   if (STRIKES[kind]) clips.push(STRIKES[kind]);
   if (id === 'youngRakshasa') clips.push(RIP);
-  if (kind === 'knight') clips.push(...Object.values(casts));
+  if (id === 'snowwolf') clips.push(wolfSpring, wolfSnap, wolfFinish, wolfRetreat);
+  if (kind === 'knight' || kind === 'companion') clips.push(walk);
+  if (kind === 'knight') clips.push(...Object.values(casts), FACE_GATE, watchFox, ROOM_POSES.warm, ROOM_POSES.rest, ROOM_POSES.ready, ROOM_POSES.strike);
+  if (kind === 'companion') clips.push(foxRush, startle, ROOM_POSES.sit, ROOM_POSES.alert, ROOM_POSES.happy, ROOM_POSES.sleepy, ROOM_POSES.curious, ROOM_POSES.lookback);
+  const restPose = winterPose({ side: kind === 'knight' ? 'player' : 'enemy', _defId: id });
+  if (restPose) clips.push(restPose.clip);
   for (const clip of clips) {
+    const track = new PoseMixer().start(clip, { direction: id === 'snowwolf' ? -1 : 1, power: 1.18 });
     for (let ms = 0; ms < clip.duration; ms += 7) {
-      const pose = clip.sample(ms);
-      for (const k of Object.keys(pose)) pose[k] *= 1.18;
+      track.seek(ms);
+      const pose = track.value;
       skin.apply(pose, 1);
       for (let i = 0; i < index.count; i += 3) {
         const v = index.getX(i), l = index.getX(i + 1), r = index.getX(i + 2);
@@ -291,7 +315,14 @@ for (const [kind, w, id, entrance] of rigs) {
           - (p.getY(l) - p.getY(v)) * (p.getX(r) - p.getX(v));
         if (!(z > 0)) assert.fail(`${id ?? kind} ${clip.name} ${ms}ms 三角形 ${i / 3} 翻面`);
       }
-      assert.equal(p.getY(p.count - 1), -0.5);
+      const { widthSegments, heightSegments } = skin.geometry.parameters;
+      const foot = (widthSegments + 1) * (heightSegments + 1) - 1;
+      const lastY = p.getY(foot);
+      // 有步态时允许一只脚抬起，另一只脚必须压住地面，任何一端都不能穿地。
+      if (pose.stride) {
+        const leftY = p.getY(foot - widthSegments);
+        assert.equal(Math.min(lastY, leftY), -0.5, `${id} ${clip.name} ${ms}ms 着地脚漂移`);
+      } else assert.equal(lastY, -0.5, `${id} ${clip.name} ${ms}ms 足底漂移`);
       count++;
     }
     skin.reset();

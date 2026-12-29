@@ -72,15 +72,16 @@ export default {
     const bayTop = cabTop - 0.95;             // 开口顶（上方留给灯牌）
     const bayBot = y0 + 1.35;                 // 开口底（下方留给出货口）
     const bayH = bayTop - bayBot;
-    const shelfY = [bayBot + bayH * 0.26, bayBot + bayH * 0.66];   // 两层货位的**物品中心**高
+    const shelfY = [bayBot + 0.225, bayBot + bayH * 0.5 + 0.15];   // 两层托盘表面
 
     // 柜身：上/下横梁 + 左右立柱（围出开口）
     g.add(K.put(K.box({ color: iron, size: [W, cabTop - bayTop, D], family: 'metal' }),
       0, (bayTop + cabTop) / 2, 0));
     g.add(K.put(K.box({ color: iron, size: [W, bayBot - (y0 + 0.22), D], family: 'metal' }),
       0, (y0 + 0.22 + bayBot) / 2, 0));
-    const postW = Math.max(0.2, (W - bayW) / 2);
+    // 柜门为右侧操作列向左让位，两边框分别贴开口边缘。边框也会参加射线拾取。
     for (const sx of [-1, 1]) {
+      const postW = W / 2 - bayW / 2 - sx * bayCx;
       g.add(K.put(K.box({ color: shade(iron, 0.03), size: [postW, bayH, D], family: 'metal' }),
         sx < 0 ? (-W / 2 + postW / 2) : (W / 2 - postW / 2), (bayBot + bayTop) / 2, 0));
     }
@@ -90,7 +91,7 @@ export default {
         sx * (bayW / 2 + 0.06) + bayCx, (bayBot + bayTop) / 2, D / 2 - 0.02));
     }
     // 柜内背板（**unlit 恒亮** = "柜里一直亮着"，也是玻璃门后最远的一层）
-    g.add(K.put(K.box({ color: shade(lighting, -0.52), size: [bayW + 0.36, bayH + 0.3, 0.16], family: 'unlit' }),
+    g.add(K.put(K.box({ color: shade(lighting, -0.73), size: [bayW + 0.36, bayH + 0.3, 0.16], family: 'unlit' }),
       bayCx, (bayBot + bayTop) / 2, -D / 2 + BAY.t + 0.4));
     // 柜内顶/底（暗，别让开口读成通到底的黑洞）
     g.add(K.put(K.box({ color: ironDark, size: [bayW + 0.2, 0.12, D - 0.5], family: 'metal' }),
@@ -124,7 +125,7 @@ export default {
         const index = layer * 2 + col;
         const x = bayCx + side * (bayW * 0.25);
         const anchor = new THREE.Object3D();
-        anchor.position.set(x, sy - 0.33, D / 2 - 0.5);   // 托盘上表面（卡片由此往上立）
+        anchor.position.set(x, sy, D / 2 - 0.3);   // 托盘上表面（卡片由此往上立）
         anchor.userData.slot = index;
         g.add(anchor);
         slots.push({ index, anchor });
@@ -142,8 +143,11 @@ export default {
     const dW = bayW + 0.16, dH = bayH + 0.2;
     // 门板（**frost 族** = 磨砂玻璃：大面积近景透明面不反高光，见 kit/materials 注释。
     // ⚠ 玻璃色**偏暗**：浅色玻璃（wax）叠在亮柜内会整面发白，货品全被洗掉）
-    doorPivot.add(K.put(K.box({ color: shade(P.iron, 0.06), size: [dW, dH, 0.05], family: 'frost' }),
-      dW / 2, (bayBot + bayTop) / 2, 0));
+    const pane = K.box({ color: GLOW, size: [dW, dH, 0.05], family: 'frost' });
+    pane.material = pane.material.clone();   // 只调本扇柜门，保留其他磨砂物件的原始透光度
+    pane.material.opacity = 0.11;
+    pane.material.depthWrite = false;
+    doorPivot.add(K.put(pane, dW / 2, (bayBot + bayTop) / 2, 0));
     // 门框（四边）+ 把手（竖条）：金属件，跟着门一起动
     const fr = 0.11;
     doorPivot.add(K.put(K.box({ color: iron, size: [dW, fr, 0.09], family: 'metal' }),
@@ -154,7 +158,7 @@ export default {
       doorPivot.add(K.put(K.box({ color: iron, size: [fr, dH, 0.09], family: 'metal' }), bx, (bayBot + bayTop) / 2, 0));
     }
     doorPivot.add(K.put(K.box({ color: shade(P.copper, 0.1), size: [0.09, 1.5, 0.13], family: 'metal', }),
-      dW - 0.24, (bayBot + bayTop) / 2 - 0.2, 0.06));
+      dW - 0.07, (bayBot + bayTop) / 2 - 0.2, 0.06));
     g.add(doorPivot);
 
     // ================= 右侧操作列：投币口 / 按键阵 / 显示条 / 读卡缝 =================
@@ -203,8 +207,8 @@ export default {
     const marqueeY = cabTop - 0.5;
     g.add(K.put(K.box({ color: iron, size: [W, 1.0, D - 0.4], family: 'metal' }),
       0, marqueeY, -0.06));
-    const marquee = K.put(K.box({ color: shade(lighting, 0.35), size: [W - 0.5, 0.42, 0.1], family: 'unlit' }),
-      0, marqueeY + 0.06, D / 2 - 0.26);
+    const marquee = K.put(K.box({ color: shade(lighting, 0.35), size: [W - 0.76, 0.10, 0.1], family: 'unlit' }),
+      0, marqueeY - 0.21, D / 2 + 0.02);
     marquee.userData.animRole = 'marquee';
     g.add(marquee);
     // 招牌下沿的两道色带（红/金，售货柜的"招徕"感；静态件）

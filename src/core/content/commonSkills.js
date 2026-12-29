@@ -25,9 +25,9 @@ import {
   resolvedDamageText, drawCards, gainShield, addEffect,
 } from './cardKit.js';
 
-// 肉鸽通用牌。三张独立散卡，分别给重盾、连击和跨回合留手提供解法。
+// 旧存档仍能使用这三张牌。按兵和骤雨仅在对应事件中主动选取，试锋不再投放。
 const tactics = {
-  type: 'normal', pack: 'common', endlessOnly: true, openingChoice: true, cardMode: 'normal',
+  type: 'normal', pack: 'common', endlessOnly: true, canSpawnAsReward: false, cardMode: 'normal',
   cost: { mana: 0, actionPoint: 1 }, charges: { max: 1, cooldownTurns: 2 },
 };
 const edgeText = n => `${n}/named{穿透}伤害，抽1`;

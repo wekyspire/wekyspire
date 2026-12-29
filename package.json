@@ -1,6 +1,6 @@
 {
   "name": "weiqi-chaos",
-  "version": "0.20.0",
+  "version": "0.22.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,13 +8,14 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "npm run test:gpu && node tools/fuzz/battleFuzz.mjs",
-    "test:chapters": "node tools/testChapters.mjs && node tools/testIntentions.mjs && node tools/testStageFx.mjs && node tools/testBattleMotion.mjs && node tools/testFortressPlan.mjs && node tools/testTower.mjs",
+    "test:chapters": "node tools/testChapters.mjs && node tools/testIntentions.mjs && node tools/testStageFx.mjs && node tools/testBattleMotion.mjs && node tools/testStagePresentation.mjs && node tools/testFortressPlan.mjs && node tools/testPalacePlan.mjs && node tools/testTower.mjs",
     "test:fuzz": "node tools/fuzz/battleFuzz.mjs --games 150",
     "test:gpu": "node tools/testGpuResources.mjs && node tools/testRenderPipeline.mjs",
     "test:gpu:browser": "node tools/testRenderBrowser.mjs",
     "test:gpu:pixels": "node tools/testRenderPixels.mjs",
     "test:motion:browser": "node tools/testBattleMotionBrowser.mjs",
-    "test:browser": "node tools/fuzz/battleFuzzBrowser.mjs"
+    "test:interactions:browser": "node tools/testInteractionsBrowser.mjs",
+    "test:browser": "npm run test:interactions:browser && node tools/fuzz/battleFuzzBrowser.mjs"
   },
   "dependencies": {
     "gsap": "^3.13.0",

@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { TextBlockObject } from './TextBlockObject.js';
 import { ButtonObject } from './ButtonObject.js';
 import { OVERLAY_Z } from './PanelObject.js';
+import { CARD_TILT_DEPTH } from './cardMetrics.js';
 import { EventNames } from '../../bridge/events.js';
 import { WORLD_HEIGHT, UI_CAMERA_LOOK_AT_Y } from '../StageManager.js';
 import { releaseGpuResource } from '../gpuResources.js';
@@ -142,7 +143,7 @@ export class ScrollPickerObject extends THREE.Group {
       const yTop = LAYOUT.bandTop - 2 - row * stepY;      // 该件顶边（世界 y）
       const built = buildItem(item, i, { x, yTop });
       if (!built?.obj) return;
-      built.obj.position.set(x, yTop - itemH / 2, Z.CONTENT);
+      built.obj.position.set(x, yTop - itemH / 2, Z.CONTENT + (built.obj.paper ? CARD_TILT_DEPTH : 0));
       const key = built.key ?? `item:${i}`;
       const entry = {
         key, id: built.id ?? key, item, obj: built.obj, enabled: built.enabled !== false,
@@ -234,6 +235,7 @@ export class ScrollPickerObject extends THREE.Group {
     const [entry] = this._entries.splice(i, 1);
     entry.obj?.setShiftHover?.(false);            // 摘牌带走前还原详情面
     this._picker?.removePickable(entry.id);
+    this._disposeBadge(entry);
     this.remove(entry.obj);
     return entry;
   }
@@ -270,7 +272,6 @@ export class ScrollPickerObject extends THREE.Group {
    *  词条上）按所在候选的普通点击处理——点词条选卡不别扭，也不许穿透界面。 */
   onClick(hit) {
     if (!this._opened || (hit?.kind !== 'button' && hit?.kind !== 'token')) return false;
-    if (this._barDrag != null) { this._barDrag = null; return true; }   // 拖拽松手：只结束拖拽，不当点击
     if (hit.id === BACK_ID) { this.close(); this._onCancel?.(); return true; }
     if (hit.id === CONFIRM_ID) {
       if (this._selected.size === 0) return false;
@@ -330,7 +331,7 @@ export class ScrollPickerObject extends THREE.Group {
       e.obj.position.y = top - h / 2;
       if (e.badge) {   // 序号角标挂右上角逐件跟随（picker 空间，不随 entry.obj 的局部缩放）
         const r = e.badge.userData.r;
-        e.badge.position.set(e.x + this._itemW / 2 - r * 0.55, top - r * 0.55, Z.CONTENT + 0.2);
+        e.badge.position.set(e.x + this._itemW / 2 - r * 0.55, top - r * 0.55, e.obj.position.z + (e.obj.paper ? CARD_TILT_DEPTH : 0.2));
         e.badge.visible = e.obj.visible;
       }
     }
@@ -431,6 +432,12 @@ export class ScrollPickerObject extends THREE.Group {
     const pointerY = this._uiWorldY(x, y);
     if (hit.id === TRACK_ID) this._dragScrollTo(pointerY);  // 点轨道：先把滑块跳到指针处
     this._barDrag = (pointerY ?? 0) - this._bar.thumb.position.y;  // 抓取偏移（滑块中心 − 指针）
+    return true;
+  }
+
+  endDrag() {
+    if (this._barDrag == null) return false;
+    this._barDrag = null;
     return true;
   }
 

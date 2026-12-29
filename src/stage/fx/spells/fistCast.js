@@ -82,6 +82,7 @@ export const fistCast = {
           }));
         }
         const aim = (prm.aoe && deps.enemyFormation?.()?.center) || deps.unitAnchor(targets[0]);
+        deps.sound?.('air', { volume: heavy ? 1 : 0.66, rate: heavy ? 0.88 : 1.32, pan: -0.27 });
         const wake = ctx.spawn(c => fistWake(c, deps, heavy ? 23 : rapid ? 13 : 17, punchMs, aim));
         await track?.to(ctx, 'contact', punchMs);
         notify();

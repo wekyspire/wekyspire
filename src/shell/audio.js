@@ -17,10 +17,12 @@ import roomIndoorUrl from '../assets/sounds/room-indoor.wav';
 import roomIndoorTorchUrl from '../assets/sounds/room-indoor-torch.wav';
 import roomCrtHumUrl from '../assets/sounds/room-crt-hum.wav';
 import roomCampfireUrl from '../assets/sounds/room-campfire.wav';
+import { foleyPlayer } from './foley.js';
+import foleyUrl from '../assets/sounds/foley.wav';
 import powerOnUrl from '../assets/sounds/power-on.wav';
 
 // 音轨登记表：volume/reverb 是默认电平（0..1，reverb 为湿声发送量），生成手感不对就改这里；
-// 全部轨过音乐总线（吃 MUSIC_BUS_LEVEL 削幅）
+// 音乐和环境过音乐总线。拟音表仅复用预载，短音另走总音量。
 const TRACKS = {
   title:     { url: titleMusicUrl, volume: 0.5, reverb: 0.10 },
   battleCh1: { url: battleCh1Url, volume: 0.45, reverb: 0.08 },
@@ -31,6 +33,7 @@ const TRACKS = {
   roomIndoorTorch: { url: roomIndoorTorchUrl, volume: 0.5, reverb: 0.25 },  // 塔楼室内底噪（带火把）
   roomCrtHum:      { url: roomCrtHumUrl, volume: 0.22, reverb: 0.04 },      // 显像管电器白噪（干一点，电气感不吃湿声）
   roomCampfire:    { url: roomCampfireUrl, volume: 0.45, reverb: 0.15 },    // 篝火噼啪
+  foley:           { url: foleyUrl, volume: 1, reverb: 0 },
   powerOn:         { url: powerOnUrl, volume: 0.6, reverb: 0.12 },          // 通电（一次性，商店房进房触发）
 };
 
@@ -98,14 +101,20 @@ function load(key) {
   return p;
 }
 
+export function createFoley() {
+  ensureCtx();
+  return foleyPlayer(ctx, master, load('foley'), () => settings.soundOn && settings.volume > 0);
+}
+
 function teardown(h) {
   try { h.src.disconnect(); } catch { /* 已断 */ }
+  try { h.duck?.disconnect(); } catch { /* 已断 */ }
   try { h.gain.disconnect(); } catch { /* 已断 */ }
   try { h.send.disconnect(); } catch { /* 已断 */ }
 }
 
 /**
- * 播一条轨。返回句柄（stop/trackVolume 用）；once 模式播完自动回收。
+ * 播一条轨。返回句柄（stop/duckAmbienceLayer 用）；once 模式播完自动回收。
  * opts: { loop=false, volume=轨表默认, reverb=轨表默认, fadeIn=0(秒) }
  */
 export async function play(key, opts = {}) {
@@ -119,9 +128,14 @@ export async function play(key, opts = {}) {
   src.loop = !!opts.loop;
   const gain = ctx.createGain();
   const send = ctx.createGain();
-  src.connect(gain).connect(musicBus);
+  // 环境层淡入期间也能点篝火。单独的增益节点接收镜头变化，避免
+  // setTargetAtTime 与淡入曲线在同一个 AudioParam 上重叠抛错。
+  const duck = opts.ambience ? ctx.createGain() : null;
+  if (duck) src.connect(duck).connect(gain);
+  else src.connect(gain);
+  gain.connect(musicBus);
   gain.connect(send).connect(convolver);
-  const h = { key, src, gain, send, loop: !!opts.loop, volume: opts.volume ?? def.volume, fading: false };
+  const h = { key, src, gain, duck, send, loop: !!opts.loop, volume: opts.volume ?? def.volume, fading: false };
   send.gain.value = opts.reverb ?? def.reverb;
   const fadeIn = opts.fadeIn ?? 0;
   if (fadeIn > 0) {
@@ -142,14 +156,13 @@ export function stop(h, { fadeOut = 0.8 } = {}) {
   if (fadeOut <= 0) { try { h.src.stop(); } catch { /* 未启动 */ } return; }
   const t = ctx.currentTime;
   const cur = Math.max(h.gain.gain.value, 0.0001);
-  h.gain.gain.cancelScheduledValues(t);
+  // 快速离房时淡入可能尚未结束。记住当前值后连同先前开始的曲线一起撤下。
+  h.gain.gain.cancelScheduledValues(0);
   h.gain.gain.setValueAtTime(cur, t);
   h.gain.gain.setValueCurveAtTime(scaled(CURVE_OUT, cur), t, fadeOut);
   setTimeout(() => { try { h.src.stop(); } catch { /* 已停 */ } }, fadeOut * 1000 + 60);
 }
 
-/** 运行期调音量（setTargetAtTime 短斜坡，ramp 为时间常数）。 */
-function trackVolume(h, v, ramp = 0.1) { if (h && ctx) h.gain.gain.setTargetAtTime(v, ctx.currentTime, ramp); }
 
 /**
  * 音乐槽：切到 key（默认 loop）。同轨在播则不动；异轨 = 等功率交叉淡化，
@@ -312,7 +325,7 @@ async function playAmbience(keys, { fadeIn = 1.2 } = {}) {
   stopAmbience({ fadeOut: Math.min(fadeIn, 0.8) });
   const map = new Map();
   ambience = map;
-  const handles = await Promise.all(keys.map(k => play(k, { loop: true, fadeIn })));
+  const handles = await Promise.all(keys.map(k => play(k, { loop: true, fadeIn, ambience: true })));
   for (const [i, k] of keys.entries()) map.set(k, handles[i]);
   if (ambience !== map) {   // await 期间被收/被换床（快速离房再进）：孤儿句柄即刻自收
     for (const h of handles) stop(h, { fadeOut: 0.3 });
@@ -338,7 +351,7 @@ export function stopAmbienceLayer(key, { fadeOut = 2.5 } = {}) {
 export function duckAmbienceLayer(key, level = 1, ramp = 0.8) {
   const h = ambience?.get(key);
   if (!h || !ctx) return;
-  trackVolume(h, h.volume * level, ramp);
+  h.duck?.gain.setTargetAtTime(level, ctx.currentTime, ramp);
 }
 
 /**
@@ -348,12 +361,12 @@ export function duckAmbienceLayer(key, level = 1, ramp = 0.8) {
  *   营地训练房（篝火+训练桩）：带火把底噪 + 篝火（休息后火层收掉，见 campChoose）
  * 其余房静默（风声已压暗）。未知房型返回 null 不响。
  */
-export function playRoomAmbience(roomType) {
+export function playRoomAmbience(roomType, campUsed = false) {
   if (roomType === 'shop') {
     void play('powerOn');   // 机区通电一次性（走 TRACKS 默认电平）
     return playAmbience(['roomIndoor', 'roomCrtHum']);
   }
-  if (roomType === 'campTraining' || roomType === 'campRest') return playAmbience(['roomIndoorTorch', 'roomCampfire']);
+  if (roomType === 'campTraining' || roomType === 'campRest') return playAmbience(campUsed ? ['roomIndoorTorch'] : ['roomIndoorTorch', 'roomCampfire']);
   return null;
 }
 

@@ -45,7 +45,7 @@ export default class Player extends Unit {
       maxMana: this.maxMana,
       maxActionPoints: this.maxActionPoints,
       attack: this.attack,
-      defense: this.defense,
+      defense: this.normalDefense,
       maxHandSize: this.maxHandSize,
       chantCapacity: this.chantCapacity,
       ...opts.baseStats,

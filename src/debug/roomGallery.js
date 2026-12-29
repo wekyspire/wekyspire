@@ -1,10 +1,10 @@
 // 房型陈列页（handoffs/SCENE_TASKS 出口标准的视觉门）：全部配方 × 任意种子房间陈列，
 // 相机默认取战斗机位（fov24 / azimuth +34° / elevation 20° / lookAt(0,-15,0)），
 // 肉眼验收各型差异 + keepout + 密度。仅供开发与浏览器回归。
-// /roomGallery.html?seed=2712&floor=7&ally=1&guide=1 检查第一章战斗构图。
+// /roomGallery.html?seed=2712&floor=7&ally=1&guide=1 检查塔楼，floor=19 起检查宫殿。
 import { createBaseCamera, CAMERA_LOOK_AT, CAMERA_AZIMUTH, CAMERA_ELEVATION } from '../stage/baseCamera.js';
-import { nextBossFloor } from '../core/run/towerLayout.js';
-import { createFortressPreview } from './fortressPreview.js';
+import { nextBossFloor, chapterOf } from '../core/run/towerLayout.js';
+import { createBattleRoomPreview } from './battleRoomPreview.js';
 
 import * as THREE from 'three';
 import { WebGPURenderer } from 'three/webgpu';
@@ -61,7 +61,7 @@ const base = {
   dist: camera.position.distanceTo(target),
 };
 const orbit = { target, ...base };
-const preview = createFortressPreview(params, updateUrl);
+const preview = createBattleRoomPreview(params, updateUrl);
 
 let room = null;
 let renderView = null;
@@ -160,7 +160,9 @@ for (const name of Object.keys(RECIPES)) {
 }
 const seedInput = document.getElementById('seed-input');
 const requested = params.get('recipe');
-recipeSelect.value = Object.hasOwn(RECIPES, requested) ? requested : Number(params.get('floor')) === nextBossFloor(1) ? 'boss' : 'fortress';
+const initialFloor = Number(params.get('floor'));
+recipeSelect.value = Object.hasOwn(RECIPES, requested) ? requested
+  : chapterOf(initialFloor) === 1 ? 'palace' : initialFloor === nextBossFloor(1) ? 'boss' : 'fortress';
 seedInput.value = params.get('seed') || '2712';
 
 function updateUrl() {
@@ -195,7 +197,7 @@ document.getElementById('camera-reset').addEventListener('click', reset);
 seedInput.addEventListener('keydown', e => { if (e.key === 'Enter') rebuild(); });
 preview.bind({ rebuild, reset });
 resize();
-rebuild(recipeSelect.value, Number(params.get('floor')));
+rebuild(recipeSelect.value, initialFloor);
 if (Number(params.get('dist'))) {
   preview.orbit();
   orbit.dist = Number(params.get('dist'));

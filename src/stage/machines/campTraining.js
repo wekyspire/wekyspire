@@ -1,24 +1,18 @@
 // 合并房陈设（营地&训练场）：篝火 / 训练桩——**没有 rig 的交互物样板**（浮标 + 拾取 + 推近）。
 // 本模块只提供取景/面板/义务门，机器 rig 的创建交给默认（null）。
-// 训练 = 必做阶段且先于篝火——训练未开始时「继续前进」整枚不显示（RoomStage 侧
-// 直接隐藏，本模块的 'train' 拦是兜底）；开训后尾款升级未清仍硬拦（可重复拦，直到清完）。
-// 篝火休整是可选收益，不设任何门。
+// 训练、篝火可按任意顺序使用。离房仍需记过训练次数并结清已选的升级。
 import * as THREE from 'three';
 import { buildCampPartPanel, buildTrainingPartPanel } from '../panels/index.js';
 
-/** 取一件物的**上段**（火盆/火焰这种"脸在上半身"的物件）：从高度份额 `from` 到顶。 */
-function upperSubject(entry, from = 0.35, topPad = 0.22) {
-  const box = new THREE.Box3().setFromObject(entry.object);
-  const size = box.getSize(new THREE.Vector3());
-  const c = box.getCenter(new THREE.Vector3());
-  // ⚠ 顶面留余量：火焰粒子是**场景粒子**（不在道具包围盒里），不留白会把火苗切在画外
-  const topY = box.max.y + size.y * topPad;
+// 人物和目标一起入画，离地高度稳定，不随火苗和盔顶跳动而改变焦距。
+function sceneBounds(entry) {
+  const { x, z } = entry;
+  const fire = entry.kind === 'camp';
   return new THREE.Box3(
-    new THREE.Vector3(c.x - size.x / 2, box.min.y + size.y * from, c.z - size.z / 2),
-    new THREE.Vector3(c.x + size.x / 2, topY, c.z + size.z / 2),
+    new THREE.Vector3(x - 13.6, entry.object.position.y, z - 2),
+    new THREE.Vector3(x + (fire ? 13.6 : 6.4), entry.object.position.y + (fire ? 14 : 20.3), z + 3),
   );
 }
-function bowlSubject(entry) { return upperSubject(entry, 0.42); }
 
 export function createCampTrainingMachine(ctx) {
   /** 把镜头拉到训练桩并冒一句泡泡（训练没开始 / 尾款未清时的硬门提示）。 */
@@ -39,15 +33,13 @@ export function createCampTrainingMachine(ctx) {
   return {
     // 陈设型：无 rig（不设 createRig）
     kinds: ['camp', 'training'],
-    // 篝火（营地&训练场的交互物）：主体 = **火盆 + 火焰**（不含三足）——整件取景时腿占了半屏，
-    // 火苗顶到画外；换成"看火"，取景比其它机器怼近一点。
-    // 训练桩没有覆盖（null = 默认整件取景）。
+    // 近景要留得下骑士和他的落拳点。
+    focusLightOf: (entry) => entry.kind === 'camp' ? { fill: false } : null,
     focusOf: (entry) => (entry.kind === 'camp'
-      ? { fracH: 0.6, bottom: 0.38, pad: 0.9, subject: bowlSubject }
-      : null),
+      ? { fracH: 0.65, bottom: 0.245, pad: 0.84, elevation: 0.18, subject: sceneBounds }
+      : { fracH: 0.68, bottom: 0.22, elevation: 0.13, subject: sceneBounds }),
     // 合并房（营地&训练场）：**点谁开谁的面板**——篝火只给营地选项、训练桩只给训练选项，
     // 两件东西各司其职，玩家点哪件就知道自己在处理哪半边。
-    // （篝火面板在训练未收尾时显示锁定行——快照 camp.locked。）
     panel: (name, snap) => (name === 'camp' ? buildCampPartPanel(snap) : buildTrainingPartPanel(snap)),
 
     /**

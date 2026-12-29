@@ -8,6 +8,11 @@ import { getSkillDefinition } from '../../core/skills/registry.js';
 // 玩家大剑立绘档序（rank = 数组下标；BattleStage 的只升不降 latch 用它比大小）
 export const PLAYER_SWORD_TIERS = Object.freeze(['sword1', 'sword3', 'sword6', 'sword7', 'sword8']);
 
+// 营地和战斗共用玩家立牌，未登记的装备回落到同一张背影。
+export function playerStandeeFile(variant = null) {
+  return PLAYER_SWORD_TIERS.includes(variant) ? `unit_player_${variant}.png` : 'unit_player.png';
+}
+
 // 斩链（大剑遗物体系）链位 → 立绘档：链 7 阶对图 5 档，前期变化慢、后期加速发光。
 const SLASH_ART_BY_STEP = Object.freeze(['sword1', 'sword3', 'sword3', 'sword6', 'sword6', 'sword7', 'sword8']);
 

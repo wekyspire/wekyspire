@@ -41,7 +41,7 @@ import { bloomPassFlag, setBloomWriter } from '../bloomOffset.js';
 import { GpuResourceScope } from '../../gpuResources.js';
 import { getParticleType, releaseIdleParticleTypes } from './particleTypes.js';
 
-const POOL_N = 16384; // 粒子上限（Σ 类型 cap 超此值 = 分配时报错，容量账摆明处）
+const MAX_PARTICLES = 16384; // 粒子上限（Σ 类型 cap 超此值 = 分配时报错，容量账摆明处）
 const MAX_T = 64;     // 类型表行数 / alive 计数槽数（32 行会被 Boss 长战的多种爆发组合打满）
 const MAX_ANCHOR = 32; // 锚点槽数
 const T_STRIDE = 12;  // 每类型行 12 vec4：
@@ -112,7 +112,14 @@ function anchorPoint(anchorsS, aIdx, u, v, domainMode) {
  * @param {{ space?: 'world'|'ui', name?: string, gbufDepth?: object }} opts
  *   space 只是登记守卫（类型 desc 的 space 必须匹配池），坐标口径由挂载场景决定。
  */
-export function createParticlePool(renderer, { space = 'world', name = 'particlePoolV2', gbufDepth = null } = {}) {
+export function createParticlePool(renderer, {
+  space = 'world', name = 'particlePoolV2', gbufDepth = null, capacity = MAX_PARTICLES,
+} = {}) {
+  // 计算管线每组处理 64 格。容量与实例数、两趟调度、存储和读回始终相等。
+  if (!Number.isInteger(capacity) || capacity < 64 || capacity > MAX_PARTICLES || capacity % 64) {
+    throw new RangeError('粒子池容量必须是 64 的正整数倍且不超过 ' + MAX_PARTICLES);
+  }
+  const POOL_N = capacity;
   if (renderer?.backend?.isWebGPUBackend !== true) {
     throw new Error(`particlePool: 粒子池依赖 WebGPU compute，renderer 后端须为 WebGPU（space=${space}）`);
   }

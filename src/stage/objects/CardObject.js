@@ -1,31 +1,25 @@
 // CardObject：场景内的一张牌。
 // 结构：Group
-//   ├─ face: PlaneGeometry(cardWidth, cardHeight)，材质 map = RichTextEngine 烘焙纹理
+//   ├─ paper.leaf 下的 face: PlaneGeometry(cardWidth, cardHeight)，材质 map = RichTextEngine 烘焙纹理
 //   │        （C0 牌面 shader 补丁常驻其上：焚毁吞蚀/禁用压暗/高亮提暖，见 fx/cardBodyFx.js）
-//   ├─ fx:   CardFxLayer（卡牌特效统一宿主：C0 补丁记录 + C1 盖纱 / C2 标记 / C3 发光）
-//   └─ (燃尽时) embers: 局部 Points 余烬粒子（前沿喷发，加色混合）
+//   └─ fx:   CardFxLayer（卡牌特效统一宿主：C0 补丁记录 + C1 盖纱 / C2 标记 / C3 发光）
+// 燃线使用舞台 UI 粒子池，余烬不属于牌面。
 // 牌面内容（名称/费用/描述文本）由注入的 bakeFace(cardData) 函数产出
 // { texture, hitRegions, width, height } —— 纹理与 hit map 永远成对替换。
 // 状态视觉（禁用/高亮）= setVisualState → fx 层 C0 uniform（shader 档，update 收敛过渡）。
 // 焚毁离场走 startBurn/updateBurn：C0 uBurn 自底向上吞蚀（噪声火线 + 辉光 + 炭化，
 // 补丁常驻只推 uniform 不重编译），由宿主逐帧驱动，燃尽回调 onBurnt
-//（BattleStage 届时瞬移落位牌库图标处并销毁）。
+//（BattleStage 届时移除并销毁）。
 
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu'; // C0 着色链挂 colorNode，牌面材质须为 Node 材质
-import { additiveLight } from '../post/passes.js';
+import { shedCinders } from '../fx/gpu/cardCinders.js';
+import { BURN_TRAVEL, BURN_LEAD, CardPaper } from '../animator/CardPaper.js';
+import { cardBackTexture } from '../art/cardBack.js';
 import { CardFxLayer } from './CardFxLayer.js';
 import { hitTestRegions } from '../richtext/layout.js';
 import { costBadgeUvs } from '../richtext/cardFace.js';
 import { GpuResourceScope } from '../gpuResources.js';
-
-// 余烬色板（加色混合，r/g/b 0~1）：火线喷出的火星从深橙到亮黄
-const EMBER_COLORS = [
-  [1.0, 0.35, 0.08],
-  [1.0, 0.60, 0.15],
-  [1.0, 0.80, 0.35],
-  [1.0, 0.95, 0.60],
-];
 
 // ---- Shift 详情态（全局通用：任何持卡界面都生效）----------------------
 // 卡对象级行为：模块级全局 shift 态 + 活卡注册表；任何 owner（手牌路由/
@@ -35,7 +29,7 @@ const _liveCards = new Set();
 let _cardShiftDown = false;
 let _shiftListenerInstalled = false;
 function _installShiftListener() {
-  if (_shiftListenerInstalled) return;
+  if (_shiftListenerInstalled || typeof window === 'undefined') return;
   _shiftListenerInstalled = true;
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Shift' && !_cardShiftDown) { _cardShiftDown = true; _broadcastCardShift(); }
@@ -69,16 +63,27 @@ export class CardObject extends THREE.Group {
     this._gpu = new GpuResourceScope('card');
     this._material = this._gpu.create(() => new MeshBasicNodeMaterial({ transparent: true }));
     this._face = this._gpu.create(() => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(cardWidth, cardHeight), this._material);
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(cardWidth, cardHeight, 6, 8), this._material);
       m.name = 'face';
       return m;
     });
-    this.add(this._face);
+    const leaf = new THREE.Group();
+    leaf.name = 'paper';
+    this.add(leaf);
 
     // 卡面特效层：C0 补丁 + C1~C3 叠加件统一在此（z 分层约定见 CardFxLayer 头注释）；
     // faceMaterial 传入后构造即挂 C0 补丁（幂等、全卡共享一 program 变体）
     this.fx = new CardFxLayer({ width: cardWidth, height: cardHeight, faceMaterial: this._material });
-    this.add(this.fx);
+    leaf.add(this._face, this.fx);
+    this.paper = new CardPaper(leaf, this._face, this.fx, () => this._gpu.create(() => {
+      // 两面共用同一张会弯曲的网格。仅在真正从牌库抽到时创建背面。
+      const back = new THREE.Mesh(this._face.geometry, new THREE.MeshBasicMaterial({
+        map: cardBackTexture(), side: THREE.BackSide, transparent: true, fog: false,
+      }));
+      back.name = 'reverse';
+      leaf.add(back);
+      return back;
+    }, 'reverse'));
 
     this._hitRegions = [];   // 烘焙布局坐标（见 setCard）
     this._layoutSize = { width: cardWidth, height: cardHeight };
@@ -134,7 +139,8 @@ export class CardObject extends THREE.Group {
   }
 
   // 纹理与 hit map 成对替换的唯一落点
-  _setBakedFace({ texture, hitRegions, width, height }) {
+  _setBakedFace({ texture, hitRegions, width, height, hasArt }) {
+    this.paper.bind(this._cardData, hasArt);
     const old = this._material.map;
     this._gpu.own(texture, 'face');
     this._material.map = texture;
@@ -210,7 +216,10 @@ export class CardObject extends THREE.Group {
   get hasLockMark() { return this.fx.hasLockMark; }
 
   /** 帧驱动卡面特效（脉冲回程/盖纱呼吸/流光轨道）。 */
-  updateFx(dt) { this.fx.update(dt); }
+  updateFx(dt) {
+    this.fx.update(dt);
+    if (this.visible && !this._burn && !this._transformCancel) this.paper.update(dt, this.position);
+  }
 
   get visualState() { return this._visualState; }
 
@@ -219,21 +228,24 @@ export class CardObject extends THREE.Group {
   // 构造即挂常驻、点燃只推 uniform 不重编译）② 前沿余烬粒子（卡内局部 Points，
   // 随前沿上升喷发）③ 火起颤动（rotation.z 微振）。
   // startBurn 后由宿主逐帧调 updateBurn(dt)；燃尽（牌面全 discard，卡不可见）时
-  // 回调 onBurnt 一次——宿主届时瞬移落位牌库图标处并销毁（玩家已看不见卡，无需飞行动画）。
+  // 回调 onBurnt 一次——宿主届时移除并销毁。
 
   /**
    * 点燃此卡。durationMs 为总燃烧时长；onBurnt 在燃尽瞬间回调一次。
    * 幂等：已燃烧中的卡重复调用无效。
    */
-  startBurn({ durationMs = 700, onBurnt = null } = {}) {
+  startBurn({ durationMs = 700, onBurnt = null, getPool = null } = {}) {
     if (this._burn) return;
     this._cancelTransform();      // 焚毁接管牌面：在途变换演出掐死（预烘焙纹理就地销）
+    this.paper.reset();
     this.fx.clearTransient(); // 焚毁接管牌面：熄灭盖纱/闪光/流光
     // C0 焚毁补丁常驻（fx/cardBodyFx.js）——点燃只推 uniform；uSeed 随机 = 每张卡咬边形状不同
     this.fx.body.uBurn.value = 0;
     this.fx.body.uSeed.value = Math.random() * 100;
-    this._ensureEmbers();
-    this._burn = { t: 0, duration: Math.max(0.001, durationMs / 1000), onBurnt, done: false, emberAcc: 0 };
+    this._burn = {
+      t: 0, duration: Math.max(0.001, durationMs / 1000), onBurnt, done: false,
+      emberAcc: 0, origin: new THREE.Vector3(), getPool,
+    };
   }
 
   get burning() { return !!this._burn && !this._burn.done; }
@@ -245,103 +257,24 @@ export class CardObject extends THREE.Group {
     b.t = Math.min(b.t + dt, b.duration);
     const p = b.t / b.duration;
     this.fx.body.uBurn.value = p; // C0 补丁吞蚀推进（火线/炭化/弃区全在 shader 内）
-    this.rotation.z = Math.sin(b.t * 28) * 0.012 * (1 - p); // 火起颤动，随燃尽平息
-    this._updateEmbers(dt, p);
+    const line = p * BURN_TRAVEL - BURN_LEAD;
+    this.paper.scorch(line, p);
+    shedCinders(b.getPool?.(), this, b, line, dt);
     if (p >= 1) {
       b.done = true;
-      this.rotation.z = 0;
       b.onBurnt?.();
     }
   }
 
-  // 余烬粒子池：卡内局部坐标，加色混合下死粒子颜色归零即不可见（同点粒子池手法）
-  _ensureEmbers() {
-    if (this._embers) return;
-    const n = 48;
-    this._embers = this._gpu.create(() => {
-      const positions = new Float32Array(n * 3);
-      const colors = new Float32Array(n * 3);
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-      const material = additiveLight(new THREE.PointsMaterial({
-        size: 1.5, vertexColors: true,
-        transparent: true, depthWrite: false, fog: false,
-      }));
-      return new THREE.Points(geometry, material);
-    }, 'embers');
-    this._embers.frustumCulled = false;
-    this._embers.position.z = 1.2;   // 牌面前方
-    this._embers.renderOrder = 5;
-    this.add(this._embers);
-    this._emberPool = [];
-    this._emberFree = Array.from({ length: n }, (_, i) => i);
-  }
-
-  _updateEmbers(dt, progress) {
-    const b = this._burn;
-    // 与着色器同式的前沿高度（v 单位 → 卡内局部 y）：前沿在牌面内才喷火星
-    const line = progress * 1.45 - 0.2;
-    if (line > 0.02 && line < 1.05) {
-      b.emberAcc += dt * 90;
-      const frontierY = (Math.min(line, 1) - 0.5) * this.cardHeight;
-      while (b.emberAcc >= 1) {
-        b.emberAcc -= 1;
-        this._spawnEmber(frontierY);
-      }
-    }
-    const pos = this._embers.geometry.attributes.position;
-    const col = this._embers.geometry.attributes.color;
-    for (let k = this._emberPool.length - 1; k >= 0; k--) {
-      const e = this._emberPool[k];
-      e.life += dt;
-      if (e.life >= e.ttl) {
-        col.setXYZ(e.i, 0, 0, 0);
-        this._emberFree.push(e.i);
-        this._emberPool.splice(k, 1);
-        continue;
-      }
-      e.vy += -22 * dt; // 火星上抛后被"重力"拉回（上抛初速 12~26）
-      e.x += e.vx * dt;
-      e.y += e.vy * dt;
-      const fade = 1 - e.life / e.ttl;
-      pos.setXYZ(e.i, e.x, e.y, 0);
-      col.setXYZ(e.i, e.r * fade, e.g * fade, e.b * fade);
-    }
-    pos.needsUpdate = true;
-    col.needsUpdate = true;
-  }
-
-  /** 焚毁/销毁前掐死在途变换演出（fx/cardTransform.js 挂的取消钩）。 */
   _cancelTransform() {
     this._transformCancel?.();
     this._transformCancel = null;
-  }
-
-  _spawnEmber(frontierY) {
-    const i = this._emberFree.pop();
-    if (i == null) return; // 池满静默丢弃
-    const c = EMBER_COLORS[(Math.random() * EMBER_COLORS.length) | 0];
-    this._emberPool.push({
-      i,
-      x: (Math.random() - 0.5) * this.cardWidth * 0.92,
-      y: frontierY + Math.random() * 2,
-      vx: (Math.random() - 0.5) * 7,
-      vy: 12 + Math.random() * 14,
-      life: 0,
-      ttl: 0.35 + Math.random() * 0.45,
-      r: c[0], g: c[1], b: c[2],
-    });
   }
 
   dispose() {
     _liveCards.delete(this);
     this._cancelTransform(); // 在途变换演出掐死（叠层/补间/预烘焙纹理一并收）
     this.fx.dispose();
-    if (this._embers) {
-      this.remove(this._embers);
-      this._embers = null;
-    }
     this.removeFromParent();
     this._gpu.dispose();
   }

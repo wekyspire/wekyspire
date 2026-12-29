@@ -4,12 +4,12 @@ import { damagePlayer, gainMoney, grantManaBonus, hasFlag, setFlag } from '../..
 registerEvent({
   id: 'lastBoat', name: '末班渡船', art: 'lastBoat', fixed: true,
   pages: run => [
-    { speaker: '旁白', text: '一条小船拴在半空。船底蹭着云，吱呀，吱呀。船上坐着一排空瓶子。' },
+    { speaker: '旁白', text: '一条小船拴在栏杆上，船底贴着云。每晃一下，舱里那排空瓶就碰得叮当响。' },
     { speaker: '摆渡人', text: hasFlag(run, 'cloudLetter')
-      ? '云背面？你把手从船帮伸下去，穿过雨，再翻个手心。记得替他捎一瓶。'
-      : '船只开到栏杆那头。按里程不够收钱，按年头你坐不起。' },
+      ? '你替守门的捎信？拿个空瓶去，他老问我云上头什么样。'
+      : '劳驾，帮我把绳子绕两圈。别看它现在老实，起了风，两个人都拉不住。' },
   ],
-  prompt: '火塘和小船都还有一个空位。',
+  prompt: '船头够得着云。岸边有人生了火。',
   choices: run => [
     { id: 'rest', label: '在岸上烤火', hint: '进入休息房' },
     { id: 'sound', label: '伏在船帮上捞云', disabled: run.player.hp <= 6,
@@ -25,6 +25,6 @@ registerEvent({
     damagePlayer(ctx, 6, { source: '捞云' });
     grantManaBonus(ctx, 2, { source: '捞云' });
     setFlag(ctx, 'cloudSample');
-    return { pages: [{ speaker: '旁白', text: '指节冻得通红。你把瓶子翻过来，一阵小雨落在瓶塞上。再翻回来，瓶底亮得晃眼。' }] };
+    return { pages: [{ speaker: '旁白', text: '你冻得险些没拧上瓶塞。把瓶子倒过来，雨点噼噼啪啪地打在软木塞上。' }] };
   },
 });

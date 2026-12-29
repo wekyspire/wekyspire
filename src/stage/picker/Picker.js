@@ -38,6 +38,7 @@ export class Picker {
     this._pickables = new Map(); // id -> { object3D, kind:'card'|'button'|'unit', space, cardObject? }
     this._hoverToken = null;     // { id, region }
     this._hoverCard = null;      // id
+    this._hoverPaper = null;     // 滚动选牌按 button 拾取，也有纸面反馈
   }
 
   addPickable(id, object3D, { kind = 'card', cardObject = null, space = 'world' } = {}) {
@@ -46,6 +47,7 @@ export class Picker {
   }
 
   removePickable(id) {
+    if (this._hoverPaper === id) this._pointPaper(null);
     this._pickables.delete(id);
     if (this._hoverCard === id) this._hoverCard = null;
     // 摘走正悬停的 token 源要补发 HIDE：hover 是指针移动驱动的轮询，对象消失而指针
@@ -76,7 +78,8 @@ export class Picker {
       if (!camera || !entries.length) continue;
       camera.updateMatrixWorld(); // 相机不在场景图内，matrixWorld 需手动刷新
       this._raycaster.setFromCamera(ndc, camera);
-      const hits = this._raycaster.intersectObjects(entries.map(([, p]) => p.object3D), true);
+      // 有实牌就只投牌面。光环、冷却遮罩和变形前沿不具有牌面 UV，不能拿去查词条。
+      const hits = this._raycaster.intersectObjects(entries.map(([, p]) => p.cardObject?.faceMesh ?? p.object3D), true);
       // 单位状态条关了深度测试，视觉上盖在立牌和护盾球前。悬浮时也按绘制顺序
       // 先找可见的状态热区，否则透明盾壳会吞掉身后的血条、守势和效果提示。
       if (space === 'world' && (!kinds || kinds.includes('token'))) {
@@ -104,7 +107,8 @@ export class Picker {
         //（战斗手牌 kind:'card' 与全屏选卡候选 kind:'button' 同一条路，不按 kind 过滤）
         if (owner.entry.cardObject && hit.uv) {
           const region = owner.entry.cardObject.hitTestUV({ u: hit.uv.x, v: hit.uv.y });
-          if (region) return { kind: 'token', id: owner.id, region };
+          if (region) return { kind: 'token', id: owner.id, region, cardUV: hit.uv };
+          return { kind: owner.entry.kind, id: owner.id, cardUV: hit.uv };
         }
         return { kind: owner.entry.kind, id: owner.id };
       }
@@ -113,9 +117,11 @@ export class Picker {
   }
 
   /** hover 轮询：按命中变化发 tooltip:* / card:hover/leave。 */
-  hover(screenX, screenY) {
-    const hit = this.pick(screenX, screenY);
+  hover(screenX, screenY, accepts = null) {
+    const picked = this.pick(screenX, screenY);
+    const hit = !accepts || accepts(picked) ? picked : { kind: 'background' };
 
+    this._pointPaper(hit.cardUV ? hit.id : null, hit.cardUV);
     if (hit.kind === 'token') {
       const same = this._hoverToken && this._hoverToken.id === hit.id && this._hoverToken.region === hit.region;
       // 卡面 token = 仍悬浮在所属卡上：维持整卡 hover 不中断（tooltip 与撑开并存）
@@ -146,6 +152,20 @@ export class Picker {
   }
 
   // 卡悬浮维护：目标卡变化时先离后入（同卡在 整卡↔卡面token 间移动不抖动）
+  _pointPaper(id, uv) {
+    if (this._hoverPaper !== id) {
+      this._pickables.get(this._hoverPaper)?.cardObject?.paper?.point(null);
+      this._hoverPaper = id;
+    }
+    if (uv) this._pickables.get(id)?.cardObject?.paper?.point(uv);
+  }
+
+  clearHover() {
+    this._pointPaper(null);
+    this._leaveToken();
+    this._leaveCard();
+  }
+
   _hoverCardOn(id) {
     if (this._hoverCard === id) return;
     this._leaveCard();

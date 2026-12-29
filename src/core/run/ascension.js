@@ -17,8 +17,8 @@ import { gainMaxMana, gainMaxHp } from './prep.js';
 export { LEINO_DIMENSIONS };
 
 export const ASCENSION_PLACEHOLDER = {
-  firstTrainings: 1,    // 首进阶门槛：第 2 层训练房即触发（快速特化）
-  trainingsPerLevel: 2, // 之后每 2 次训练 +1 级（累计 1/3/5/7/9 → 第 2/14/26/34/42 层）
+  firstTrainings: 1,    // 第一次训练即触发
+  trainingsPerLevel: 2, // 以后每 2 次训练进阶一次
   maxAscensions: 6,     // 总进阶次数封顶（含「跳过」；§5.1 数值锚点）
   manaGain: 1,          // 每次进阶魏启上限提升量
   healAmount: 10,       // 每次进阶恢复生命量（定量恢复；全恢复会碾压营地）
@@ -31,14 +31,17 @@ export const FIRST_ASCENSION_GRANT = Object.freeze({
 });
 
 // 触发判定（训练开始时调用，见 beginTraining；completeRoom 留作离房兜底）：训练次数达到
-// 下一次进阶门槛且未封顶。门槛曲线：首进阶 1 次训练（第 2 层），此后每 2 次训练 +1 级
+// 下一次进阶门槛且未封顶。门槛曲线：首进阶 1 次训练，此后每 2 次训练 +1 级
 // （累计 1/3/5/7/9…）。
-export function ascensionReady(run) {
+export function trainingsUntilAscension(run) {
   const count = run.player.ascensionCount;
-  const need = ASCENSION_PLACEHOLDER.firstTrainings
-    + count * ASCENSION_PLACEHOLDER.trainingsPerLevel;
-  return count < ASCENSION_PLACEHOLDER.maxAscensions
-    && run.player.trainingCount >= need;
+  if (count >= ASCENSION_PLACEHOLDER.maxAscensions) return null;
+  const need = ASCENSION_PLACEHOLDER.firstTrainings + count * ASCENSION_PLACEHOLDER.trainingsPerLevel;
+  return Math.max(0, need - run.player.trainingCount);
+}
+
+export function ascensionReady(run) {
+  return trainingsUntilAscension(run) === 0;
 }
 
 // 能力授予池（设计稿 FIRE_VEIN_CARDS §1.4/§2.4 + BODY §1.5/§2.5/§3.5）：

@@ -91,6 +91,15 @@ try {
         return r.group.getObjectByName('fortress:gate').position.y < r.interior.group.position.y - 8;
       });
       await h.page.selectOption('#recipe-select', 'palace');
+      await h.waitFor(() => window.__ready && window.__roomRef().recipe.palace?.towerFloor === 19);
+      await h.page.selectOption('#floor-select', '35');
+      await h.page.selectOption('#enemy-select', 'oracleYes');
+      await h.waitFor(() => window.__ready && window.__roomRef().recipe.palace?.structure === 'verdict');
+      assert.deepEqual(await h.eval(() => window.__roomRef().recipe.encounter.map(e => e.defId)), ['oracleYes', 'oracleNo']);
+      await h.page.click('#gate');
+      await h.page.click('#gate');
+      await h.waitFor(() => window.__roomRef().interior.works.state.pair === 1);
+      await h.page.selectOption('#recipe-select', 'ruins');
       await h.waitFor(() => window.__ready && !window.__roomRef().marks);
       assert.equal(await h.eval(() => window.__scene.children.length), 1, '切房后只保留一间');
     }
@@ -122,6 +131,12 @@ try {
       assert.equal(new URL(await h.eval(() => window.copied)).search, '?motion=kardas&ms=350');
       await slider.evaluate(el => { el.value = '93'; el.dispatchEvent(new Event('input')); });
       assert.equal(await h.eval(() => window.__fxGallery.enemyViews[0].motion._lanes.get('entrance').ms), 93);
+      for (const [clip, id] of [['candleWarden', 'candleWarden'], ['bolt', 'wireGuard']]) {
+        await h.page.selectOption('#motion-clip', clip);
+        await h.page.locator('#motion-marks button').first().click();
+        await h.waitFor(() => window.__fxGallery.enemyViews[0]._sockets.size >= 4);
+        assert.equal(await h.eval(() => window.__fxGallery.enemyViews[0]._defId), id);
+      }
       await h.page.selectOption('#motion-clip', 'draw');
       await h.page.click('#motion-marks button');
       assert(await h.eval(() => {
@@ -129,6 +144,20 @@ try {
         return g.playerView.motion.active && !boss.motion.active && !boss._sockets.size &&
           g.stageStub.cast.get('light:fx1').intensity === 0 && g.camera.fov === 24;
       }));
+      // 连续换到跨线扑咬和营地动作，检查拖帧后旧演员的位置与轨道一起复原。
+      const enemyHome = await h.eval(() => window.__fxGallery.enemyViews[0].position.toArray());
+      await h.page.selectOption('#motion-clip', 'pounce');
+      await h.page.locator('#motion-marks button').nth(1).click();
+      await h.waitFor(() => window.__fxGallery.enemyViews[0]._artFor === 'snowwolf');
+      assert.equal(await slider.inputValue(), '376');
+      assert.equal(await h.eval(() => window.__fxGallery.enemyViews[0].motion.track('preview').value.travel), 1);
+      assert.notDeepEqual(await h.eval(() => window.__fxGallery.enemyViews[0].position.toArray()), enemyHome);
+      for (const [clip, ms] of [['train', 242], ['rest', 410]]) {
+        await h.page.selectOption('#motion-clip', clip);
+        await h.page.click('#motion-marks button');
+        assert.equal(await h.eval(() => window.__fxGallery.playerView.motion.track('preview').ms), ms);
+        assert.deepEqual(await h.eval(() => window.__fxGallery.enemyViews[0].position.toArray()), enemyHome);
+      }
       await h.page.click('#motion-stop');
       assert.equal(await slider.inputValue(), '0');
       assert(await h.eval(() => {

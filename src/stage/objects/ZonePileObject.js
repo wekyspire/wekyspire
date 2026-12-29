@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { GpuResourceScope } from '../gpuResources.js';
 import gsap from 'gsap';
+import { cardBackTexture } from '../art/cardBack.js';
 import { UI_FONT } from '../richtext/uiFont.js';
 
 const ICON_LAYOUT = { width: 100, height: 120 }; // 10x12 世界单位 × 10px（icon 型小图标）
@@ -38,7 +39,7 @@ export class ZonePileObject extends THREE.Group {
     this._count = n;
     this._gpu.release(this._material.map);
     const { texture } = this._gpu.createWith(
-      () => bakeIcon(this.label, n, this._color),
+      () => bakeIcon(this.label, n, this._color, this.zoneKey),
       (b) => b.texture,
       'icon',
     );
@@ -70,8 +71,28 @@ export class ZonePileObject extends THREE.Group {
   }
 }
 
+function drawCover(ctx, w, h, color, deck) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(2, 2, w - 4, h - 4, 9);
+  ctx.fillStyle = '#232634';
+  ctx.fill();
+  ctx.clip();
+  if (deck) {
+    ctx.save();
+    ctx.translate(w, 0);
+    ctx.scale(-1, 1);
+    ctx.drawImage(cardBackTexture().image, 0, 0, w, h);
+    ctx.restore();
+  }
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = color;
+  ctx.stroke();
+  ctx.restore();
+}
+
 // 图标烘焙：卡背 + 区域名 + 大计数
-function bakeIcon(label, count, color) {
+function bakeIcon(label, count, color, zone) {
   const scale = 2;
   const canvas = document.createElement('canvas');
   canvas.width = ICON_LAYOUT.width * scale;
@@ -80,41 +101,18 @@ function bakeIcon(label, count, color) {
   ctx.scale(scale, scale);
   const { width: W, height: H } = ICON_LAYOUT;
 
-  // 卡背
-  ctx.beginPath();
-  const r = 10;
-  ctx.moveTo(r, 0);
-  ctx.arcTo(W, 0, W, H, r);
-  ctx.arcTo(W, H, 0, H, r);
-  ctx.arcTo(0, H, 0, 0, r);
-  ctx.arcTo(0, 0, W, 0, r);
-  ctx.closePath();
-  ctx.fillStyle = '#232634';
-  ctx.fill();
-  ctx.lineWidth = 4;
-  ctx.strokeStyle = color;
-  ctx.stroke();
-  // 斜纹
-  ctx.save();
-  ctx.clip();
-  ctx.strokeStyle = 'rgba(255,255,255,0.06)';
-  ctx.lineWidth = 4;
-  for (let i = -H; i < W + H; i += 12) {
-    ctx.beginPath();
-    ctx.moveTo(i, 0);
-    ctx.lineTo(i + H, H);
-    ctx.stroke();
-  }
-  ctx.restore();
-
+  // 与实际发到手里的牌背共用底图，下方留一块素底给牌库余量。
+  drawCover(ctx, W, H, color, zone === 'deck');
+  ctx.fillStyle = 'rgba(10,18,34,0.9)';
+  ctx.fillRect(4, 69, W - 8, 44);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#aab';
-  ctx.font = `14px ${UI_FONT}`;
-  ctx.fillText(label, W / 2, 20);
+  ctx.fillStyle = '#acc1df';
+  ctx.font = `bold 15px ${UI_FONT}`;
+  ctx.fillText(label, 24, 91, 32);
   ctx.fillStyle = '#f2f4fa';
-  ctx.font = `36px ${UI_FONT}`;
-  ctx.fillText(String(count), W / 2, H / 2 + 16);
+  ctx.font = `bold 34px ${UI_FONT}`;
+  ctx.fillText(String(count), 65, 92, 46);
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.minFilter = THREE.LinearMipmapLinearFilter;

@@ -9,7 +9,7 @@ import { getRelicDefinition } from '../../src/core/relics/registry.js';
 import { gatedPromotionTargets } from '../../src/core/run/promotion.js';
 import { PACKS, maxRewardTier } from '../../src/core/run/rewards.js';
 import { ASCENSION_PLACEHOLDER } from '../../src/core/run/ascension.js';
-import { campOptions, campLocked } from '../../src/core/run/rooms/camp.js';
+import { campOptions } from '../../src/core/run/rooms/camp.js';
 import { upgradableCards } from '../../src/core/run/rooms/training.js';
 import { slotView, SLOT } from '../../src/core/run/rooms/slotMachine.js';
 import { bankView, pendingDebuffViews } from '../../src/core/run/rooms/bank.js';
@@ -88,7 +88,7 @@ function renderBattle(S, L) {
   bs.enemies.forEach((e, i) => {
     if (e.isDead()) { L.push(`  [${i + 1}] ${e.name} ✝`); return; }
     const g = e.guard;
-    const guard = !g ? '' : g.broken ? ' 已破防' : ` 守势-${g.reduction} 再掉${g.threshold - g.lost}血破防`;
+    const guard = !g ? '' : g.broken ? ' 已破防' : ` 再掉${g.threshold - g.lost}血破防`;
     L.push(`  [${i + 1}] ${e.name} HP ${e.hp}/${e.maxHp}${e.shield ? ` 护盾${e.shield}` : ''}${guard}${effectsText(e) ? ` 效果:${effectsText(e)}` : ''} 意图: ${intentText(e)}`);
   });
   for (const al of bs.allies) {
@@ -227,14 +227,10 @@ function renderRoomShop(S, L) {
 }
 
 // 营地部分与训练部分各自一段；合并房（campTraining）两段都渲染
-// 训练必做且先于篝火；可选段 = 四选一抓卡（抓了欠一次升级）
+// 训练和篝火顺序自由；可选段 = 四选一抓卡（抓了欠一次升级）
 function renderRoomCampTraining(S, L, room) {
   const run = S.run;
   const renderCamp = () => {
-    if (campLocked(run)) {
-      L.push('营地：锁定（先把训练收尾——act train 开局 / act up 清尾款）');
-      return;
-    }
     const optCn = { recoverRemi: '找回瑞米(remi)', rest: '休整(rest)' };
     L.push(`营地。可用: ${campOptions(run).map(o => optCn[o] ?? o).join(' / ')}`
       + `（act rest | act remi）`);
@@ -242,7 +238,7 @@ function renderRoomCampTraining(S, L, room) {
   const renderTraining = () => {
     const deckIdx = (rt) => `[${run.player.deck.indexOf(rt) + 1}]`;
     if (!run.roomData?.trained) {
-      L.push(`训练场（必做·先训练后篝火；累计训练 ${run.player.trainingCount} 次）`);
+      L.push(`训练场（必做；累计训练 ${run.player.trainingCount} 次）`);
       L.push('→ act train 开始训练（修行次数达标会当场引动进阶事件：dim → ability）');
       return;
     }
@@ -283,7 +279,7 @@ function renderRoomCampTraining(S, L, room) {
     L.push(run.roomData?.pendingUpgrade
       ? '（抓卡尾款未清：先 act upmode c|b 选模式，再 act up <构筑#> <卡名>）'
       : !run.roomData?.trained
-        ? '（训练必做：act train 开局后才能用营地/离开）'
+        ? '（训练必做：act train 开局后才能离开）'
         : '（营地与训练各自可做一次，收尾后 next 离开）');
   }
 }

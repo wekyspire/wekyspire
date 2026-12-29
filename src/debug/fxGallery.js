@@ -189,6 +189,7 @@ function setEnemySlot(i, defId) {
   const v = enemyViews[i];
   v.clearMotion();
   v._defId = defId;
+  v._fxLayer.body.palace = ['guard', 'robe', 'rogue', 'moth', 'engine'].includes(v.bodyType);
   v._bossPhase = 0;   // 换敌清阶段标记（卡达斯 P2 点播会置位）
   v.visible = true;
   v._dead = false;
@@ -333,7 +334,7 @@ const bossActRow = (label, kinds, fx) => ({
       player: { uniqueID: 'p' },
     };
     await enemyActScript({
-      ctx,
+      ctx, palace: !!focusView()._fxLayer.body.palace,
       args: { unit: focusView().uniqueID, kinds, hits: 1, fx },
       cast, particles, shake, camera: stageStub._spellDeps().camera, sceneDef,
       unitById: (x) => enemyViews.find((v) => v.uniqueID === x) ?? null,
@@ -405,7 +406,7 @@ const kardasActRow = (label, kinds, hits, { p2 = false } = {}) => ({
       player: { uniqueID: 'p' },
     };
     await enemyActScript({
-      ctx,
+      ctx, palace: !!focusView()._fxLayer.body.palace,
       args: { unit: v.uniqueID, kinds, hits, fx: null },
       cast, particles, shake, camera: stageStub._spellDeps().camera, sceneDef,
       unitById: (x) => enemyViews.find((e) => e.uniqueID === x) ?? null,
@@ -525,7 +526,7 @@ function rebuildBeats() {
         };
         return runWith(async (ctx) => {
           await enemyActScript({
-            ctx,
+            ctx, palace: !!focusView()._fxLayer.body.palace,
             args: { unit: focusView().uniqueID, kinds: b.kinds, hits: b.hits, fx: b.fx,
               targets: b.targets.map(i => enemyViews[(focusIdx + i) % ENEMY_SLOTS]?.uniqueID).filter(Boolean) },
             cast, particles, shake, sceneDef, renderCamera: camera,

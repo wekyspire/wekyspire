@@ -117,22 +117,22 @@ export async function volley(a, kind, color, { arc = 0, scale = 1, ms = 330, tar
   const { ctx, unit, deps, args, releaseBeat } = a;
   if (!target) return 'generic';
   const n = THREE.MathUtils.clamp(args.hits || 1, 1, 8);
-  const from = chest(unit, kind === 'bell' ? 0.68 : 0.58);
   const to = chest(target, 0.51);
   const heavy = a.kinds.includes('heavy');
   const energy = kind === 'fire' || kind === 'mist';
   const delay = kind === 'slug' ? 66 : 136;
   const size = scale * (heavy ? 1.34 : 1) * (n > 1 ? 0.83 : 1);
   playEdgeSurge(unit, color, { durMs: 378 });
-  await ctx.wait(heavy ? 146 : 76);
+  if (!a.prepared) await ctx.wait(heavy ? 146 : 76);
+  const from = a.origin?.(kind) ?? chest(unit, kind === 'bell' ? 0.68 : 0.58);
   pulse(a, from, color, heavy ? 900 : 440);
   await Promise.all(Array.from({ length: n }, async (_, i) => {
     if (i) await ctx.wait(delay * i);
     const spread = i - (n - 1) / 2;
     const end = to.clone();
     end.y += spread * 0.84;
-    const start = from.clone();
-    start.y += spread * 0.96;
+    const start = a.origin?.(kind, i) ?? from.clone();
+    if (!a.origin) start.y += spread * 0.96;
     if (energy) {
       await arcProjectile(ctx, deps, {
         from: start, to: end, color: rgb(color), size: size * 2.8, ms, arcH: arc + spread * 2,
@@ -151,16 +151,17 @@ export async function thunder(a, color, { sky = false } = {}) {
   const { ctx, unit, deps } = a;
   const n = THREE.MathUtils.clamp(a.args.hits || 1, 1, 5);
   const target = chest(a.player);
-  const from = chest(unit, 0.78);
+  const from = a.origin?.('bolt') ?? chest(unit, 0.78);
   playEdgeSurge(unit, color, { durMs: 540 });
   pulse(a, from, color, 780);
-  await ctx.wait(148);
+  if (!a.prepared) await ctx.wait(148);
   deps.notify?.('thunder');
   await Promise.all(Array.from({ length: n }, async (_, i) => {
     if (i) await ctx.wait(i * 128);
     const spread = (i - (n - 1) / 2) * 4.4;
-    const start = sky ? new THREE.Vector3(target.x + spread + 5, target.y + 49, target.z - 7) : from.clone();
-    if (!sky) start.x += spread;
+    const start = sky ? new THREE.Vector3(target.x + spread + 5, target.y + 49, target.z - 7)
+      : a.origin?.('bolt', i) ?? from.clone();
+    if (!sky && !a.origin) start.x += spread;
     const bolt = zapArc(ctx, deps, { from: start, to: target, color: rgb(color),
       width: sky ? 13 : 8, lifeMs: 312, reachMs: 147 });
     await Promise.all([bolt.promise, (async () => {
@@ -177,7 +178,7 @@ export async function thunder(a, color, { sky = false } = {}) {
 export async function mend(a, kind, color) {
   const { ctx, unit, deps } = a;
   const targets = a.targets?.length ? a.targets : [unit];
-  const from = chest(unit, 0.62);
+  const from = a.origin?.(kind) ?? chest(unit, 0.62);
   playEdgeSurge(unit, color, { durMs: 420 });
   await Promise.all(targets.map(async target => {
     const to = chest(target);

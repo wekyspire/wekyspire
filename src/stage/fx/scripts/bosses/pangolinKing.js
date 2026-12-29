@@ -1167,13 +1167,7 @@ export function registerPangolinKingScripts(register) {
       (obj._pkChargeHeat ?? 0) * 0.9
       + (shattered ? 0.55 + mom / 18 : mom / 16),
     );
-    // 板甲纵横比取立牌真实宽高：默认 0.66 是竖构图口径，横构图会把菱形鳞阵拉成
-    // 一排横金条（穿山甲立绘 ≈2.2）
-    const params = obj.body?.geometry?.parameters;
-    const aspect = (params?.width && params?.height) ? params.width / params.height : undefined;
-    if (armorOn || heat > 0.02) {
-      obj._fxLayer?.overlay('bossPlates', 2, (l) => makePlateArmor(l, aspect ? { aspect } : {}));
-    }
+    if (armorOn || heat > 0.02) obj._fxLayer?.overlay('bossPlates', 2, makePlateArmor);
     obj._fxLayer?.setLevel('bossPlates', armorOn || heat > 0.02 ? 1 : 0);
     obj._fxLayer?.get('bossPlates')?.setHeat?.(heat);
   });

@@ -361,7 +361,7 @@ export function createSlotMachineRig({ object, parts, seed = 'slot' }) {
   // ---- 金币迸出（粉碎演出收尾）----
   const COIN_N = 16;
   let coinMesh = null;
-  const coinState = { t: 0, life: 1.15, pos: [], vel: [] };
+  const coinState = { paying: false, t: 0, life: 1.15, pos: [], vel: [] };
   function ensureCoinMesh() {
     if (coinMesh) return coinMesh;
     coinMesh = new THREE.InstancedMesh(
@@ -380,6 +380,8 @@ export function createSlotMachineRig({ object, parts, seed = 'slot' }) {
     const cx = crusher?.mawX ?? 0;
     const cy = (crusher?.mawY ?? 2) + 0.25;
     const cz = (crusher?.mawZ ?? 1.3) + 0.15;
+    mesh.count = COIN_N;
+    coinState.paying = false;
     coinState.pos = [];
     coinState.vel = [];
     for (let i = 0; i < COIN_N; i++) {
@@ -595,7 +597,7 @@ export function createSlotMachineRig({ object, parts, seed = 'slot' }) {
   }
 
   // ---- 拉杆 ----
-  function pull({ tier = 'minor', symbols = null, onDone = null } = {}) {
+  function pull({ tier = 'minor', symbols = null, onDone = null, paid = 0 } = {}) {
     if (st.spin) {
       // 转轮中不能再拉（编排器另有 findPending 防双扣）——这杆并进在转的那圈：
       // 落定回调串到当前 spin 的收尾拍（编排器侧等的就是「rig 落定」这一拍，
@@ -605,6 +607,14 @@ export function createSlotMachineRig({ object, parts, seed = 'slot' }) {
         st.spin.onDone = prev ? () => { prev(); onDone(); } : onDone;
       }
       return true;
+    }
+    // 只在真正扣款后投币。复用粉碎返金的实例池，免费拉杆和恶魔轮都不投币。
+    if (paid > 0 && lever) {
+      const mesh = ensureCoinMesh();
+      mesh.count = Math.min(5, paid);
+      coinState.t = 0;
+      coinState.paying = true;
+      mesh.visible = true;
     }
     st.pulling = true;
     st.leverRelease = 0;
@@ -800,7 +810,21 @@ export function createSlotMachineRig({ object, parts, seed = 'slot' }) {
         if (jaw) jaw.scale.y = 1;
       }
     }
-    if (coinMesh?.visible) {
+    if (coinMesh?.visible && coinState.paying) {
+      coinState.t += dt;
+      for (let i = 0; i < coinMesh.count; i++) {
+        const t = THREE.MathUtils.clamp((coinState.t - i * 0.063) / 0.44, 0, 1);
+        const k = Math.min(1, t * 6, (1 - t) * 6);
+        const arc = Math.sin(t * Math.PI);
+        TMP_M4.makeRotationY(2.4 * Math.PI * t);
+        TMP_M4.scale(TMP_V3.set(1.35 * k, 1.35 * k, 0.32 * k));
+        TMP_M4.setPosition(lever.position.x + (1 - t) * 1.5,
+          lever.position.y + 1.4 * arc - (1 - t) * 1.3, 0.25 + 2.6 * (1 - t));
+        coinMesh.setMatrixAt(i, TMP_M4);
+      }
+      coinMesh.instanceMatrix.needsUpdate = true;
+      if (coinState.t > 0.44 + (coinMesh.count - 1) * 0.063) coinMesh.visible = false;
+    } else if (coinMesh?.visible) {
       coinState.t += dt;
       const m4 = TMP_M4; const sc = TMP_V3;
       for (let i = 0; i < COIN_N; i++) {

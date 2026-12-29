@@ -86,13 +86,44 @@ const tick = poseClip('灼痛', [
   [92, { stretch: 0.012, nod: 0.038 }], [170],
 ]);
 
-export const HIT_POSES = { knight, gel, shell, root, flight, beast, companion, stagger, brace, dodge, tick };
+// 卫兵左膝接住盾压，轻装者向后错开脚步。袖摆和蝶翼在重心收回后才落下。
+const guard = poseClip('宫卫·受压', [
+  [0], [43, { crouch: 0.09, arm: -0.068, twist: 0.25, nod: 0.115, bend: 0.12 }, 'out'],
+  [112, { step: 0.072, crouch: 0.055, arm: 0.043, nod: 0.09, bend: 0.15, twist: 0.12 }],
+  [205, { step: 0.028, bend: -0.084, arm: 0.057, crouch: 0.038, nod: -0.12 }],
+  [333],
+]);
+const robe = poseClip('司职·掩袖', [
+  [0], [46, { step: 0.05, bend: 0.155, arm: -0.045, nod: -0.17, twist: 0.22, flare: -0.57 }, 'out'],
+  [117, { step: 0.083, bend: 0.185, arm: 0.06, nod: 0.145, twist: 0.09, flare: 0.64 }],
+  [221, { crouch: 0.073, bend: -0.09, nod: -0.12, arm: 0.04, flare: 0.73 }],
+  [317, { bend: -0.032, flare: -0.31 }], [398],
+]);
+const rogue = poseClip('便衣·错步', [
+  [0], [48, { step: 0.093, twist: -0.33, bend: 0.104, nod: 0.13, lift: 0.059 }, 'out'],
+  [88, { step: 0.172, pitch: -0.18, yaw: -0.32, bend: 0.19, twist: -0.34 }],
+  [182, { step: 0.127, crouch: 0.12, nod: -0.185, bend: -0.12 }], [301],
+]);
+const moth = poseClip('妖蝶·失速', [
+  [0], [49, { lift: 0.115, step: 0.091, flare: 0.93, roll: 0.16 }, 'out'],
+  [121, { lift: 0.04, step: 0.132, flare: -0.37, pitch: 0.16, roll: -0.11 }],
+  [197, { crouch: 0.095, flare: 0.74, roll: -0.14 }, 'in'],
+  [256, { lift: 0.045, flare: -0.19, roll: 0.08 }, 'out'], [365],
+]);
+const engine = poseClip('炉车·顿轴', [
+  [0], [55, { crouch: 0.073, step: 0.06, roll: 0.072, pitch: -0.08 }, 'out'],
+  [104, { step: 0.076, lift: 0.024, roll: 0.038 }], [161, { crouch: 0.063, roll: -0.038 }, 'in'],
+  [209, { crouch: 0.018, roll: 0.015 }], [268],
+]);
+
+export const HIT_POSES = { knight, gel, shell, root, flight, beast, companion, stagger, brace, dodge, tick,
+  guard, robe, rogue, moth, engine };
 
 export function impactPose(unit, hit, dir, forceMajor = false) {
   const { dealt = 0, heavy, killed, guardBreak, dodged, shieldAbsorbed = 0, defenseBlocked = 0 } = hit;
   const kind = unit.bodyType;
-  const anchored = kind === 'root';
-  const weight = /^(mefm1|pangolinKing|corruptSource|kardas)$/.test(unit._defId) ? 0.58 : 1;
+  const anchored = kind === 'root' || kind === 'engine' || kind === 'moth';
+  const weight = /^(mefm1|pangolinKing|corruptSource|kardas|knightCommander|bishopMarchand|candleWarden)$/.test(unit._defId) ? 0.58 : 1;
   let clip = HIT_POSES[kind] || beast;
   let power = weight * (0.8 + Math.min(0.38, dealt * 0.025));
   let beatMs = kind === 'companion' ? companion.duration : 200;

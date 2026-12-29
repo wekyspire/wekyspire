@@ -15,6 +15,7 @@
 // 舞台只摆面板位置；数值经 setStatus/setPlayerHp/setPlayerShield/setRemi 注入，
 // 帧过渡统一走 update(dt)。
 
+import { statusTexture } from '../art/statusArt.js';
 import * as THREE from 'three';
 import { RingGaugeObject } from './RingGaugeObject.js';
 import { ShieldBadgeObject } from './ShieldBadgeObject.js';
@@ -261,13 +262,17 @@ export class PlayerStatusObject extends THREE.Group {
     this.manaCrystal.position.set(L.ROW_X, L.ROW_MANA_Y, 1);
     this.apCoin.position.set(L.ROW_X + L.COIN_R - 0.2, L.ROW_AP_Y, 1);
     this.add(this.manaCrystal, this.apCoin);
-    this._unitArtUnsub = unitArt.addOnLoad(() => {
+    const attachImages = () => {
+      this.setAvatar(unitArt.getFile('knight_avatar.png'), { crop: 'full', mirror: true });
+      this.setRemiAvatar(unitArt.getFile('remi_avatar.png'));
       this.manaCrystal.setCrystalImages({
         full: unitArt.getFile('mana_crystal_full.png'),
         empty: unitArt.getFile('mana_crystal_empty.png'),
       });
       this.apCoin.setFace(unitArt.getFile('ap_coin.png'));
-    });
+    };
+    this._unitArtUnsub = unitArt.addOnLoad(attachImages);
+    attachImages();
 
     // 整面板套状态层法则（见 statusifyPanel 注释）
     statusifyPanel(this);
@@ -354,13 +359,12 @@ export class PlayerStatusObject extends THREE.Group {
 
   _applyPortrait(material, image, { crop = 'top', mirror = false } = {}) {
     if (!image?.width) return;
-    const texture = crop === 'full' ? cropCenterSquare(image) : cropTopSquare(image);
-    if (mirror) {
-      // 取样窗口原地左右翻转：u=0 映射窗口右缘、u=1 映射左缘（窗口仍 ∈[0,1]，无需 wrap）
-      texture.wrapS = THREE.RepeatWrapping;
-      texture.repeat.x *= -1;
-      texture.offset.x += Math.abs(texture.repeat.x);
-    }
+    const side = Math.min(image.width, (crop === 'full' ? 1 : 0.62) * image.height);
+    const w = side / image.width, h = side / image.height;
+    const texture = statusTexture(image, mirror ? 'portrait-' + crop + '-mirror' : 'portrait-' + crop, {
+      x: (1 - w) / 2, y: crop === 'full' ? (1 - h) / 2 : 0, w, h, mirror,
+    });
+    if (material.map === texture) return;
     replaceGpuResource(material, 'map', texture);
     material.color.set(0xffffff); // 占位色换真图
     material.needsUpdate = true;
@@ -389,41 +393,6 @@ export class PlayerStatusObject extends THREE.Group {
     releaseGpuResource(this._remiHpTextMaterial.map);
     releaseGpuResource(this._remiHpTextMaterial);
   }
-}
-
-// 头像裁切（crop='top'）：头顶部 ≈ 全图高 62% 的方形区域（水平居中、顶对齐，竖版立绘用）
-function cropTopSquare(image) {
-  const texture = new THREE.Texture(image);
-  texture.needsUpdate = true;
-  texture.colorSpace = THREE.SRGBColorSpace;
-  const w = image.width;
-  const h = image.height;
-  let fracY = 0.62;
-  let fracX = fracY * (h / w); // 方形裁切：repeat.x * w_px == repeat.y * h_px
-  if (fracX > 1) { fracY /= fracX; fracX = 1; } // 图太宽时退化为整宽
-  texture.repeat.set(fracX, fracY);
-  texture.offset.set((1 - fracX) / 2, 1 - fracY); // flipY 下 offset.y 顶对齐
-  return texture;
-}
-
-// 头像裁切（crop='full'）：最大居中方（短边满铺、长边居中裁）——近方形肖像
-// （如骑士徽章头像）整图构图入圆，不放大不裁掉主体
-function cropCenterSquare(image) {
-  const texture = new THREE.Texture(image);
-  texture.needsUpdate = true;
-  texture.colorSpace = THREE.SRGBColorSpace;
-  const w = image.width;
-  const h = image.height;
-  if (h <= w) { // 扁图/方图：整高，水平居中
-    const fracX = h / w;
-    texture.repeat.set(fracX, 1);
-    texture.offset.set((1 - fracX) / 2, 0);
-  } else { // 竖图：整宽，垂直居中
-    const fracY = w / h;
-    texture.repeat.set(1, fracY);
-    texture.offset.set(0, (1 - fracY) / 2);
-  }
-  return texture;
 }
 
 // 红心烘焙：双圆弧+下尖三角的经典心形（血量数字左侧）；美术资源到位后可换贴图

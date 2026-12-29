@@ -44,7 +44,7 @@ function drawCardIcon(ctx, { iconType, name, x, y, size }) {
   defaultDrawIcon(ctx, { iconType, name, x, y, size });
 }
 
-const CARD_FACE_SIZE = Object.freeze({ width: 200, height: 270 });
+export const CARD_FACE_SIZE = Object.freeze({ width: 200, height: 270 });
 
 // 等阶 style：边框宽度 + 是否内描边（B 及以上）
 const TIER_FRAME = Object.freeze({
@@ -59,7 +59,7 @@ const TIER_FRAME = Object.freeze({
 const BODY_FONT = { fontSize: 17, lineHeight: 23, iconSize: 18, iconGap: 2, color: '#f4f6fb' };
 const BODY_MAX_WIDTH = CARD_FACE_SIZE.width - 24;
 const BODY_TOP_PLAIN = 56;          // 无卡图时正文区顶
-const ART_RECT = { x: 12, y: 46, w: 176, h: 88 };
+export const ART_RECT = Object.freeze({ x: 12, y: 46, w: 176, h: 88 });
 const BODY_TOP_WITH_ART = ART_RECT.y + ART_RECT.h + 8; // 142
 
 // 特殊词条点缀色：固有白 / 消耗亮橙 / 迷你淡紫 / 短暂淡蓝。
@@ -176,7 +176,7 @@ export function bakeCardFace(card, { scale = 2, art = null, decor = null, manaCr
   texture.magFilter = THREE.LinearFilter;
   texture.generateMipmaps = true;
   // canvas 一并返回：shell 侧同源卡面预览（DOM img）走同一渲染管线出图
-  return { texture, hitRegions, width: CARD_FACE_SIZE.width, height: CARD_FACE_SIZE.height, canvas };
+  return { texture, hitRegions, width: CARD_FACE_SIZE.width, height: CARD_FACE_SIZE.height, canvas, hasArt: !!art };
 }
 
 function roundedRect(ctx, x, y, w, h, r) {

@@ -1,158 +1,176 @@
-// roomUnits：休息房**单位导演**——房间里的活物（骑士 / 瑞米 / 未来店主）都归这里管。
-//
-// 职责：
-//   · 进房生成：骑士常驻（固定位，纯立牌无血条）；瑞米 `!drivenOff` 时在场；
-//   · 瑞米游荡：跳跳移动逛房间，随机 POI → 到点驻足 → 换姿势东看西看（好奇/坐/打盹…）；
-//   · **通用单位指令** `command({unit, op, ...})`——后端（core 事件经 presenter →
-//     runController → RoomStage.roomUnitCommand）与 cutscene 步骤共用同一条通道。
-//     指令全为可序列化纯数据描述符（直播/回放未来可直接重放指令流）：
-//       moveTo {x, z}      跳到目标点（期间游荡自动挂起；Promise 可等到达）
-//       pose {name}        换形态立牌（素材缺位回落 idle）
-//       face {dir}         面左/面右
-//       wander {on}        开关游荡（脚本演出前关、演完开）
-//     未知 unit/op 静默忽略（描述符前向兼容，与 dispatchPanelIntent 同纪律）。
-//
-// 游荡是**舞台本地的环境演出**（无玩法语义，不进指令流）；事件驱动的正式演出
-// 走指令通道。两者不抢：脚本指令一到，游荡挂起，直到显式 wander:{on:true}。
-
-import * as THREE from 'three';
+// 同一批演员接受剧本指令和房间即兴动作。入镜走位用机器锚点，不依赖卡牌/战斗状态。
+// 故事是否带瑞米由 Shell 决定。脚本控制期间，镜头与闲逛均不能覆盖走位。
+import { playerStandeeFile } from '../art/playerSwordArt.js';
+import { createRng } from '../scenes/kit/scatter.js';
 import { FLOOR_Y } from '../scenes/rooms/walls.js';
+import { WRAP_RADIUS } from '../scenes/props/trainingDummy.js';
 import { RoomUnitObject } from '../objects/RoomUnitObject.js';
 
-// 瑞米姿势表：idle/back 用既有立牌，其余等用户手绘图集。
-// 手绘落盘命名 = src/assets/stage/remi_pose_<姿势>.webp（透明底），
-// 缺图自动回落 idle——画几张生效几张，不用改代码。
-// facing = 素材固有的成脸朝向（+1 面右 / -1 面左，缺省 +1）：front 面左、back 面右——
-// 标错了移动时就是「屁股朝前走」。
-const REMI_POSES = {
+const REMI_ART = {
   idle: { file: 'unit_remi_front.webp', facing: -1 },
-  back: { file: 'unit_remi.webp', facing: +1 },
-  sit: 'remi_pose_sit.webp',
-  curious: 'remi_pose_curious.webp',
-  sleepy: 'remi_pose_sleepy.webp',
-  alert: 'remi_pose_alert.webp',
-  hop: 'remi_pose_hop.webp',
-  lookback: 'remi_pose_lookback.webp',
-  happy: 'remi_pose_happy.webp',
+  back: { file: 'unit_remi.webp', facing: 1 },
 };
-// 游荡驻足时的随机姿势池（东看西看的「这看看、那看看」）
-const REMI_WANDER_POSES = ['idle', 'curious', 'sit', 'lookback', 'sleepy', 'happy'];
 
-// 骑士在房间的站位（观察位：房间中前偏左，不挡机器与取景主轴）
-const KNIGHT_POS = { x: -14, z: 14 };
-// 瑞米游荡域（世界坐标矩形，围绕房心；进点前避开机器）
-const REMI_AREA = { x0: -26, x1: 26, z0: 2, z1: 24 };
-const AVOID_PAD = 7; // 机器避让半径（立牌 + 裕量）
-
-export function createRoomUnits({ scene, unitArt = null, remi = false } = {}) {
-  const units = new Map();
+export function createRoomUnits({ scene, unitArt, remi = false, sword = false, room, sounds, seed = 0 } = {}) {
+  const units = new Map(), directed = new Set();
+  const rng = createRng(seed + ':actors');
+  const fire = room?.interactives?.get('camp');
+  const post = room?.interactives?.get('training');
+  const home = fire
+    ? { x: post ? (fire.x + post.x) * 0.5 : fire.x + 9.6, z: fire.z + (post ? 12.6 : 6.4) }
+    : { x: -8, z: -6 };
+  function step(n, position) {
+    const left = n % 2 === 1;
+    sounds?.play(left ? 'boot' : 'heel', { pan: position.x / 52, rate: left ? 0.89 : 0.96 });
+  }
+  function spawn(name, art, standeeHeight, x, z) {
+    const actor = new RoomUnitObject({
+      name, unitArt, art, standeeHeight, onStep: name === 'knight' ? step : null,
+    });
+    actor.position.set(x, FLOOR_Y, z);
+    scene.add(actor);
+    units.set(name, actor);
+    return actor;
+  }
+  const knightHeight = 13;
+  const knight = spawn('knight', { idle: playerStandeeFile(sword ? 'sword1' : null) }, knightHeight, home.x, home.z);
+  const foxSeat = near => fire ? { x: fire.x - (near ? 7.4 : 8.9), z: fire.z + (near ? 2.5 : 4.6) } : { x: 5, z: -10 };
+  const seat = foxSeat(false);
+  let fox = remi ? spawn('remi', REMI_ART, 7, seat.x, seat.z) : null;
+  knight.face(fire ? -1 : 1);
+  if (fire && fox) fox.setPose('sit', { hold: true });
+  let focus = null, glance = null, idleIn = 2.9 + rng() * 1.8;
   let disposed = false;
-  // 游荡状态（瑞米专用；未来别的单位要游荡同款接法）
-  const wander = new Map(); // unitName -> { on, timer, phase }
-
-  function spawn(name, art, standeeHeight, pos, { wanderOn = false } = {}) {
-    const u = new RoomUnitObject({ name, unitArt, art, standeeHeight });
-    u.position.set(pos.x, FLOOR_Y, pos.z);
-    scene.add(u);
-    units.set(name, u);
-    if (wanderOn) wander.set(name, { on: true, timer: 0.6 + Math.random() * 0.8, phase: 'pause' });
-    return u;
+  const free = actor => actor && !directed.has(actor.unitName);
+  // 营地找回瑞米与休整共用同行快照。进房时就在场的瑞米不重演，退镜和剧本可以接走她。
+  function rejoin() {
+    if (fox || disposed || !fire) return;
+    const near = focus === 'camp';
+    const { x, z } = foxSeat(near);
+    fox = spawn('remi', REMI_ART, 7, near ? fire.x - 27 : x, z);
+    if (!near) { fox.setPose('sit', { hold: true }); return; }
+    fox.setPose('alert');
+    fox.moveTo(x, z, { duration: 0.66, hopHeight: 0.66, face: 1 }).then(arrived => {
+      if (arrived && !disposed && focus === 'camp' && free(fox)) fox.setPose('happy');
+    });
   }
 
-  // —— 进房生成 ——
-  spawn('knight', { idle: 'unit_player_front.webp' }, 13, KNIGHT_POS);
-  if (remi) spawn('remi', REMI_POSES, 7, { x: -4, z: 18 }, { wanderOn: true });
-
-  // 游荡 POI：矩形内随机点，避开机器/别的单位
-  function pickPoi(self) {
-    for (let i = 0; i < 12; i++) {
-      const x = REMI_AREA.x0 + Math.random() * (REMI_AREA.x1 - REMI_AREA.x0);
-      const z = REMI_AREA.z0 + Math.random() * (REMI_AREA.z1 - REMI_AREA.z0);
-      let ok = true;
-      for (const [n, u] of units) {
-        if (n === self) continue;
-        if (Math.hypot(u.position.x - x, u.position.z - z) < AVOID_PAD) { ok = false; break; }
-      }
-      if (ok) return { x, z };
+  function look(name) {
+    const target = room?.interactives?.get(name);
+    if (free(knight) && target && !knight.moving) {
+      knight.face(target.x - knight.position.x);
+      knight.setPose('listen');
     }
-    return null; // 找不到就这轮不挪窝
-  }
-
-  function tickWander(name, dt) {
-    const w = wander.get(name);
-    const u = units.get(name);
-    if (!w || !w.on || !u || u.moving) return;
-    w.timer -= dt;
-    if (w.timer > 0) return;
-    if (w.phase === 'pause') {
-      // 驻足结束：出发去下一个 POI
-      const poi = pickPoi(name);
-      if (poi) {
-        w.phase = 'stroll';
-        u.setPose(REMI_WANDER_POSES[(Math.random() * REMI_WANDER_POSES.length) | 0]);
-        u.moveTo(poi.x, poi.z).then(() => {
-          if (disposed || !wander.get(name)) return;
-          wander.get(name).phase = 'pause';
-          wander.get(name).timer = 1.6 + Math.random() * 3.4;   // 到点驻足：这看看那看看
-          u.setPose(REMI_WANDER_POSES[(Math.random() * REMI_WANDER_POSES.length) | 0]);
-        });
-      } else {
-        w.timer = 1.2 + Math.random();
-      }
+    if (free(fox) && target && !fox.moving) {
+      fox.face(target.x - fox.position.x);
+      fox.setPose('curious');
     }
   }
 
-  /** 通用单位指令（描述符；返回 Promise——moveTo 等到达，其余立即兑现）。 */
-  function command({ unit, op, ...args } = {}) {
-    const u = units.get(unit);
-    if (!u || disposed) return Promise.resolve();
-    const w = wander.get(unit);
-    const isMove = op === 'moveTo';
-    if ((isMove || op === 'pose' || op === 'face') && w) w.on = false; // 脚本接管：游荡挂起
-    switch (op) {
-      case 'moveTo': {
-        return u.moveTo(args.x ?? u.position.x, args.z ?? u.position.z, args)
-          .then(() => isMove && args.pose ? u.setPose(args.pose) : null);
-      }
-      case 'pose':
-        u.setPose(args.name);
-        return Promise.resolve();
-      case 'face':
-        u.face(args.dir >= 0 ? 1 : -1);
-        return Promise.resolve();
-      case 'wander':
-        if (w) {
-          w.on = !!args.on;
-          if (w.on) { w.phase = 'pause'; w.timer = 0.4; }
-        }
-        return Promise.resolve();
-      default:
-        return Promise.resolve(); // 未知 op 静默忽略（前向兼容）
+  function frame(name) {
+    if (focus === name) return;
+    focus = name;
+    glance = null;
+    if (!fire) { look(name); return; }
+    const atFire = name === 'camp', atPost = name === 'training';
+    if (free(knight)) {
+      // 直拳伸到身高约 0.64 处，脚留在木桩稍后方，拳锋落在迎面那层缠布上。
+      const x = atFire ? fire.x + 8.9 : atPost ? post.x - post.scale * WRAP_RADIUS - knightHeight * 0.64 : home.x;
+      const z = atFire ? fire.z + 2.4 : atPost ? post.z - 1.07 : home.z;
+      const face = atFire ? -1 : atPost || room.campfire.spent ? 1 : -1;
+      knight.moveTo(x, z, { duration: 0.46, face });
+      knight.setPose(atFire ? 'warm' : atPost ? 'ready' : 'idle', { hold: !!name, blendMs: 240 });
+    }
+    if (free(fox)) {
+      const { x, z } = foxSeat(atFire);
+      fox.moveTo(x, z, { duration: 0.39, face: 1 });
+      fox.setPose(atPost ? 'alert' : atFire ? 'curious' : 'sit', { hold: !name });
+    }
+    idleIn = 3.5;
+  }
+
+  function rest(onCue) {
+    if (free(knight)) knight.setPose('rest', { blendMs: 120, onCue });
+    else onCue?.('exhale');
+    if (free(fox) && !fox.moving) fox.setPose('sleepy');
+    idleIn = 3.2;
+  }
+
+  function train(onImpact) {
+    idleIn = 3.1;
+    if (!free(knight)) { onImpact(); return; }
+    return knight.setPose('strike', {
+      blendMs: 64, onCue: name => {
+        if (name !== 'impact') return;
+        onImpact();
+        if (free(fox)) fox.setPose('alert');
+      },
+    }).whenDone();
+  }
+
+  // 受令的角色离开自动调度。moveTo 和此前一样保证在打断、销毁时也唤醒等待者。
+  async function command({ unit, op, ...args } = {}) {
+    const actor = units.get(unit);
+    if (!actor || disposed) return;
+    if (op === 'wander') {
+      if (args.on) { directed.delete(unit); idleIn = 0.5; }
+      else directed.add(unit);
+      return;
+    }
+    if (!['moveTo', 'pose', 'face'].includes(op)) return;
+    directed.add(unit);
+    if (op === 'moveTo') {
+      const arrived = await actor.moveTo(args.x ?? actor.position.x, args.z ?? actor.position.z, args);
+      if (arrived && args.pose && !disposed) actor.setPose(args.pose, { hold: true });
+    } else if (op === 'pose') {
+      const track = actor.setPose(args.name, { hold: true });
+      if (args.wait) await track.whenDone();
+    }
+    else actor.face(args.dir);
+  }
+
+  function idle() {
+    idleIn = 3.5 + rng() * 3;
+    if (glance) return;
+    if (!focus && free(knight) && !knight.moving) {
+      if (fox) knight.face(fox.position.x - knight.position.x);
+      knight.setPose('listen');
+    }
+    if (!free(fox) || fox.moving) return;
+    if (fire) {
+      if (focus && focus !== 'camp') return;
+      fox.face(1);
+      const nap = rng() < (room.campfire.spent ? 0.15 : 0.55);
+      fox.setPose(nap ? 'sleepy' : 'lookback', { hold: nap });
+    } else if (!focus) {
+      const x = -18 + rng() * 36, z = -15 + rng() * 12;
+      if (Math.hypot(knight.position.x - x, knight.position.z - z) < 7) return;
+      fox.moveTo(x, z).then(arrived => {
+        if (arrived && !disposed && free(fox) && !focus) fox.setPose(rng() < 0.5 ? 'curious' : 'lookback');
+      });
     }
   }
 
   return {
-    command,
-    get busy() { // 有单位在脚本移动中（cutscene 可据此等待）
-      for (const u of units.values()) if (u.moving) return true;
-      return false;
-    },
-    tick(dt, camera) {
-      for (const [n, u] of units) {
-        u.tick(dt, camera);
-        tickWander(n, dt);
+    command, frame, rest, train, rejoin,
+    get busy() { for (const actor of units.values()) if (actor.moving) return true; return false; },
+    tick(dt, camera, key, hover) {
+      if (!focus && glance !== hover) {
+        glance = hover;
+        if (hover) look(hover);
       }
+      idleIn -= dt;
+      if (idleIn <= 0) idle();
+      for (const actor of units.values()) actor.tick(dt, camera, key);
     },
-    /** 素材晚到补挂（宿主在 unitArt.addOnLoad 里调）。 */
-    refreshArt() { for (const u of units.values()) u.refreshArt(); },
+    refreshArt() { for (const actor of units.values()) actor.refreshArt(); },
+    cancel() {
+      for (const actor of units.values()) { actor.motion.clear(); actor.stop(); }
+    },
     dispose() {
       disposed = true;
-      for (const u of units.values()) {
-        scene.remove(u);
-        u.dispose();
-      }
+      for (const actor of units.values()) actor.dispose();
       units.clear();
-      wander.clear();
     },
   };
 }

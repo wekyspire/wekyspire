@@ -14,6 +14,7 @@ import { syncBossStateFx } from '../../fx/bossStateFx.js';
 import { warmSpellFx, warmEnemyProjectiles } from '../../fx/spells/index.js';
 import { warmDrainOrbs } from '../../fx/gpu/resourceDrainFx.js';
 import { attachOrbs } from '../../fx/orbs.js';
+import { coldBreath } from '../../fx/coldBreath.js';
 import { attachUnitParts } from '../../fx/unitParts.js';
 import { getEnemyDefinition } from '../../../core/enemies/registry.js';
 import { unitHeightFactor, STANDEE_BASE_HEIGHT } from '../../art/unitArt.js';
@@ -72,6 +73,7 @@ export const syncBeats = {
     else this._closePick();
     this._syncUnits(proj);
     this._battleSigns?.sync(proj.enemies);
+    this._scene3D?.interior?.works?.sync(proj.enemies);
     this._syncCardZones(proj);
     this._syncCardContents(proj);
     this._syncButtons(proj);
@@ -100,17 +102,19 @@ export const syncBeats = {
       let obj = this._units.get(unitProj.uniqueID);
       if (!obj) {
         obj = new UnitObject({
-          uniqueID: unitProj.uniqueID, side,
+          uniqueID: unitProj.uniqueID, defId: unitProj.defId, side,
           gbufDepth: this.renderView.depthTest,
-          moonRim: !!this._scene3D?.recipe?.fortress,
+          moonRim: !!(this._scene3D?.recipe?.fortress || this._scene3D?.recipe?.palace),
+          palace: !!this._scene3D?.recipe?.palace,
           standeeHeight: STANDEE_BASE_HEIGHT * unitHeightFactor(unitProj.defId, side),
           bakeLabel: this._bakeUnitLabel,
           textureAnisotropy: Math.min(8, this._smMaxAnisotropy()),
         });
-        obj._defId = unitProj.defId;
         // L0 本体补丁由 UnitFxLayer 在 UnitObject 构造时挂好
         this._units.set(unitProj.uniqueID, obj);
         this.scene.add(obj);
+        const hall = this._scene3D?.recipe?.fortress;
+        if (hall) obj.rest = coldBreath(obj, hall.wind);
         this.animator.register(unitProj.uniqueID, obj);
         this.picker.addPickable(unitProj.uniqueID, obj, { kind: 'unit' });
         this._applyUnitArtTo(obj);
@@ -238,11 +242,13 @@ export const syncBeats = {
   //     显形），此门不碰——离场飞行需要途中可见。
   _cardZoneDoor(id, from, to) {
     if (this._disposed) return;
+    this._views.get(id)?.paper.reset(); // 牌区交接一起卸下指尖、折角和亮面，焚毁也只保留一个驱动。
     if (from === 'held') this._heldByDisplay.delete(id); // 离 held 摘展示位跟踪旗（回手/离场）
     if (to === 'hand') {
-      if (from === 'deck') this._entering.add(id);
+      if (from === 'deck') this._entering.set(id, from);
       return;
     }
+    this._entering.delete(id);
     this.springs.release(id);
     this.picker.removePickable(id);
   },
@@ -286,23 +292,15 @@ export const syncBeats = {
       view.visible = true;
       this.picker.addPickable(id, view, { kind: 'card', cardObject: view, space: 'ui' });
       const sig = JSON.stringify([card.defId, card.name, card.power, card.text, card.textAlt, card.isActivated, card.cost, card.keywords]);
-      if (entry.faceSig !== sig) {
+      // 转化只由 TransformCardInstruction 的展示节拍演一次。回手时同步的是新牌面，
+      // 上次在手里的牌名不能用来推断“这帧发生进阶”，否则还会抢掉入手飞行。
+      if (entry.faceSig !== sig || view.cardData?.defId !== card.defId) {
         entry.faceSig = sig;
-        // defId 变化 = 转化/进阶（如斩→裂石斩）：走变换演出（手牌内的转化路径，
-        // 展示位/持有位的转化另走 ANIM_CARD_TRANSFORMED 节拍）——叠层双脸过渡
-        // 接管换脸（落幕一刻才 applyBakedFace，见 fx/cardTransform.js），不经 setCard
-        const defChanged = entry.prevDefId != null && entry.prevDefId !== card.defId;
-        if (defChanged) {
-          this._transformFx(id, card);
-        } else {
-          view.setCard(card);
-          // 威力提升 → 金色流扫脉冲（non-blocking，不进动画队列）
-          if (entry.prevPower != null && (card.power ?? 0) > entry.prevPower) {
-            this._pulseCard(id, 0xffd34c, { mode: 2, intensity: 1.15 });
-          }
+        view.setCard(card);
+        if (entry.prevPower != null && (card.power ?? 0) > entry.prevPower) {
+          this._pulseCard(id, 0xffd34c, { mode: 2, intensity: 1.15 });
         }
       }
-      entry.prevDefId = card.defId;
       entry.prevPower = card.power ?? 0;
       // 咏唱激活态 → 边缘流光（双态开关：手牌中的 isActivated 卡，幂等）
       view.setActiveGlow(zone === 'hand' && !!card.isActivated);

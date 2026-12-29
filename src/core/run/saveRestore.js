@@ -48,7 +48,7 @@ export function restoreRunFromSave(run, save) {
   // 旧档无 baseStats：以当前值为基准兜底；随后 refreshRunModifiers 会把遗物修正重算回去
   p.baseStats = sp.baseStats ? { ...sp.baseStats } : {
     maxHp: p.maxHp, maxMana: p.maxMana, maxActionPoints: p.maxActionPoints,
-    attack: p.attack, defense: p.defense, maxHandSize: p.maxHandSize,
+    attack: p.attack, defense: p.normalDefense, maxHandSize: p.maxHandSize,
   };
   Object.assign(run.remi, save.remi);
   run.pendingCardRemoval = 0;   // 删卡机会不随档留存（读档复活一个没有入口的机会只会变成幽灵计数）

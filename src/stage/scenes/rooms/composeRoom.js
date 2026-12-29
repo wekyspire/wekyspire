@@ -20,13 +20,19 @@ import {
   buildLeftWall, buildBackWall,
 } from './walls.js';
 import { buildFloor } from './floor.js';
+import { frostFloor } from './frost.js';
 import { generateTerrain, buildTerrain } from './terrain.js';
+import { lightCampfire } from '../interactive/campfire.js';
 import { createLighting } from './lighting.js';
 import { planFortress, dressFortress, chooseFortressBay } from './fortressPlan.js';
 import { dressBay } from './fortressBay.js';
 import { buildFortressStructure } from './fortressStructure.js';
 import { buildFortressTraces } from './fortressTraces.js';
+import { planPalace, dressPalace } from './palacePlan.js';
+import { buildPalaceStructure } from './palaceStructure.js';
+import { buildPalaceTraces } from './palaceTraces.js';
 import { createChapterInterior } from './chapterInterior.js';
+import { dressShelter, buildShelter, shelterMarks } from './winterShelter.js';
 import { getRecipe, mergeRecipeOverride } from './presets.js';
 import { createPropPhysics } from '../../fx/phys/propPhysics.js';
 import { createCombustion } from '../../fx/phys/combustion.js';
@@ -46,10 +52,11 @@ function measure(obj) {
  * @param override 开场阵容、楼层、旅途种子及首领的专属房间配方
  */
 export function composeRoom(recipeId, seed, override = null) {
-  const baseRecipe = mergeRecipeOverride(getRecipe(recipeId), override);
+  const baseRecipe = dressShelter(mergeRecipeOverride(getRecipe(recipeId), override), seed);
   const hall = planFortress(baseRecipe, seed);
-  const keepout = buildKeepout(hall);
-  const recipe = dressFortress(baseRecipe, hall, keepout);
+  const palace = planPalace(baseRecipe, seed);
+  const keepout = buildKeepout(hall ?? palace);
+  const recipe = palace ? dressPalace(baseRecipe, palace, keepout) : dressFortress(baseRecipe, hall, keepout);
   const layout = recipe.layout;
   setTheme(recipe.theme);
   const ground = layout ? { hard: [...keepout.hard, ...layout.reserve] } : keepout;
@@ -68,6 +75,7 @@ export function composeRoom(recipeId, seed, override = null) {
   // **不进静态合批**（合批后无法逐帧驱动子件），单独一根 root 并登记进 `interactives`
   const liveRoot = new THREE.Group();
   liveRoot.name = 'room:live';
+  let campfire = null;
   const interactives = new Map();   // name -> { object, def, placement, kind }
   const notifiables = [];           // 被动响应件（behaviors 声明）：{ name, object, interactions }
   // behaviors[] → interactions 表组装（同名事件后者覆盖前者）；同名碰撞加序号后缀
@@ -132,10 +140,11 @@ export function composeRoom(recipeId, seed, override = null) {
   const door = layout?.shell.door ?? { x: 30, w: 13, h: 22 };
   const back = buildBackWall(wallRng, { door, slits: recipe.wall.slits, brickChance: recipe.wall.brickChance, skinCfg: recipe.wallSkin, wallTh });
   staticRoot.add(back.group);
-  const structure = layout && buildFortressStructure(hall, layout);
+  const structure = palace ? buildPalaceStructure(palace, layout) : hall && buildFortressStructure(hall, layout);
   if (structure) {
     staticRoot.add(structure.root);
     if (structure.gate) liveRoot.add(structure.gate);
+    if (structure.moving) liveRoot.add(structure.moving);
   }
   const bay = hall && chooseFortressBay(hall, back);
   if (bay) {
@@ -149,8 +158,10 @@ export function composeRoom(recipeId, seed, override = null) {
     }))] : terra.pitRects,
     area: { x0: FLOOR_X0 + 8, z0: FLOOR_Z0 + 6, x1: RX1 - 10, z1: RZ1 - 14 },
   }), 0, FLOOR_Y, 0));
-  const paving = layout && createRng(hall.seed + ':paving');
-  staticRoot.add(K.put(buildTerrain(terra.grid, paving), 0, FLOOR_Y, 0)); // 体素柱地形（台/坑/缝/坡，与道具同批）
+  const paving = (layout || recipe.shelter) && createRng((hall ?? palace ?? recipe.shelter).seed + ':paving');
+  if (recipe.shelter) staticRoot.add(buildShelter(recipe.shelter));
+  const frost = hall ? frostFloor(hall) : null;
+  staticRoot.add(K.put(buildTerrain(terra.grid, paving, frost?.tile), 0, FLOOR_Y, 0)); // 体素柱地形（台/坑/缝/坡，与道具同批）
 
   // ---- 摆放工具：占用红线 ----
   const claim = (x, z, fx, fz, margin = 1.2) => {
@@ -165,6 +176,9 @@ export function composeRoom(recipeId, seed, override = null) {
 
   // 墙脚的武器撑、残梁和旗帜垂落处不再叠放货堆。
   if (bay) claim(bay.center, BACK_WALL_Z + 4, bay.half, 4);
+  // 先留出机器近景和两处走位。随机摆件、散印不得再盖上来。
+  if (recipe.anchors?.camp) claim(-1, -43, 33, 19, 0);
+  if (recipe.shelter) claim(0, -62, 43, 16, 0);
   const scatterScale = recipe.scatter.scale ?? 1; // 落地件放大系数（体量撑场面，相机不动）
 
   const fireAnchorOf = (p) => {
@@ -256,7 +270,10 @@ export function composeRoom(recipeId, seed, override = null) {
     }
     for (const g of recipe.guaranteed || []) {
       const def = getProp(g.id);
-      const obj = def.build({ rng: createRng(`${seed}:${recipeId}:g:${g.id}`) });
+      const rng = createRng(`${seed}:${recipeId}:g:${g.id}`);
+      const isHearth = g.kind === 'camp' && g.id === 'brazierFire';
+      const obj = def.build(isHearth ? { rng, banked: true, lit: false } : { rng });
+      if (isHearth) campfire = lightCampfire(obj);
       const gsc = g.scale ?? 1;
       const live = !!g.live;
       // 带交互行为的道具（def.behaviors——受击震颤等 notify 响应件）不进静态合批，
@@ -282,12 +299,21 @@ export function composeRoom(recipeId, seed, override = null) {
       }
       if (notifiable) pushNotifiable(g.name ?? g.id, obj, def.behaviors);
       const anchor = fireAnchorOf(placements[placements.length - 1]);
-      if (anchor) fireAnchors.push(anchor);
+      if (anchor) fireAnchors.push(isHearth ? { ...anchor, color: 0xff9657, campfire } : anchor);
       lampAnchors.push(...lampAnchorOf(placements[placements.length - 1]));
     }
   }
 
-  if (layout) {
+  if (palace) {
+    // 高台和轮班桌已随廊柱合批。陈列页仍能查看包围盒，地表撒布也要避让。
+    for (const p of [layout.deck, ...layout.station]) {
+      const id = p === layout.deck ? palace.structure : p.id;
+      placements.push({ id, station: id, place: 'floor', x: p.x, y: FLOOR_Y, z: p.z, ry: p.ry,
+        fx: p.hx, fz: p.hz, height: p.height, midY: FLOOR_Y + p.height / 2, tags: [] });
+    }
+    occupied.push(...layout.reserve);
+    placeFixtures();
+  } else if (hall) {
     let budget = 3;
     const furnish = (station, pieces) => {
       for (const [i, p] of pieces.entries()) {
@@ -527,9 +553,13 @@ export function composeRoom(recipeId, seed, override = null) {
   if (recipe.dim !== undefined) lighting.mood.dim = recipe.dim;
   if (recipe.fireGain !== undefined) lighting.mood.fireGain = recipe.fireGain;
   group.add(lighting.group);
-  const marks = layout && buildFortressTraces(hall, layout, terra.heightAt);
+  const marks = palace ? buildPalaceTraces(palace, layout, terra.heightAt)
+    : hall && buildFortressTraces(hall, layout, terra.heightAt);
   if (marks) group.add(marks.mesh);
-  const interior = recipe.towerFloor ? createChapterInterior({ recipe, lighting, seed, marks, gate: structure?.gate }) : null;
+  if (recipe.shelter) group.add(shelterMarks(recipe, placements));
+  const interior = recipe.towerFloor ? createChapterInterior({
+    recipe, lighting, seed, marks, frost, gate: structure?.gate, parts: structure?.parts,
+  }) : null;
   if (interior) {
     group.add(interior.group);
     pushNotifiable('chapterInterior', interior.group, [interior]);
@@ -576,9 +606,10 @@ export function composeRoom(recipeId, seed, override = null) {
 
   // ---- 场景契约：update / sampleStandeeTint（色彩参数走布光预设）----
   const scratch = new THREE.Color();
-  function update(dt, particles = null, camPos = null) {
+  function update(dt, particles = null, camPos = null, sound = null) {
+    campfire?.update(dt);
     lighting.update(dt, particles, camPos);
-    interior?.update(dt, particles);
+    interior?.update(dt, particles, sound);
     if (camPos) skydome.updateSkydome(camPos);
     if (moonDust) moonDust.update(dt, lighting.moonlight);
     // 场景交互世界步进（物理刚体 + 燃烧状态机/材质 uniform）
@@ -618,6 +649,7 @@ export function composeRoom(recipeId, seed, override = null) {
   function dispose() {
     if (disposed) return;
     disposed = true;
+    campfire?.extinguish(true);
     interior?.dispose();
     propPhys.dispose();
     combust.dispose();
@@ -631,6 +663,7 @@ export function composeRoom(recipeId, seed, override = null) {
 
   return {
     group,
+    campfire,
     dispose,
     materialForFamily: family => localMaterials.get(M[family]),
     propPhys,       // 物理世界（dispose 用）

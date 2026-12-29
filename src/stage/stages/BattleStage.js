@@ -21,7 +21,7 @@
 // 布局（世界坐标，z=0 平面屏幕高≈100，y 向上，相机抬眼高斜视，16:9 世界宽≈177.8）：
 //   手牌 y=-40 居中扇形（压低给战场让位；咏唱卡激活态住手牌扇形，边缘流光表达）；
 //   单位脚底锚定场景水平地板（scene.battleLine y=FLOOR_Y，slotTransform 换算）；
-//   按钮纵列（主/弃牌）x=74 y=-20/-28；牌库图标 (80,-55)；出牌线 y=-20；
+//   按钮纵列（主/弃牌）x=74 y=-20/-28；牌库图标 (80,-51)；出牌线 y=-20；
 //   背景 = 房型配方层 PCG 3D 场景（scenes/rooms，契约见 composeRoom）。
 
 import * as THREE from 'three';
@@ -63,6 +63,7 @@ import { sharedCardArtCache } from '../art/cardArtCache.js';
 import { sharedUnitArtCache, playerSwordVariant, PLAYER_SWORD_TIERS } from '../art/unitArt.js';
 import { getScene } from '../scenes/index.js';
 import { runScript } from '../fx/script.js';
+import { castStroke } from '../fx/castStroke.js';
 import { createBattleSigns } from '../fx/battleSigns.js';
 import { createChantSceneFx } from '../fx/chantSceneFx.js';
 import { Cast } from '../fx/cast.js';
@@ -102,13 +103,14 @@ export class BattleStage {
    *     口径见 scenes/index.js 的 getScene
    *   displayModel: run 级显示状态（runController 传入；单场调试页与观战页省略）
    */
-  constructor({ bridge, stageManager, scene, sceneSeed, displayModel = null, roomOverride = null }) {
+  constructor({ bridge, stageManager, scene, sceneSeed, displayModel = null, roomOverride = null, sounds = null }) {
     // ====== 装配：渲染与场景（双 scene / PCG 场景 / 雾 / 体积月光 composer / 素材缓存与烘焙） ======
     this.bridge = bridge;
     this.name = 'battle';
     this.scene = new THREE.Scene();   // 3D 世界 pass：场景/单位/粒子（与地板正确深度交互）
     this.uiScene = new THREE.Scene(); // UI pass：卡牌/按钮/图标/资源点（清深度后渲染，不被地板 z-test 裁掉）
     this._bus = bridge.frontendBus;
+    this._sounds = sounds;
     // roomOverride：Boss 把房间改成自己的主题房（敌人 def roomOverride，经 runController 收集传入）
     this._sceneDef = getScene(scene, sceneSeed, roomOverride);
     // 素材缓存 = 应用级共享单例（跨场/跨舞台复用已解码图，预取也进同一份）
@@ -157,6 +159,7 @@ export class BattleStage {
     }
     this._tintScratch = new THREE.Color();
     this._viewDirection = new THREE.Vector3();
+    this._footSample = new THREE.Vector3();
 
     // ====== 装配：布局与动画底座（LayoutEngine / StageAnimator / HandSprings / Picker） ======
     this.layout = new LayoutEngine();
@@ -200,14 +203,13 @@ export class BattleStage {
     this._snapshot = null;     // 显示状态快照：只在 ANIM_STATE_SYNC 节拍推进（两套状态设计——
                                // 后端状态即时变，显示状态随队列节拍变，时序由 sync 指令位置表达）
     this._snapshotSeq = 0;     // 已应用快照的显示时刻序号（bridge 投影 seq）：显示状态只进不退
-    this._displayCard = null;          // 正在做发动展示的卡 { id }（全局唯一卡牌：展示用本体，无替身）
     // 发动展示分流进 held 的主语卡集合（_skillDisplay 挂旗/zone 离 held 摘旗）——
     // 只有它们吃展示位锚点的弹簧目标；宾语经快照对账进 held 的不跟踪（它有自己的
     // 宾语展示位 y=4，被锚点拽走就是转化演出的回归）
     this._heldByDisplay = new Set();
     this._burning = new Set();         // 焚烧中的卡视图（onTick 驱动 updateBurn 至燃尽；已出注册表）
     this._disposed = false;            // 幽灵守卫：dispose 后本舞台不再处理任何总线事件
-    this._entering = new Set();        // 入场飞行中的卡（sync 建档，_layoutAndTrack 起飞后清除）
+    this._entering = new Map();        // 入场飞行中的卡（sync 建档，_layoutAndTrack 起飞后清除）
     this._hoveredCardId = null;
     this._overCardId = null;    // 指针当前压着的卡（整卡或卡面 token 皆算；Shift 详情触发面）
     this._altObj = null;        // 当前处于 Shift 详情态的卡视图（至多一张）
@@ -231,7 +233,8 @@ export class BattleStage {
     });
     this.scene.add(this.particles2World.points);
     this._burnLink = createBurnLink(this.particles2World);
-    this.particles2Ui = stageManager.createParticlePool({ space: 'ui', name: 'particles2Ui' });
+    // 法力、行动力各 384 粒，焚牌 128 粒。UI 不需要每帧调度一整个战场的容量。
+    this.particles2Ui = stageManager.createParticlePool({ space: 'ui', name: 'particles2Ui', capacity: 1024 });
     this.renderView.particles.push(this.particles2World, this.particles2Ui);
     this.uiScene.add(this.particles2Ui.points);
     // this.particles = 组合门面（fx/gpu/burstFx.js）：一次性爆发 spawn 落 GPU 池 burst
@@ -263,6 +266,7 @@ export class BattleStage {
     // （_syncUnits 里对账），观战端经同一份 state sync 自动一致
     this._unitAuras = new Map();
     this._battleSigns = createBattleSigns(this.scene, this._units);
+    this._castStroke = castStroke(this.uiScene, this._sm);
     // 命名寻址注册表（fx/cast.js）：剧本/相机经名字拿句柄。战斗内登记
     // unit:<uniqueID> 与 role:player。
     this._cast = new Cast();
@@ -331,7 +335,7 @@ export class BattleStage {
     this._unsubTick = stageManager.onTick((dt) => {
       if (this._arrivalQueued && !this.bridge.sequencer.pendingCount) this._startArrival();
       this.springs.update(dt); // 手牌/咏唱静息姿态软收敛（先于演出，本帧姿态到位）
-      this._scene3D?.update(dt, this.particles, this._sm.camera.position);
+      this._scene3D?.update(dt, this.particles, this._sm.camera.position, this._sounds?.play);
       this.particles.update(dt);
       this._drainFx?.update(dt); // 汇聚锚点跟随卡牌（飞展示位期间粒子始终钉徽章）
       this._updateBurning(dt);
@@ -347,12 +351,19 @@ export class BattleStage {
       this._battleSigns.update(dt);
       this._panel?.update(dt);       // 模态面板卡阵的 fx（奖励三选一 hover 高亮收敛）
       const fwd = this._sm.camera.getWorldDirection(this._viewDirection).negate();
+      let incoming = 0;
       for (const unit of this._units.values()) {
-        unit.update(dt);
-        unit.faceCamera(fwd); // 立牌形 billboard：斜视下立牌 yaw 朝向相机
-        // 立牌光照交互：火把光衰+闪烁+纵深压暗的假采样染色（闪红窗口内不覆盖）
-        if (this._scene3D) unit.applyLightTint(this._scene3D.sampleStandeeTint(unit.position, this._tintScratch));
+        if (unit.side === 'enemy') incoming = Math.max(incoming, unit.motion.track('approach')?.value.travel ?? 0);
       }
+      for (const unit of this._units.values()) {
+        unit.faceCamera(fwd);
+        unit.update(dt, incoming);
+        if (this._scene3D) {
+          const at = unit.motion.track('approach') ? unit.footPoint(this._footSample) : unit.position;
+          unit.applyLightTint(this._scene3D.sampleStandeeTint(at, this._tintScratch));
+        }
+      }
+      this._castStroke.update(dt);
       this._followBubbles();      // 泡泡跟随锚点（单位浮动/受击位移时也跟得上）
       this._bubbles.update(dt);   // 角色自语/对话泡泡（自带冒出→停留→放缩消失时序）
       this._statusBar.update(dt); // 两排资源点 + 双血环的帧过渡
@@ -430,6 +441,8 @@ export class BattleStage {
     // 特写也走这里——reward 阶段活动舞台是战斗舞台（见 runController 的 panelStage 路由）。
     // ⚠ 必须在 `_bakeFace` 就位之后建（卡面烘焙按值传，漏传它 = 候选卡面隐身）。
     this._pickerKit = createStagePickerKit({
+      sound: sounds?.play,
+      particleContext: () => ({ pool: this.particles2Ui }),
       uiScene: this.uiScene,
       getPicker: () => this.picker,
       bakeFace: this._bakeFace,
@@ -471,7 +484,6 @@ export class BattleStage {
       uiScene: this.uiScene,
       runScript: (body) => this._fxRunScript(body),
     });
-    this._applyAvatar(); // 立绘缓存可能已就绪（预取/上一场预热；未就绪则订阅回调 _applyUnitArt 补挂）
 
     // ====== 装配：总线订阅与键盘（frontendBus 全量节拍 / 素材回调 / Shift 监听，dispose 统一摘除） ======
     // mitt 的 on() 不返回退订函数——必须自持 handler 引用走 off()。
@@ -511,6 +523,7 @@ export class BattleStage {
     if (!entry) { this._removePanel(); return; }
     if (!this._panel || this._panel.kind !== snap.kind) {
       this._removePanel();
+      this.picker.clearHover();
       this._panel = new PanelObject({
         form: entry.form,
         onIntent: (a, info) => this._onPanelAction(a, info),
@@ -593,16 +606,6 @@ export class BattleStage {
 
   _applyUnitArt() {
     for (const obj of this._units.values()) this._applyUnitArtTo(obj);
-    this._applyAvatar();
-  }
-
-  // 状态栏头像补挂：骑士用专用徽章头像（knight_avatar.png，概念图圆形肖像）；
-  // 瑞米用专用圆像（remi_avatar.png，素材已预翻转）。缓存未命中等 onLoad 统一补
-  _applyAvatar() {
-    const knight = this._unitArt.getFile('knight_avatar.png');
-    if (knight) this._statusBar.setAvatar(knight, { crop: 'full', mirror: true }); // 近方肖像整图入圆，朝向对齐概念图
-    const remi = this._unitArt.getFile('remi_avatar.png');
-    if (remi) this._statusBar.setRemiAvatar(remi);
   }
 
   /** 状态栏对外入口（run 编排器同步金币/瑞米；AP/魏启走 reconcile） */
@@ -840,16 +843,16 @@ export class BattleStage {
       const zone = this.model.getZone(id);
       // 入场飞行（牌库 → 手牌）：弧线飞入 + 淡入 + 倾转落座；起手多张按手牌序级联
       // （delayMs 递增）。飞行中是租约（弹簧让位），落定/被顶杀后弹簧收养滑入扇形。
-      // `_entering` 只由 zone 单门在 deck→hand 时写入，同一 _applySnapshot 内此处
-      // 消费（锚点已算好）；zone 判据是门的不变式——非 hand 的卡不发入场弧
+      // 入场记录携带来源，只有牌库抽到的牌需要翻面。展示位已见正面，原样收回。
       if (this._entering.has(id) && onStage.has(id) && zone === 'hand') {
+        const reveal = this._entering.get(id) === 'deck';
         this._entering.delete(id);
         const anchor = this.layout.getAnchor(id);
         if (anchor) {
           // 守卫（onStage.has）已保证 id ∈ orderedHand（onStage 由它构建且不再变更）。
           const idx = orderedHand.indexOf(id);
           this._cardFlight(id, anchor, {
-            fade: 'in',
+            fade: 'in', reveal,
             tilt: (idx % 2 === 0 ? 1 : -1) * 0.12,
             durationMs: 420,
             ease: 'power2.out',
@@ -906,7 +909,8 @@ export class BattleStage {
 
   /** 揭幕且开局造牌落定后亮相。既不压住输入，也不在观战中途重连时重新播放。 */
   onRevealed() {
-    if (this._disposed || this._revealed || this._scene3D?.recipe.fortress?.kind !== 'keep') return;
+    const recipe = this._scene3D?.recipe;
+    if (this._disposed || this._revealed || !(recipe?.fortress?.kind === 'keep' || recipe?.palace?.apron)) return;
     this._revealed = true;
     this._arrivalQueued = [...this._units.values()].find(hasArrival);
   }
@@ -947,17 +951,6 @@ export class BattleStage {
     // 分发已表驱动（battleBeats.js 的 ANIM_BEATS）：加新演出去表里登记 + 宿主实现
     // _xxxBeat 方法，不在此插 if 分支；未登记类型走通用脉冲兜底。
     return dispatchAnimBeat(this, type, payload, finish);
-  }
-
-  // 队列中是否已有该卡的离场节拍（弃/焚/迁移）——读队列编排计划，不读后端状态
-  _hasDepartureBeatQueued(id) {
-    return !!this.bridge.sequencer.findPending(ins => {
-      const { event, payload } = ins.meta ?? {};
-      if (event !== EventNames.ANIM_CARD_DISCARDED && event !== EventNames.ANIM_CARD_BURNT
-        && event !== EventNames.ANIM_CARD_MOVED) return false;
-      const pid = payload?.card?.uniqueID ?? payload?.skill?.uniqueID ?? payload?.uniqueID;
-      return pid === id;
-    });
   }
 
   // 单位世界坐标（含偏移）→ UI 世界坐标：伤害/治疗读数文本走 uiScene 前景层
@@ -1009,9 +1002,11 @@ export class BattleStage {
   // （onKill 会误收；节拍收尾不杀）。
   fxServices() {
     return {
+      sound: this._sounds?.play,
       cast: this._cast,
       sceneDef: this._sceneDef,      // 场景定义（敌排槽位表等；召唤位预测用）
       roomMaterial: this._scene3D?.materialForFamily,
+      palace: !!this._scene3D?.recipe?.palace,
       particles: this.particles,
       shake: this.shake,
       vignette: this._vignette,
@@ -1091,7 +1086,7 @@ export class BattleStage {
   }
 
   // 牌库图标脉冲（库中卡冷却节拍的落点）。⚠ 反馈必须在 UI 空间：粒子层挂在世界场景，
-  // 往 UI 坐标（80,-55）打粒子肉眼不可见（「斩弃回牌库无特效」即此因）。
+  // 往 UI 坐标（80,-51）打粒子肉眼不可见（「斩弃回牌库无特效」即此因）。
   // 故反馈 = 图标染色闪光（ZonePileObject.pulse）+ 缩放弹跳（动画器注册名 pile:deck）。
   _pulseDeckPile(color) {
     const pile = this._piles?.deck;
@@ -1298,6 +1293,8 @@ export class BattleStage {
   }
 
   dispose() {
+    this._sounds?.dispose();
+    this.picker.clearHover();
     this._removePanel();
     this._pickerKit.dispose();   // 全屏选卡界面（_removePanel 只 close，真正释放在这里）
     this._disposed = true; // 幽灵守卫先行（退订前到达的排队事件也不再处理）
@@ -1313,6 +1310,7 @@ export class BattleStage {
     this._notifyHub.dispose();     // 道具在途行为补间收尾（先于 cast 清空）
     this._chantSceneFx.dispose();  // 咏唱场景演出收尾（mood/uTint 还原，发射器/环绕件收）
     this._battleSigns.dispose();
+    this._castStroke.dispose();
     this._cast.clear(); // 命名寻址随舞台销毁（下一场 beginBattle 重建）
     this._closeViewer();
     // 拆台前的演出收殓：先静默杀掉 animator 直链补间（死亡/离场链的完成回调不得在

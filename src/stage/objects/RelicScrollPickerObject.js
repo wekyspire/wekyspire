@@ -14,7 +14,8 @@ import * as THREE from 'three';
 import { TextBlockObject } from './TextBlockObject.js';
 import { ScrollPickerObject } from './ScrollPickerObject.js';
 import { sharedRelicArtCache } from '../art/relicArt.js';
-import { releaseGpuResource } from '../gpuResources.js';
+import { createArtTexture } from '../art/propArt.js';
+import { GpuResourceScope } from '../gpuResources.js';
 
 /** 稀有度色（遗物 UI 的唯一来源）：C 灰蓝 / B 青 / A 紫 / S 金。 */
 export const RARITY_COLORS = Object.freeze({
@@ -34,13 +35,14 @@ class RelicTile extends THREE.Group {
   constructor({ bakeText, relic }) {
     super();
     this._relic = relic;
+    this._gpu = new GpuResourceScope('relicTile');
     const col = rarityColor(relic.rarity);
     // 隐形点击盒：拾取面必须 visible（Picker 会滤掉 invisible 对象），用 opacity 0 代替
     const clickBox = new THREE.Mesh(
       new THREE.PlaneGeometry(TILE.w, TILE.h),
       new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
     );
-    this.add(clickBox);
+    this.add(this._gpu.adopt(clickBox));
     // 立绘（key = 遗物显示名）：素材未就绪先留空，贴图晚到再补（订阅见下）
     const artY = TILE.h / 2 - ART.top - ART.size / 2;
     this._art = new THREE.Mesh(
@@ -49,7 +51,7 @@ class RelicTile extends THREE.Group {
     );
     this._art.position.set(0, artY, 0.04);
     this._art.visible = false;
-    this.add(this._art);
+    this.add(this._gpu.adopt(this._art));
     // 左上角稀有度徽标 + 名字 + 描述：三者同一左缘
     const badge = new TextBlockObject({ bakeText, fontPx: 22, tint: col });
     badge.setText(`[${relic.rarity ?? 'C'}]`);
@@ -76,9 +78,10 @@ class RelicTile extends THREE.Group {
   /** 有图就贴上（返回是否已贴成）。无素材的遗物永远返回 false → 退化为纯文字卡。 */
   _applyArt() {
     if (this._art.material.map) return true;
-    const tex = sharedRelicArtCache.getTexture(this._relic.name ?? this._relic.id);
+    const image = sharedRelicArtCache.get(this._relic.name ?? this._relic.id);
+    const tex = createArtTexture(image, 512);
     if (!tex) return false;
-    this._art.material.map = tex;
+    this._art.material.map = this._gpu.own(tex);
     this._art.material.needsUpdate = true;
     this._art.visible = true;
     return true;
@@ -95,13 +98,10 @@ class RelicTile extends THREE.Group {
   dispose() {
     this._unsub?.();
     this._unsub = null;
-    this.traverse((o) => {
-      if (!o.isMesh) return;
-      releaseGpuResource(o.geometry);
-      // ⚠ 不 dispose material.map：立绘图取自 sharedRelicArtCache（进程级共享纹理，
-      // 关掉一次界面就释放会把别的舞台/下次打开全打成黑块）。
-      releaseGpuResource(o.material);
-    });
+    for (const child of [...this.children]) {
+      if (child instanceof TextBlockObject) child.dispose();
+    }
+    this._gpu.dispose();
   }
 }
 

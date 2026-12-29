@@ -10,13 +10,12 @@ import { BurnCardInstruction } from './cards.js';
 import { refreshIntentions } from './aiAct.js';
 
 // 使用技能：四阶段。
-//   stage 0: 播报 + 提交 ConsumeSkillResourcesInstruction（费用/充能）——此刻卡仍在手，
-//            skillUsed 同步快照与出牌前一致（费用可被 PRE 修饰/否决，卡未离手无需回滚）。
+//   stage 0: 提交 ConsumeSkillResourcesInstruction（费用/充能），此刻卡仍在手。
 //            咏唱意图在此捕获：打出已激活咏唱 = 免费解除（_chantOff）。
 //   stage 1: 出牌即离手——先捕获出牌时点手位（邻位/最左/唯一手牌类语义读「打出那一刻」，
 //            回手落位也用它保持扇形稳定），解除路径先熄灭（离手不变量），
 //            再 hand→pending（结算区，裸 moveCard 静默迁移：不产生指令/事件，
-//            弃牌类订阅不可能误触发）；然后提交 ActivateSkillInstruction（执行 def.use，可多阶段）；
+//            弃牌类订阅不可能误触发），播报 skillUsed，然后提交 ActivateSkillInstruction（执行 def.use，可多阶段）；
 //            targetUniqueID（玩家指定目标）在此解析为存活单位 → sctx.target，
 //            结算时才解析——点击到结算之间目标可能已死亡（解析失败落 null，走默认选靶）
 //   stage 2: history.played++ + 咏唱发动合法性判定（结算中的卡已离手，先放回手位再算：
@@ -47,7 +46,6 @@ export class UseSkillInstruction extends BattleInstruction {
         // target = 玩家指定的目标单位 id（免目标卡为 null）——施术演出（stage spellFx）
         // 的世界向落点依据；纯标量，可过 wire（观战端同口径）。
         // chantOff = 本次打出是「解除已激活咏唱」——表现层据此换解除演出（激活/解除分家）
-        ctx.presenter?.skillUsed?.({ skill: this.skill, def: sctx.def, target: this.targetUniqueID, chantOff: this._chantOff });
         ctx.kernel.submitInstruction(
           new ConsumeSkillResourcesInstruction({ skill: this.skill, costOverride: this.costOverride }), this);
         return false;
@@ -65,6 +63,8 @@ export class UseSkillInstruction extends BattleInstruction {
             this.targetUniqueID ? findAliveUnit(ctx, this.targetUniqueID) : null);
         }
         moveCard(ctx.battleState, this.skill.uniqueID, 'pending');
+        // 展示从离手那一刻开始。扣费快照仍可见手牌，但绝不夹在展示和离场之间。
+        ctx.presenter?.skillUsed?.({ skill: this.skill, def: sctx.def, target: this.targetUniqueID, chantOff: this._chantOff });
         ctx.kernel.submitInstruction(new ActivateSkillInstruction({
           skill: this.skill,
           target: this.targetUniqueID ? findAliveUnit(ctx, this.targetUniqueID) : null,

@@ -1,66 +1,12 @@
 // 首领揭幕，独立于战斗结算。部件、粒子、环境和镜头共用角色动作的时间标记。
 // 揭幕期间出牌会同步清场，二阶段仍由各单位原有剧本接管。
 import * as THREE from 'three';
-import { MeshBasicNodeMaterial } from 'three/webgpu';
-import { length, oneMinus, smoothstep, uniform, uv } from 'three/tsl';
-import { GpuResourceScope } from '../../../gpuResources.js';
+import { brushes, beat, ramp } from '../../unitInk.js';
+import { PALACE_ENTRIES } from './palaceArrival.js';
 import { startPose } from '../../../animator/PoseMixer.js';
-import { PYRO, KARDAS, MEFM, PANGOLIN, SOURCE } from '../../../animator/bossPoses.js';
-import { inkStrokes } from '../../inkGeometry.js';
-
+import { startle } from '../../../animator/companionPoses.js';
+import { FACE_GATE, PYRO, KARDAS, MEFM, PANGOLIN, SOURCE } from '../../../animator/bossPoses.js';
 const sat = v => Math.min(1, Math.max(0, v));
-const ramp = (ms, a, b) => THREE.MathUtils.smoothstep(ms, a, b);
-const beat = (ms, start, peak, end) => ramp(ms, start, peak) * (1 - ramp(ms, peak, end));
-
-// 局部笔触用身高为单位。socket 在皮肤求值后更新，根节点只管深度和缩放。
-function brushes(ctx, unit) {
-  const scope = new GpuResourceScope('bossEntrance');
-  const h = unit._standeeHeight;
-  const releases = [];
-  function socket(u, v, depth = 0.035) {
-    const root = new THREE.Group();
-    root.scale.setScalar(h);
-    releases.push(unit.bindSocket(root, u, v, h * depth));
-    return root;
-  }
-  function ink(parent, draw, glow = true) {
-    const brush = inkStrokes();
-    draw(brush);
-    const mesh = brush.mesh({ glow, opacity: 0, order: 7 });
-    scope.adopt(mesh);
-    parent.add(mesh);
-    return mesh;
-  }
-  function shine(parent, color, w, h = w) {
-    const alpha = uniform(0);
-    const mat = new MeshBasicNodeMaterial({
-      transparent: true, depthWrite: false, fog: false, color, blending: THREE.AdditiveBlending,
-    });
-    mat.opacityNode = oneMinus(smoothstep(0, 0.5, length(uv().sub(0.5)))).pow(2.5).mul(alpha);
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
-    mesh.renderOrder = 6;
-    scope.adopt(mesh);
-    parent.add(mesh);
-    return (power, size = 1) => {
-      alpha.value = power;
-      mesh.scale.setScalar(size);
-    };
-  }
-  ctx.onKill(() => {
-    for (const off of releases) off();
-    scope.dispose();
-  });
-  function ground(x, z) {
-    const root = new THREE.Group();
-    unit._rig.add(root);
-    root.position.set(x * h, 0.3, z * h);
-    root.rotation.x = -Math.PI / 2;
-    root.scale.setScalar(h);
-    releases.push(() => root.removeFromParent());
-    return root;
-  }
-  return { socket, ink, shine, ground };
-}
 
 function thunder({ socket, shine, ink }) {
   const eye = socket(0.111, 0.824);
@@ -285,7 +231,25 @@ function seep({ socket, ink, shine }) {
   };
 }
 
+// 只由第一章首领驱动旁人的反应。拖动时间轴和出牌中断时一起对齐、一起收掉。
+const accents = {
+  kardas: ['break', 0.79], pyro: ['flare', 0.77], mefm1: ['oak', 0.74],
+  pangolinKing: ['punch', 0.64], corruptSource: ['air', 0.62],
+};
+function witnesses(ctx, cast, clip) {
+  const viewer = cast?.get?.('role:player');
+  const fox = cast?.query?.('unit:')?.find(({ handle }) => handle?._defId === 'remi')?.handle;
+  const brace = !viewer?._dead && startPose(ctx, viewer, FACE_GATE, { lane: 'react' });
+  const jump = !fox?._dead && startPose(ctx, fox, startle, { lane: 'react' });
+  return ms => {
+    const delta = ms - clip.marks.impact, end = clip.duration - clip.marks.impact;
+    if (brace) brace.seek((delta + 182) / (end + 182) * FACE_GATE.duration);
+    if (jump) jump.seek((delta + 37) / (end + 37) * startle.duration);
+  };
+}
+
 const entries = {
+  ...PALACE_ENTRIES,
   corruptSource: { clip: SOURCE, color: 0xacdb50, paint: seep, shock: 0 },
   pangolinKing: { clip: PANGOLIN, color: 0xffce86, paint: rake, shock: 3.34 },
   mefm1: { clip: MEFM, color: 0xff9e47, paint: calibrate, shock: 1.15 },
@@ -301,17 +265,34 @@ export function hasArrival(unit) {
 export function startArrival(ctx, unit, deps) {
   if (!hasArrival(unit) || !unit.motion || ctx.killed) return null;
   const { camera, cast, notify, shake, particles } = deps;
-  const { clip, color, paint, shock } = entries[unit._defId];
+  const { clip, color, paint, shock, partner } = entries[unit._defId];
+  // 双使跟同一根时间轴。相机、灯光、落地冲击只由主轨驱动。
+  const accent = accents[unit._defId];
+  const react = accent && witnesses(ctx, cast, clip);
+  let echo = null;
+  const other = partner && cast?.query?.('unit:').find(({ handle }) => handle._defId === partner && hasArrival(handle))?.handle;
+  if (other?.motion) {
+    const entry = entries[partner];
+    const render = entry.paint(brushes(ctx, other), other, ctx);
+    const edge = other._fxLayer.body.uRim;
+    const base = edge.value;
+    ctx.onKill(() => { edge.value = base; });
+    echo = startPose(ctx, other, entry.clip, {
+      lane: 'entrance',
+      onFrame(ms, pose) { edge.value = base + 1.18 * sat(render(ms, pose)); },
+    });
+  }
   const { x, y, z } = unit.position;
   const h = unit._standeeHeight * (unit._baseScale ?? 1);
   const frame = paint(brushes(ctx, unit), unit, ctx);
   const rim = unit._fxLayer.body.uRim;
+  const baseRim = rim.value;
   const key = 'bossEntrance';
   const lamp = cast?.get('light:fx1');
   const saved = lamp && { position: lamp.position.clone(), color: lamp.color.clone(), distance: lamp.distance, intensity: lamp.intensity };
   ctx.onKill(() => {
     camera?.clearFovOffset(key);
-    rim.value = 1;
+    rim.value = baseRim;
     if (lamp) {
       lamp.color.copy(saved.color);
       lamp.position.copy(saved.position);
@@ -327,15 +308,18 @@ export function startArrival(ctx, unit, deps) {
   return startPose(ctx, unit, clip, {
     lane: 'entrance',
     onFrame(ms, pose) {
+      react?.(ms);
+      echo?.seek(ms);
       const k = sat(frame(ms, pose));
       const focus = beat(ms, 0, clip.marks.impact, clip.duration);
       camera?.setFovOffset(key, -1.42 * focus);
-      rim.value = 1 + k * 1.53;
+      rim.value = baseRim + k * (partner ? 1.18 : 1.53);
       if (lamp) lamp.intensity = 3100 * k;
     },
     onCue(name) {
       if (name === 'impact') {
-        notify?.('bossReveal', { id: unit._defId });
+        if (accent) deps.sound?.(accent[0], { pan: 0.22, rate: accent[1], volume: 1.12 });
+        notify?.('bossReveal', { id: unit._defId, at: { x, z } });
         if (shock) shake?.impulse(shock);
         const claw = unit._defId === 'pangolinKing' ? unit.bodyAnchor(0.19, 0.068) : null;
         particles?.spawn(claw?.x ?? x, y + 0.4, {

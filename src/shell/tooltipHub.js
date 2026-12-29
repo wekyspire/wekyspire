@@ -1,6 +1,6 @@
 // tooltipHub：tooltip 契约中枢（塔楼/房间层共享）——hover 生命周期状态机 +
 // 全局唯一呈现状态。所有 token 源只发不渲：
-//   3D 源（Picker）：经 tooltip:* 事件 → BattleHud 转发到本 hub；
+//   3D 源（Picker）：由 tooltipForward 转发到本 hub；
 //   DOM 源（CardFacePreview 等）：直调 show/move/hide。
 // 渲染只有一份：App.vue 挂载的 TooltipOverlay 读 tooltipState。
 //

@@ -9,8 +9,8 @@
 //   ④ **点击屏幕任意处**退出：物品缩小并淡出、文字消失（快速）。
 //
 // 素材：`assets/items/<key>.*`（退化到 `assets/props/<key>.*`，再退化到遗物立绘
-// `assets/relics/<key>.*`——遗物特写的 key 就是遗物名）；**都没有就用色块**
-// （tint 色块 + 描边 + 名称首字），所以内容侧没图也能先用起来。
+// `assets/relics/<key>.*`——遗物特写的 key 就是遗物名）。
+// 未命中时按奖励类型画占位图，不指定 key 时使用 tint 色块。
 //
 // **可跳过奖励**：`show({ …, skippable: true })` 时界面下方多一个
 // 「跳过」按钮——"可跳过"的东西是**还没到手**的产出（老虎机奖项、买到即开的卡包…），
@@ -31,9 +31,9 @@ import { OVERLAY_Z } from './PanelObject.js';
 import { bakeBoldText, bakeAutoLine } from './textBakers.js';
 import { sharedCardArtCache } from '../art/cardArtCache.js';
 import { getSkillDefinition, hasSkill } from '../../core/skills/registry.js';
-import { sharedPropArtCache } from '../art/propArt.js';
+import { createArtTexture, sharedPropArtCache } from '../art/propArt.js';
 import { sharedRelicArtCache } from '../art/relicArt.js';
-import { releaseGpuResource, replaceGpuResource } from '../gpuResources.js';
+import { GpuResourceScope, releaseGpuResource, replaceGpuResource } from '../gpuResources.js';
 
 const HALF_UI_W = ((WORLD_HEIGHT * 16) / 9) / 2;
 const Z = { BACKDROP: OVERLAY_Z, RAYS: OVERLAY_Z + 2, ITEM: OVERLAY_Z + 4, TEXT: OVERLAY_Z + 5, BUTTON: OVERLAY_Z + 6 };
@@ -63,7 +63,7 @@ function easeOutBack(t, k = 1.7) {
  *             获得演出都走它——有真素材 `assets/items/gold.*` 时会被自动顶替）
  *   'pack'  → **卡包**（三张错叠卡背 + 束带结；老虎机择卡奖/商店卡包走它）
  *   'relic' → **遗物**（多面宝石 + 底座；无 3D 模型也无素材的遗物兜底）
- *   其它 key → null（退回 tint 色块）
+ *   其它 key → null（由调用者烘制通用占位图）
  */
 function bakePlaceholderArt(key) {
   if (key === 'gold') return bakeGoldPile();
@@ -269,24 +269,13 @@ function bakeSoftVignette(size = 256) {
   return tex;
 }
 
-// defId → 卡面场景图纹理（焚毁/失去类特写用；Image → CanvasTexture，按 defId 缓存）。
-// 走 sharedCardArtCache（全量预载已 warm，同步命中）；未命中返回 null 由占位兜底。
-const _cardTexCache = new Map();
-function cardArtTextureOf(defId) {
-  if (_cardTexCache.has(defId)) return _cardTexCache.get(defId);
+// 焚毁、失去卡牌时取卡面场景图。
+function cardArtOf(defId) {
   // ⚠ 注册表 get 对未知 id 抛异常——非卡 id 的 artKey（gold/pack/词条名…）会撞进来，
   // 必须 has 预检（appearance.cardLook 同款坑）。漏检的后果：金币拍炸死 show()
   // 中途，特写冻在 in 相位、链尾回调永不触发。
   const def = hasSkill(defId) ? getSkillDefinition(defId) : null;
-  const img = def ? sharedCardArtCache.get({ image: def.image, series: def.series, type: def.type, tier: def.tier }) : null;
-  if (!img || !img.naturalWidth) { _cardTexCache.set(defId, null); return null; }
-  const c = document.createElement('canvas');
-  c.width = img.naturalWidth; c.height = img.naturalHeight;
-  c.getContext('2d').drawImage(img, 0, 0);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  _cardTexCache.set(defId, tex);
-  return tex;
+  return def ? sharedCardArtCache.get({ image: def.image, series: def.series, type: def.type, tier: def.tier }) : null;
 }
 
 export class ItemShowcaseObject extends THREE.Group {
@@ -300,9 +289,12 @@ export class ItemShowcaseObject extends THREE.Group {
     this.name = 'itemShowcase';
     this.visible = false;
     this._onDismiss = onDismiss;
-    // 缺省取图：道具图（items/props）→ 遗物立绘（relics）——遗物特写的 key 就是遗物名，
-    // 所以两个舞台的宿主都不必为遗物另传 art 函数。
-    this._artOf = art ?? ((key) => sharedPropArtCache.getTexture(key) ?? sharedRelicArtCache.getTexture(key) ?? cardArtTextureOf(key));
+    // 同一次特写只持有一张大图。外部注入的纹理由调用者管理。
+    this._artScope = new GpuResourceScope('itemShowcase:art');
+    this._artOf = art ?? ((key) => {
+      const image = sharedPropArtCache.get(key) ?? sharedRelicArtCache.get(key) ?? cardArtOf(key);
+      return this._artScope.own(createArtTexture(image));
+    });
     this._picker = null;
     this._phase = 'idle';   // idle | in | hold | out
     this._t = 0;
@@ -484,36 +476,18 @@ export class ItemShowcaseObject extends THREE.Group {
     this._setLine('desc', item.desc ?? '');
     this._setLine('effect', item.effect ?? '');
     this._setLine('flavor', item.flavor ?? '');
-    // 物品图：有素材用素材；没有就用程序化占位（金币堆）/ tint 色块（"没有就拿色块代替"）
-    let tex = item.artKey ? this._artOf(item.artKey) : null;
-    if (!tex && item.artKey) tex = this._placeholderOf(item.artKey);
-    const tint = new THREE.Color(item.tint ?? 0xffe6ad);
-    if (tex) {
-      this._art.material.map = tex;
-      this._art.material.color.set(0xffffff);
-      this._art.visible = true;
-    } else {
-      this._art.material.map = null;
-      this._art.material.color.copy(tint);
-      this._art.visible = true;
-    }
+    // 贴图、程序化金币和通用占位共用同一退场时机。无键时才使用纯色。
+    const key = item.artKey;
+    const tex = key ? this._artOf(key) ?? this._artScope.own(bakePlaceholderArt(key) ?? bakeGenericRelicArt()) : null;
+    this._art.material.map = tex;
+    this._art.material.color.set(tex ? 0xffffff : item.tint ?? 0xffe6ad);
+    this._art.visible = true;
     this._art.material.needsUpdate = true;
     this._plate.material.color.set(0x0b1220);
     this._rays.material.color.set(0xfff0c8);
     this._setOpacity(0);
     this._applyTransform(0);
     return true;
-  }
-
-  /** 程序化占位美术（按 key 缓存复用；专属占位缺失时回退通用占位——任何 artKey
-   *  都不落裸 tint 色块：调用点既有传泛型键（pack）也有传遗物名/奖励 kind
-   *  （relic 名失配、special 无映射），逐键打补丁不如兜底）。 */
-  _placeholderOf(key) {
-    if (!this._placeholders) this._placeholders = new Map();
-    if (!this._placeholders.has(key)) {
-      this._placeholders.set(key, bakePlaceholderArt(key) ?? bakeGenericRelicArt());
-    }
-    return this._placeholders.get(key);
   }
 
   /**
@@ -588,11 +562,14 @@ export class ItemShowcaseObject extends THREE.Group {
       if (t >= 1) {
         this._phase = 'idle';
         this.visible = false;
+        this._art.material.map = null;
+        this._artScope.clear();
         const reason = this._closeReason ?? 'dismiss';
         this._closeReason = null;
         const cb = reason === 'skip' ? this._onSkipShow
           : reason === 'cancel' ? this._onCancelShow : this._onDismissShow;
         this._onDismissShow = null;
+        this._onEquipShow = null;
         this._onSkipShow = null;
         this._onCancelShow = null;
         cb?.();
@@ -620,7 +597,7 @@ export class ItemShowcaseObject extends THREE.Group {
 
   /** 指针抬起命中（宿主转发）：命中跳过键 = 放弃；命中装备键 = 装上并收下；命中遮罩 = 点击任意处。 */
   onClick(hit) {
-    if (!this.busy) return false;
+    if (!this.busy || this._phase === 'out') return false;
     if (hit?.id === SKIP_ID) return this.dismiss('skip');
     if (hit?.id === EQUIP_ID) {
       const cb = this._onEquipShow;
@@ -636,12 +613,9 @@ export class ItemShowcaseObject extends THREE.Group {
     this._pendingShow = null;
     for (const m of this._lines) releaseGpuResource(m.material.map);
     this._baked.forEach((t) => releaseGpuResource(t));
-    for (const t of (this._placeholders?.values() ?? [])) releaseGpuResource(t);
-    this._placeholders?.clear();
     releaseGpuResource(this._raysTex);
     releaseGpuResource(this._vignetteTex);   // 自烘的托底暗晕（同样不进共享缓存）
-    // ⚠ 不 dispose this._art.material.map：物品/遗物图取自 sharedPropArtCache /
-    // sharedRelicArtCache（进程级共享纹理），舞台拆掉时释放会把下次特写打成黑块。
+    this._artScope.dispose();
     this.traverse((o) => { if (o.isMesh) { releaseGpuResource(o.geometry); releaseGpuResource(o.material); } });
   }
 }

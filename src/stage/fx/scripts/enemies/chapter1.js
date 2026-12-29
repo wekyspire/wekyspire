@@ -7,6 +7,8 @@
 import * as THREE from 'three';
 import { isAttackKind, isDebuffKind, isBuffKind } from '../../../../core/intentKinds.js';
 import { registerEnemyAct } from '../enemyAct.js';
+import { beginHunt, snowwolfRush } from './snowwolf.js';
+import { WOLF_MUZZLE } from '../../../animator/winterPoses.js';
 import { beginRake, fortressMelee, rakeHit } from './fortressMelee.js';
 import {
   registerEnemyHitTheme, registerEnemyNoLunge, registerEnemyLunge, registerEnemyHitBeat, enemyImpactBeat,
@@ -760,18 +762,15 @@ export function registerChapter1EnemyFx() {
 
   // ====== 章1 精英 ======
 
-  // 雪狼：开局压制（短嚎+伏低）、塞震慑（冰嚎）、攻+盾、三连爪击
+  // 口鼻处的短嚎与真正迈步分开，伏低蓄力在第一次伤害拍中完成。
+  registerEnemyLunge('snowwolf', snowwolfRush);
   registerEnemyAct('snowwolf', async (a) => {
-    const { kinds } = a;
-    if (isDeb(kinds) && !isAtk(kinds)) {
-      return wailFx({ theme: 'ice', rings: 4, upMotes: 8 })(a); // 塞震慑拍：冰嚎（晶棱环）
-    }
-    if (isDeb(kinds) && isAtk(kinds)) {
-      await wailFx({ theme: 'ice', rings: 2, upMotes: 4 })(a); // 开局压制：短嚎
-      return strikeWindup('crouch', { color: 0xc8d8e0 })(a); // → 伏低（咬随伤害拍）
-    }
-    if (isAtk(kinds)) return strikeWindup('crouch', { color: 0xc8d8e0, heavy: kinds.includes('heavy') })(a);
-    return 'generic';
+    const attack = isAtk(a.kinds);
+    if (attack) beginHunt(a.unit, a.args?.hits);
+    if (isDeb(a.kinds)) return wailFx({
+      theme: 'ice', mouth: WOLF_MUZZLE, howl: true, rings: attack ? 2 : 4, upMotes: attack ? 4 : 8,
+    })(a);
+    if (!attack) return 'generic';
   });
   registerEnemyHitTheme('snowwolf', {
     pal: { color: [0.62, 0.80, 1.05], hot: [1.0, 1.1, 1.35], rim: [0.55, 0.75, 1.1], sparkColor: 0xcfe8f5 },

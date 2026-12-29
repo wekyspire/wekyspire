@@ -53,6 +53,7 @@ export const fireballCast = {
         cast && kindle(ctx, deps, prm),
       ]);
       const recover = ctx.spawn(c => cast?.to(c));
+      deps.sound?.('embers', { volume: 0.88, rate: 1.36, pan: -0.23 });
       const launches = [];
       for (let s = 0; s < prm.shots; s++) {
         if (s) await ctx.tweenRaw({ beat: 0 }, { beat: 1 }, { durationMs: prm.staggerMs, ease: 'none' });

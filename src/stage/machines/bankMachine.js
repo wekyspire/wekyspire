@@ -5,6 +5,7 @@ import { buildBankPanel } from '../panels/index.js';
 export function createBankMachine(ctx) {
   return {
     kinds: ['bank'],
+    focusOf: () => ({ fracH: 0.55, bottom: 0.34 }),
     createRig: (entry) => createBankMachineRig({ object: entry.object, parts: entry.parts }),
     panel: (name, snap) => buildBankPanel(snap),
 

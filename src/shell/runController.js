@@ -22,12 +22,12 @@ import { RoomStage } from '../stage/stages/RoomStage.js';
 import { EndStage } from '../stage/stages/EndStage.js';
 import { preloadBattleArt } from '../stage/art/preload.js';
 import { beginTraining, trainUpgradeStart, trainUpgrade, trainDrawChoices, trainUpgradeModes } from '../core/run/rooms/training.js';
-import { campRest, campRecoverRemi, campLocked as campGateLocked } from '../core/run/rooms/camp.js';
+import { campRest, campRecoverRemi } from '../core/run/rooms/camp.js';
 import { createRunContext } from '../core/run/runContext.js';
-import { playMusic, stopMusic, duckWind, mixTowerWind, playRoomAmbience, stopAmbience, stopAmbienceLayer, duckAmbienceLayer } from './audio.js';
+import { createFoley, playMusic, stopMusic, duckWind, mixTowerWind, playRoomAmbience, stopAmbience, stopAmbienceLayer, duckAmbienceLayer } from './audio.js';
 import { createRunPresenter } from './runPresenter.js';
 import { ascensionReady } from '../core/run/ascension.js';
-import { equipRelic, unequipRelic, prepUseRelic, refreshRunModifiers } from '../core/run/prep.js';
+import { activeRelics, equipRelic, unequipRelic, prepUseRelic, refreshRunModifiers } from '../core/run/prep.js';
 import { panelSnapshot, deckViewEntries } from '../core/run/panelSnapshot.js';
 import { createRunShowcase } from './runShowcase.js';
 import { createRunQuestions } from './runQuestions.js';
@@ -42,6 +42,7 @@ import { createSceneWipe } from './overlay/sceneWipe.js';
 import { createRunCutsceneFlows } from './runCutsceneFlows.js';
 import { createRunDebug } from './runDebug.js';
 import { createQuiescenceChecker, battleQuiescent, createPredicateFuse } from './quiescence.js';
+import { attachTooltipForwarding } from './tooltipForward.js';
 import { recordSave } from './saves.js';
 
 // run 层 Shell 编排器：Vue 薄壳与 core run 状态机之间的唯一通道。
@@ -108,6 +109,7 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
   const animBus = mitt();
   const dedicatedSequencer = new DedicatedSequencer({ bus: animBus, finishedEvent: EventNames.ANIMATION_INSTRUCTION_FINISHED });
   const battleBus = mitt();
+  const detachTooltips = attachTooltipForwarding(animBus, battleBus);
   const battleSequencer = new AnimationSequencer({ bus: battleBus, finishedEvent: EventNames.ANIMATION_INSTRUCTION_FINISHED });
   let closed = false;  // 离局或设备失效后，迟到的切幕、预载和演出回执不能再落盘或换台
   // run 级显示状态权威（与 dedicatedSequencer 对等的状态面）：被节拍逐步推进的前端真值，
@@ -271,10 +273,9 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
   // idle 门控：无最大延迟帽——排空前方的演出时长不可知，玩家节奏段选卡/特写长考期间
   // 面板旧值等待是正确语义。队列忙时显示刷新让位，空闲沿**无条件**
   // 补发（不是挂脏才发——漏喊的刷新在下一次队列排空自愈，「漏 notify」族由结构消灭；
-  // 演出期面板本就被画面盖住，跳过的只是不可见重绘）。force 旁路只剩两类真契约：
-  // ①黑幕中点揭幕就位（transitionStage/进阶豁免点——揭幕不得露旧画面）；②notify 后
-  // 紧跟直开选卡的快照新鲜度（选卡器读 panelHost._snap，分布被门控跳过 = 旧快照开卡；
-  // 走问句驱动呈现的选卡无此问题——补发拍先分布再 drive）。
+  // 演出期面板本就被画面盖住，跳过的只是不可见重绘）。
+  // 黑幕中点、当拍直开的选择器、奖励页，以及靠新快照启停的机器（拉杆、透支退场）
+  // 用 force 立即分发。队列在等机器回执时，推送快照不能反过来等队列排空。
   const notify = (opts) => {
     if (closed) return;
     // 谓词口径：pendingCount 含旁挂指令（battle-span 全程占队、scalar-hold 特写窗 ≤30s、
@@ -373,7 +374,7 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
               notify({ force: true });   // 中点纪律 = 揭幕就位契约：面板/问句呈现必须落在黑幕内，揭幕即新画面
             };
             if (stageManager) await cutscene.sceneTransition(mid, holdMs != null ? { holdMs } : undefined);
-            else await mid();   // 无舞台：迁移与 notify 同拍直落
+            else { cutscene.dropBackdrop(); await mid(); }
             resolve(true);
           } catch (err) {
             console.warn('[transition]', err?.message ?? err);
@@ -584,7 +585,7 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
         const sceneId = sceneIdForFloor(run.floor);   // 战斗房间按章节/Boss 走配方层（scenes/rooms）
         // 房间种子 = 战斗种子 + 层号派生：同层同种子恒定同布局，重打同层房间不变
         battleStage = new BattleStage({
-          bridge, stageManager, displayModel, scene: sceneId, sceneSeed: `${seed}:room:${run.floor}`,
+          bridge, stageManager, displayModel, sounds: createFoley(), scene: sceneId, sceneSeed: `${seed}:room:${run.floor}`,
           roomOverride: battleRoomOverride(run.floor, run.seed, enemies, allies),
         });
         // 战后奖励面板落在战斗舞台上：意图出口与塔楼层同一套
@@ -843,23 +844,24 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
       roomStage = markRaw(new RoomStage({
         recipe,
         seed: `${seed}:rest:${run.floor}`,
+        sounds: createFoley(),
         floor: run.floor,
         stageManager,
         bus: animBus,
         snap: panelSnapshot(run, panelExtras()),
         // 房间活物：瑞米在场 = 故事模式且未被击退（骑士常驻，无血条；
         // 瑞米是故事模式同伴，肉鸽模式不在营地游荡）
-        units: { remi: !!run.storyMode && !run.remi?.drivenOff },
+        units: { remi: !!run.storyMode && !run.remi?.drivenOff, sword: activeRelics(run).includes('greatSword') },
       }));
       roomStage.setPanelIntentHandler(dispatchPanelIntent);
       roomStage.setRunSequencer(dedicatedSequencer);   // 得卡演出的指令化挂点（与离房切幕串行）
       // 篝火推近特写 = 火声放大（拉远回落）：焦点上行只报名字与机器条目，表现侧自己认
-      roomStage.setMachineFocusListener((name, entry) => {
-        if (entry?.kind === 'camp') duckAmbienceLayer('roomCampfire', name ? 1.9 : 1);
+      roomStage.setMachineFocusListener(name => {
+        duckAmbienceLayer('roomCampfire', name === 'camp' ? 1.9 : 1);
       });
       stageManager.setStage(roomStage);
       duckWind(0);   // 休息房不算塔楼层：进房压暗（不切源，回塔续播）
-      playRoomAmbience(run.currentRoom);   // 房间专属氛围组合（audio.js 组合表：商店/老虎机/营地）
+      playRoomAmbience(run.currentRoom, !!run.roomData?.campUsed);   // 房间专属氛围组合（audio.js 组合表：商店/老虎机/营地）
       roomScenePending = false;   // 场景已就位：抑制交给 roomStage 这个条件接管
       // 状态栏/资源行由中点 notify 紧随同拍推上（migrate 后立即 notify——transitionStage 纪律）
     };
@@ -1010,17 +1012,21 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
     return true;
   }
 
-  // ---- rooms（训练必做且先于篝火；进阶在训练开始那一刻房内先行）----
+  // ---- rooms（训练和篝火独立；进阶在训练开始那一刻房内先行）----
   // 各入口先查 gameStage：连点/迟到点击会让核心变更先落地、completeRoom 再抛错，造成重复结算
   // 训练节拍：开始（beginTraining，达标则切 'ascension' 由进阶幕间接力播完自动回房）→
-  // 可选段（4 选 1 抓一张 → 抓了就欠一次升级 pendingUpgrade）→ 篝火解锁（营地/训练各自一次）。
+  // 可选段（4 选 1 抓一张 → 抓了就欠一次升级 pendingUpgrade）。篝火另计一次。
   // roomData 同时承载两个部分的记账，各动作的合法性由 core 守卫兜（已开局/已收束/
   // 尾款未清都有明确报错）——shell 侧只挡 gameStage 与重复 begin。
-  const campLocked = () => !!run.roomData?.campUsed || campGateLocked(run);
   // 合并房不自动离房（两部分都要给机会），单房保持原语义「做完即离房」
   function maybeLeaveRoom() {
     if (run.gameStage !== 'room') return;
     if (run.currentRoom === 'campTraining') { notify(); return; }
+    if (run.currentRoom === 'campRest') {
+      notify({ force: true });
+      leaveRoom();
+      return;
+    }
     completeRoom(run);
     notify();
   }
@@ -1030,7 +1036,8 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
   function trainingBegin() {
     if (run.gameStage !== 'room' || run.roomData?.trained) return;
     const ascensionDue = beginTraining(run);
-    if (ascensionDue) { void cutsceneFlows.playAscensionScene(); return; }
+    const strike = roomStage?.playTrainingStrike(ascensionDue);
+    if (ascensionDue) { void cutsceneFlows.playAscensionScene({ strike }); return; }
     notify();
   }
   // 尾款升级自动链：模式二选一（对话 overlay；只有一种可用直接定）
@@ -1121,12 +1128,13 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
     else maybeLeaveRoom();
   }
   function campChoose(option) {
-    if (run.gameStage !== 'room' || campLocked()) return;
+    if (run.gameStage !== 'room' || run.roomData?.campUsed) return;
     if (option === 'rest') {
       campRest(run);
-      stopAmbienceLayer('roomCampfire', { fadeOut: 3 });   // 休息过火：篝火层慢淡熄（火把底噪原样续到离房）
     }
     else if (option === 'recoverRemi') campRecoverRemi(run);
+    else return;
+    stopAmbienceLayer('roomCampfire', { fadeOut: 1.18 });
     maybeLeaveRoom();
   }
   // 合并房的主动离房（单房由动作自动离房，不需要这个）
@@ -1156,7 +1164,10 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
       tag: 'room-exit', meta: { event: 'run:room-exit' },
       entryOk: () => run.gameStage === 'room',
       play: async (done) => {
-        try { await exitRestRoomScene(beforeSwap); }
+        try {
+          if (run.roomData?.campUsed) await roomStage?.whenCampfireOut();
+          await exitRestRoomScene(beforeSwap);
+        }
         finally { done(); }
       },
     });
@@ -1226,6 +1237,7 @@ export function createRunController({ seed = (Date.now() >>> 0), stageManager = 
   function dispose() {
     if (closed) return;
     closed = true;
+    detachTooltips();
     offIdleHousekeeping();  // 先退订空闲沿，避免队列清空时旧局再补演出
     cancelPresentation();
     stopAmbience();         // 房间氛围床随局收掉（模块级单例：不收会一路响进菜单/下一局）

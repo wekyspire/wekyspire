@@ -312,7 +312,7 @@ const CAT_COLOR = {
 };
 const colTone = (i, j) => ((((i * 73 + j * 151) % 17) + 17) % 17) / 17 * 0.1 - 0.05; // 确定性逐块调色
 
-export function buildTerrain(grid, paving = null) {
+export function buildTerrain(grid, paving = null, onTile = null) {
   const { nx, nz, cell, x0, z0, h, cat } = grid;
   const gap = paving ? 0.095 : 0.18;
   // 相同高度、相同材质的邻格可以共用一块条石。保留原来的高度查询和断层轮廓。
@@ -345,6 +345,7 @@ export function buildTerrain(grid, paving = null) {
       const tone = paving ? (paving() - 0.79) * 0.041 : colTone(i, j);
       const color = (CAT_COLOR[c] || CAT_COLOR.flat)(top, tone);
       const tile = K.box({ color, size: [cell * w - gap, H, cell * d - gap] });
+      if (c === 'flat') onTile?.(x, z, cell * w - gap, cell * d - gap, top);
       if (paving && c === 'flat') {
         if (paving() < 0.27) K.chip(tile, { corner: [paving() < 0.5 ? 1 : -1, 1, 1], amount: 0.029 });
         K.gradeY(tile, color, shade(P.stone, -0.58));
