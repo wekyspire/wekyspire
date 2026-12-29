@@ -37,11 +37,11 @@ import { recordGuardLoss } from '../state/guard.js';
 // 结算公式的纯计算（防御减免 → 护盾吸收 → 单段上限 → 生命地板）：
 // dealt = 实际生命损失（防住即免燃、忍耐 dealt>0 等口径都读它）。
 // ApplyDamageInstruction.execute 与 wouldBeLethal 同源——致命拦截不会在临界值判错。
-function calcDamage(raw, pierce, fixed, target, type) {
+function calcDamage(raw, pierce, fixed, target) {
   const guard = target.guard;
-  // 守势仅削减普通攻击。灵体已将伤害压到 1，再减会导致不掉血、灵体永不消耗。
-  const reduction = guard && type === 'major' && !target.getEffectStacks('phantom') ? guard.reduction : 0;
-  const defense = (pierce || fixed || guard?.broken) ? 0 : target.getStat('defense') + reduction;
+  // 灵体已把伤害压到 1，避免再用防御把这一点抹掉。
+  const defense = (pierce || fixed || guard?.broken || target.getEffectStacks('phantom'))
+    ? 0 : target.getEffectStacks('defense');
   let dealt = Math.max(raw - defense, 0);
   const defenseBlocked = raw - dealt;
   let shieldAbsorbed = 0;
@@ -171,7 +171,7 @@ export class ApplyDamageInstruction extends BattleInstruction {
     const target = this.target;
     const raw = this.fixed ? this.amount : this.payload.damage;
     const pierce = this.fixed ? false : this.basePierce;
-    const { defenseBlocked, shieldAbsorbed, dealt: dmg } = calcDamage(raw, pierce, this.fixed, target, this.type);
+    const { defenseBlocked, shieldAbsorbed, dealt: dmg } = calcDamage(raw, pierce, this.fixed, target);
     const before = target.hp;
     target.shield -= shieldAbsorbed;
     target.hp = Math.max(0, target.hp - dmg);
@@ -179,6 +179,10 @@ export class ApplyDamageInstruction extends BattleInstruction {
     if (guardBreak) {
       // 穿透也能击碎残盾。先在本次受击内生效，再经既有晕眩订阅跳过一次行动。
       target.shield = 0;
+      const armor = target.getEffectStacks('defense');
+      if (armor) ctx.kernel.submitInstruction(new AddEffectInstruction({
+        target, effectId: 'defense', stacks: -armor,
+      }), this);
       ctx.kernel.submitInstruction(new AddEffectInstruction({ target, effectId: 'stun', source: 'guardBreak' }), this);
     }
 
@@ -231,7 +235,7 @@ export class ApplyDamageInstruction extends BattleInstruction {
 export function wouldBeLethal(instr, target) {
   const raw = instr.fixed ? instr.amount : instr.payload.damage;
   const pierce = instr.fixed ? false : instr.basePierce;
-  return target.hp - calcDamage(raw, pierce, instr.fixed, target, instr.type).dealt <= target.getStat('minHp');
+  return target.hp - calcDamage(raw, pierce, instr.fixed, target).dealt <= target.getStat('minHp');
 }
 
 /** 重击判定（演出语义）：单发生命值伤害 ≥ max(12, 目标最大生命 25%)
@@ -323,6 +327,6 @@ export function previewDamage(ctx, { source, target, amount, pierce = false, tag
   // 与 execute 的减防御地板同口径：预览不露出负值（虚弱压负面板时显示 -N 会误导）
   const dodged = settle.cancelled || apply.cancelled;
   const raw = Math.max(0, apply.payload.damage);
-  const { dealt, shieldAbsorbed } = calcDamage(raw, settle.payload.pierce ?? pierce, false, target, 'major');
+  const { dealt, shieldAbsorbed } = calcDamage(raw, settle.payload.pierce ?? pierce, false, target);
   return { dodged, damage: dodged ? 0 : dealt + shieldAbsorbed };
 }

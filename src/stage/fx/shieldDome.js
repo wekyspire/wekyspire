@@ -316,6 +316,9 @@ export function makeShieldDome(layer, {
     const busy = u.uPulse.value > 0.001 || u.uHit.value > 0.001 || dying;
     group.visible = (level > 0.005 || busy) && !unit._dead;
     gMesh.visible = group.visible;
+    // 扑到别人身前时，降低进攻者自身的罩光，留出被击一方的涟漪和裂纹。
+    const travel = unit.motion?.track?.('approach')?.value.travel ?? 0;
+    mat.opacity = gMat.opacity = busy ? 1 : 1 - 0.81 * THREE.MathUtils.smoothstep(travel, 0.16, 0.74);
     // 自愈：setArt 换牌宽 → 罩/环几何随体重算
     const { w, h } = domeSize();
     const gp = mesh.geometry.parameters;

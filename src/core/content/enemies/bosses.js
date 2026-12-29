@@ -2,7 +2,7 @@
 // 转阶段演出触发点在各 act 的 playScript（fx/scripts/bosses/ 同名文件）。
 
 import Enemy from '../../state/enemy.js';
-import { initGuard } from '../../state/guard.js';
+import { deployDefense } from '../../instructions/effects.js';
 import { registerEnemy, getEnemyDefinition } from '../../enemies/registry.js';
 import { getEffectDefinition } from '../../effects/registry.js';
 import { AddCardInstruction, BurnCardInstruction, LockCardsInstruction } from '../../instructions/cards.js';
@@ -236,14 +236,12 @@ registerEnemy({
 registerEnemy({
   difficulty: { base: 8, floorMin: 11, floorMax: 11 },
   id: 'mefm1', name: 'MEFM-1',
-  createUnit: () => new Enemy({ defId: 'mefm1', name: 'MEFM-1', maxHp: 265 }),
+  createUnit: () => new Enemy({ defId: 'mefm1', name: 'MEFM-1', maxHp: 265, normalDefense: 4 }),
   // 多部件挂接（展示数据，舞台侧工厂注册在 fx/parts/mefmCannons.js）：
   // 双机炮臂 + 弹壳场，剧本经 unit.parts.get('mefmCannons') 寻址
   unitParts: [{ kind: 'mefmCannons' }],
   onBattleStart(ctx, unit) {
-    // 铁壳（防御效果轨，P2 故障时失去）
-    ctx.kernel.submitInstruction(new AddEffectInstruction({
-      target: unit, effectId: 'defense', stacks: 4 }));
+    // 格挡与铁壳的常态防御分开结算。
     ctx.kernel.submitInstruction(new AddEffectInstruction({
       target: unit, effectId: 'block', stacks: 2 }));
   },
@@ -262,8 +260,7 @@ registerEnemy({
       unit._phase2 = true; unit._phaseBeat = 0;
       // 转阶段演出走通用剧本闸口（fx 架构 ANIM_SCRIPT，同 pyro）
       actx.presenter?.playScript?.({ script: 'bosses/mefm1P2', unit: unit.uniqueID });
-      // 失去防御4：防御已效果化（onBattleStart 走 AddEffectInstruction），剥壳 = 扣 4 层
-      // （勿直改 unit.defense——该字段在 PreBattle 转成效果后清零，伤害结算只读效果层数）
+      unit.normalDefense -= 4; // 铁壳永久脱落，后续破防也不再补回
       actx.kernel.submitInstruction(new AddEffectInstruction({
         target: unit, effectId: 'defense', stacks: -4 }));
       return;
@@ -319,7 +316,7 @@ registerEnemy({
 registerEnemy({
   difficulty: { base: 8, floorMin: 11, floorMax: 11 },
   id: 'pangolinKing', name: '穿山甲王',
-  createUnit: () => new Enemy({ defId: 'pangolinKing', name: '穿山甲王', maxHp: 310 }),
+  createUnit: () => new Enemy({ defId: 'pangolinKing', name: '穿山甲王', maxHp: 310, guardThreshold: 0 }),
   // Boss 房间覆写（军械库主题，composeRoom 深合并）：金属/岩石件大增 = 它的鳞甲与
   // 猎物留下的兵器；结构光微沉、火光收敛一档（冷钢，不是火场）
   roomOverride: {
@@ -818,6 +815,12 @@ registerEnemy({
 // 【过热自保】阈值：阶段二【处决扫射】14×4 穿透是全场最硬的一拍（护盾与格挡都不减免——
 // 格挡链整链不参与穿透，见 effects.js 的 block），
 // 本回合被灌进 >90 点伤害 → 取消这次扫射、改起盾 50（玩家回合的意图预告同步翻成防御）。
+// 转入新阶段时重新建立守势，不叠加上一阶段的常态防御。
+function rearmDivineShell(ctx, unit) {
+  unit.guardThreshold = null;
+  unit.normalDefense = 0;
+  deployDefense(ctx, unit);
+}
 const SHELL_OVERHEAT = 90;
 const SHELL_OPENING = { shield: 120, recharge: 20, strike: 14, volley: 4, cannon: 32 };
 
@@ -830,10 +833,9 @@ registerEnemy({
   // 精确落地；floorMin/Max=44 + BOSS_IDS 排除保证它不进任何精英/通配取材池。
   difficulty: { base: 18, floorMin: 44, floorMax: 44, elite: true },
   id: 'divineShell', name: '神兵躯壳',
-  createUnit: () => new Enemy({ defId: 'divineShell', name: '神兵躯壳', maxHp: 300 }),
+  createUnit: () => new Enemy({ defId: 'divineShell', name: '神兵躯壳', maxHp: 300, guardThreshold: 0 }),
   onBattleStart(ctx, unit) {
     // 灵脉护壳单独承伤，拆甲后才切换到守势。
-    unit.guard = null;
     ctx.kernel.submitInstruction(new GainShieldInstruction({ target: unit, amount: SHELL_OPENING.shield }));
     ctx.kernel.submitInstruction(new AddEffectInstruction({ target: unit, effectId: 'mountain', stacks: 1 }));
     ctx.kernel.submitInstruction(new AddEffectInstruction({ target: unit, effectId: 'pure', stacks: 3 }));
@@ -953,7 +955,7 @@ registerEnemy({
     // ---- 阶段二 · 战术失控（首拍回忆，此后固定序列，走到头重复处决扫射）----
     if (phase === 2) {
       if (beat === 0) {
-        initGuard(unit, actx.runState.storyMode);
+        rearmDivineShell(actx, unit);
         // 【回忆】洗入 7 张躲闪（随机插入牌库——不是牌库顶，得自己找）
         for (let i = 0; i < 7; i++) {
           actx.kernel.submitInstruction(new AddCardInstruction({
@@ -989,7 +991,7 @@ registerEnemy({
 
     // ---- 阶段三 · 过载自焚 ----
     if (beat === 0) {
-      initGuard(unit, actx.runState.storyMode);
+      rearmDivineShell(actx, unit);
       // 【过载重启】回满生命值、空过一拍；此形态不再加盾
       if (unit.hp < unit.maxHp) {
         actx.kernel.submitInstruction(new ApplyHealInstruction({

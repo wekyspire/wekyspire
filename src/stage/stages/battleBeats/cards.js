@@ -2,20 +2,21 @@
 // 离场/焚毁/造牌/飞行/发动展示/资源/转化五件。节拍表（battleBeats.js）经
 // stage._xxxBeat 调用到这里；方法间共享宿主状态（_views/animator/springs 等）。
 
+import { GAUNTLET } from '../../animator/gauntletJoint.js';
 import * as THREE from 'three';
 import gsap from 'gsap';
 import { EventNames } from '../../../bridge/events.js';
 import { CardObject } from '../../objects/CardObject.js';
 import { CARD_WIDTH, CARD_HEIGHT } from '../../objects/cardMetrics.js';
 import { playCardTransform } from '../../fx/cardTransform.js';
-import { runSpellFx, resolveSpellFx } from '../../fx/spells/index.js';
+import { runSpellFx } from '../../fx/spells/index.js';
 import { lampPulse } from '../../fx/spells/blocks.js';
-import { shredBurst, unitH } from '../../fx/scripts/enemies/fxPieces.js';
+import { hitPoint, shredBurst, unitH } from '../../fx/scripts/enemies/fxPieces.js';
 import { nextCardSpot } from '../../cardSpot.js';
 
 /** 牌堆图标摆位（deck 锚；宿主 layout/pile 建档也用）。 */
 export const PILE_POSITIONS = {
-  deck: { x: 80, y: -55 },      // 牌库图标（手牌右侧下；扇形手牌卡中心右界 58.5，避让开）
+  deck: { x: 80, y: -51 },      // 牌库图标（手牌右侧下；扇形手牌卡中心右界 58.5，避让开）
 };                               // FIFO 单循环区：无弃牌堆，离场非消耗卡一律飞回牌库
 
 /** 焚毁燃烧总时长（ms）：离场节拍阻塞至此——发动 → 效果 → 燃烧殆尽 → 状态同步 */
@@ -38,8 +39,9 @@ export const cardBeats = {
       if (type === EventNames.ANIM_CARD_BURNT) return finish();
       return this._pulsePile('deck', finish);
     }
-    this.picker.removePickable(id);
     if (type === EventNames.ANIM_CARD_BURNT) {
+      // 焚毁和吞噬都经过离手入口，先交还手牌弹簧、展示位和拾取。
+      this.model.setZone(id, 'burnt');
       // 敌方吞噬（腐食甲虫啃牌）：卡不原地烧——飞向啃食者口部被咬碎咽下
       const src = payload?.source?.uniqueID != null
         ? (this._units.get(payload.source.uniqueID) ?? null) : null;
@@ -63,7 +65,7 @@ export const cardBeats = {
     // held→hand 的弹簧收养是兜底路径（咏唱回手等无 cardMoved 事件的迁移走它）
     if (type === EventNames.ANIM_CARD_MOVED && payload?.toZone === 'hand') {
       this.model.setZone(id, 'hand');
-      this._entering.add(id);
+      if (!this._entering.has(id)) this._entering.set(id, 'held');
       return finish();
     }
     // FIFO 单循环区：非焚毁离场（打出/弃置/换牌/解除咏唱/迁移）一律回牌库底
@@ -152,10 +154,7 @@ export const cardBeats = {
             value: 1, duration: 0.26, ease: 'power1.in',
             onComplete: () => {
               this.model.removeCard(id);
-              this._views.delete(id);
-              this.animator.unregister(id);
-              this.uiScene.remove(view);
-              view.dispose();
+              this._destroyView(id);
               finish();
             },
           });
@@ -165,20 +164,20 @@ export const cardBeats = {
   },
 
   // 焚毁离场：原地燃烧殆尽（着色器自底向上吞蚀 + 前沿余烬 + 火起颤动），
-  // 燃尽后牌面已全 discard（不可见）——瞬移落位牌库图标处即销毁收尾，无飞行动画。
   // 焚毁 = 对象终结（唯一销毁路径）：模型出册 + 视图销毁（burnt 不回流，id 不会
   // 重生；未来"焚毁区捞回"机制须自行重建）。
   // 节拍阻塞至燃尽完成，sequencer 队列次序因此是：发动 → 效果 → 燃烧殆尽 → 状态同步。
   _burnOut(id, view, finish) {
     this.model.removeCard(id);
     this._views.delete(id);
+    this.animator.unregister(id); // 点火后只有 updateBurn 可以驱动这个对象
     this._burning.add(view);
+    this._sounds?.play('embers', { pan: -0.14, rate: 1.24 });
     view.startBurn({
+      getPool: () => this.particles2Ui,
       durationMs: CARD_BURN_MS,
       onBurnt: () => {
         this._burning.delete(view);
-        view.position.set(PILE_POSITIONS.deck.x, PILE_POSITIONS.deck.y, 40); // 不可见瞬移
-        this.animator.unregister(id);
         this.uiScene.remove(view);
         view.dispose();
         finish?.();
@@ -240,7 +239,7 @@ export const cardBeats = {
   //   * 落地硬化：onComplete 显式写终态
   // 注册表内的卡走 animator.animateCustom（状态机感知：飞行中布局跟踪让位）；
   // 未注册的对象直接用 tween 工厂驱动同一 onUpdate 协议。
-  _cardFlight(id, to, { arc = null, tilt = 0, fade = null, durationMs = 340, ease, delayMs = 0, onDone } = {}) {
+  _cardFlight(id, to, { arc = null, tilt = 0, fade = null, reveal = false, durationMs = 340, ease, delayMs = 0, onDone } = {}) {
     const view = this._views.get(id);
     if (!view) { onDone?.(); return; }
     const from = {
@@ -254,20 +253,33 @@ export const cardBeats = {
     const toRot = to.rotation ?? 0;
     const toZ = to.z ?? from.z;
     const mat = view.faceMesh.material;
-    const sample = (t) => {
+    const receiving = fade === 'in';
+    let rustled = false;
+    const sample = t => {
       const u = 1 - t;
+      view.paper.flight(t, Math.sign(to.x - from.x) || 1, reveal);
+      if (!rustled && t > 0.12) {
+        rustled = true;
+        this._sounds?.play(receiving ? 'draw' : 'deal', {
+          pan: THREE.MathUtils.clamp(to.x / 102, -0.39, 0.39),
+          rate: receiving ? 0.95 + 0.11 * Math.sin(to.x) : 0.84,
+        });
+      }
       view.position.set(
         u * u * from.x + 2 * u * t * ctrl.x + t * t * to.x,
         u * u * from.y + 2 * u * t * ctrl.y + t * t * to.y,
-        from.z + (toZ - from.z) * t,
+        from.z + (toZ - from.z) * t + (reveal ? Math.sin(Math.PI * t) * 24 : 0),
       );
       const s = from.scale + (toScale - from.scale) * t;
       view.scale.set(s, s, 1);
       view.rotation.z = from.rot + (toRot - from.rot) * t + Math.sin(Math.PI * t) * tilt;
-      if (fade === 'in') mat.opacity = Math.min(t / 0.6, 1);
+      if (fade === 'in') mat.opacity = Math.min(t / (reveal ? 0.31 : 0.6), 1);
       else if (fade === 'out') mat.opacity = Math.min((1 - t) / 0.5, 1);
     };
+    let settled = false;
     const settle = () => {
+      settled = true;
+      view.paper.land();
       view.position.set(to.x, to.y, toZ);
       view.scale.set(toScale, toScale, 1);
       view.rotation.z = toRot;
@@ -285,16 +297,16 @@ export const cardBeats = {
     } else {
       this._tweenFactory({ t: 0 }, { t: 1 }, opts);
     }
-    if (fade === 'in') {
+    // 接管旧动画会同步回执。若回执又发起下一拍，本段已被结清，不能再回写透明初帧。
+    if (fade === 'in' && !settled) {
       view.visible = true;
-      mat.opacity = 0; // 起步即零透明：级联延迟期间不闪现
       sample(0);
     }
   },
   // 离场飞行本体：弧线飞往落点（弃/回库）+ 后半程淡出 + 轻微逆旋 → 停车（隐形）→ finish。
   // 持久对象模型下没有销毁、没有 inFlight 交接：sequencer 串行保证后续 sync
   // 应用时飞行必已落地；卡再被抽回时同一视图从停车状态直接显形归位（对象身份
-  // 跨 zone 稳定，"入手消失"类 id 跟踪问题在结构上不再可能）。
+  // 跨 zone 稳定）。
   _flyOut(id, view, to, finish) {
     this._cardFlight(id, to, {
       fade: 'out',
@@ -307,9 +319,7 @@ export const cardBeats = {
 
   // 发动展示（全局唯一卡牌：展示用本体，无替身无瞬移）：
   // 卡本体从当前位置（手牌/松手点）飞到展示位 → 停留 → 节拍 finish。
-  // 收尾分两路：已有离场节拍在排队（正常打出/焚毁）或卡已进结算区（pending，
-  // 结算期输入挂起、离场节拍尚未产生）→ 停留展示位等收（不回手牌——它已不是手牌）；
-  // 否则（咏唱回手等）→ 回锚点跟踪
+  // 发动时投影已经在 pending。只由后续的区域迁移决定回手或离场。
   _skillDisplay(payload, finish) {
     const id = payload?.skill?.uniqueID;
     const view = id != null ? this._views.get(id) : null;
@@ -323,8 +333,8 @@ export const cardBeats = {
       const ov = payload?.skill?.costOverride;
       const rawMana = ov?.mana ?? payload?.def?.cost?.mana ?? 0;
       const rawAp = ov?.actionPoint ?? payload?.def?.cost?.actionPoint ?? 0;
-      const mana = rawMana === 'X' ? (this._resources?.mana.current ?? 0) : +rawMana || 0;
-      const ap = rawAp === 'X' ? (this._resources?.ap.current ?? 0) : +rawAp || 0;
+      const mana = rawMana === 'X' ? (payload.skill?.xCost?.mana ?? this._resources?.mana.current ?? 0) : +rawMana || 0;
+      const ap = rawAp === 'X' ? (payload.skill?.xCost?.actionPoint ?? this._resources?.ap.current ?? 0) : +rawAp || 0;
       if (mana > 0 || ap > 0) {
         this._drainFx.playCardCost({ mana, ap, cardView: view }).done.then(() => {
           if (this._disposed) return;   // 幽灵守卫：飞行中被拆台不再碰材质
@@ -337,48 +347,17 @@ export const cardBeats = {
         });
       }
     }
-    this._displayCard = { id };
+    this.model.setZone(id, 'held');
+    this._heldByDisplay.add(id);
+    view.paper.play();
+    this._sounds?.play('play', { pan: -0.16 });
     const onArrived = () => {
-      // 卡面收尾（节拍完成时刻执行——held 分流/弹簧收养都以 notify 时点为准）
-      const settle = () => {
-        this._displayCard = null;
-        finish(); // 发动节拍结束；离场由后续 ANIM_CARD_* 节拍驱动
-        if (this._views.has(id)) {
-          // 结算区真值三口径：离场节拍在排队 / 已应用快照 pending / **仍在队列里的
-          // sync 快照 pending**——结算期输入挂起（花刀选弃等 WAIT）时最新快照还排在
-          // 本节拍之后未应用，this._snapshot 是打出前的旧值（读出「还在手牌」→ 弹簧
-          // 收养滑回扇形、之后 zone 翻 held 也没人把它接回展示位）；
-          // 队列里的 sync 快照才是 settle 时点的真值
-          const queuedPending = !!this.bridge.sequencer.findPending(ins =>
-            ins.meta?.event === EventNames.ANIM_STATE_SYNC
-            && (ins.meta?.payload?.snapshot?.pending ?? []).includes(id));
-          if (this._hasDepartureBeatQueued(id) || (this._snapshot?.pending ?? []).includes(id)
-            || queuedPending) {
-            this.model.setZone(id, 'held'); // 停留位等收（离场节拍在排队 / 结算区卡：正在结算不回手；单门摘弹簧+拾取）
-            this._heldByDisplay.add(id);    // 主语展示卡：弹簧跟踪展示位锚点（_layoutAndTrack）
-          }
-          // else：弹簧自动收养——从展示位零速接管，平滑滑回扇形锚点
-        }
-      };
-      // 施术演出模板接管停留窗期间，卡必须停在展示位：held 分流与 springs.release
-      // 只在 notify（settle）时点发生，而施术协程把停留窗拉长到数百 ms（BASE 才 100ms）
-      // ——卡到位 tween 落定即回落 idle，空窗期 springs 把它当「回手牌的卡」从中途拉回
-      // 扇形锚点。
-      // 根治：命中模板即刻预置 held（zone 过单门，摘弹簧目标+摘拾取），settle 幂等收尾
-      // ——held = 静止位在展示位的 zone；主语展示卡由 _heldByDisplay 挂旗，
-      // _layoutAndTrack 给它发展示位锚点的弹簧目标（手牌扇形目标只认 zone 'hand'）。
-      if (resolveSpellFx(payload?.def?.id ?? payload?.skill?.defId ?? null)) {
-        this.model.setZone(id, 'held');
-        this._heldByDisplay.add(id);
-      }
-      // 施术演出模板（fx/spells 动画逻辑生成器）：命中即接管停留窗，notify 时机
-      // 由模板自选（小卡全程演完 / 大卡主体落定即通告、余烬后台散尽 / 实体锁强卡
-      // 全程 hold）。未命中 = BASE 行为（短停留窗）。
-      const spell = this._runSpellFx(payload, view, settle);
+      this._castStroke.start(view, this._units.get(this._snapshot?.player?.uniqueID));
+      const spell = this._runSpellFx(payload, view, finish);
       if (!spell) {
         this.animator.animate(id, {}, { // 停留节拍（纯延迟 tween）
           delayMs: 60,
-          onComplete: settle,
+          onComplete: finish,
         });
       }
     };
@@ -394,6 +373,7 @@ export const cardBeats = {
       scene: this.scene,
       uiScene: this.uiScene,
       particles: this.particles,
+      sound: this._sounds?.play,
       worldPool: this.particles2World,   // 世界 GPU 池（粒子火旋风等 custom 类型用）
       // PCG 道具单向事件口（场景交互：冲击/高温）——blocks 基础块按需广播
       notify: this.notify,
@@ -451,7 +431,7 @@ export const cardBeats = {
         const id = this._snapshot?.player?.uniqueID;
         const v = id != null ? (this._units.get(id) ?? null) : null;
         if (!v) return null;
-        return v.bodyAnchor(0.89, 0.39); // 右手甲，随关节和透视转动
+        return v.bodyAnchor(...GAUNTLET); // 右手甲，随关节和透视转动
       },
     };
   },
@@ -475,7 +455,7 @@ export const cardBeats = {
         return ids.map(id2 => this._units.get(id2)).filter(Boolean);
       },
       // 单位锚 = 立绘中心（高度感知 0.5H，z 随单位真实深度）
-      unitAnchor: (unit) => ({ x: unit.position.x, y: unit.position.y + unitH(unit) * 0.50, z: unit.position.z }),
+      unitAnchor: hitPoint,
       // 单位脚锚 = 落地爆心（火向上烧的爆发/光柱底部坐这里）
       unitFeet: (unit) => ({ x: unit.position.x, y: unit.position.y + unitH(unit) * 0.05, z: unit.position.z }),
       // 卡面（uiScene）→ 世界点：ui 投影回屏再反投世界相机（战线附近深度），
@@ -519,23 +499,6 @@ export const cardBeats = {
     });
   },
 
-  /**
-   * 卡牌转化/进阶的变换演出（fx/cardTransform.js 的 charReveal：焦化→燃烧尾迹→
-   * 白光新脸）。入口 = 手牌内被转化的对账路径（_syncCardContents 发现 defId 变化——
-   * **换脸由演出接管**（落幕一刻 applyBakedFace，勿先 setCard）；展示/持有位的转化
-   * 走 _transformBeat 的完整 staging。
-   */
-  _transformFx(id, card) {
-    const view = this._views.get(id);
-    if (!view || !card) return;
-    playCardTransform(view, card, { bakeFace: this._bakeFace });
-    // 体量呼吸裹在演出外（变换的重量感）：缓起 1.08 → 随白光收束回程
-    const s0 = view.scale.x || 1;
-    this.animator.animate(id, { scale: s0 * 1.08 }, {
-      durationMs: 300, ease: 'power1.out',
-      onComplete: () => this.animator.animate(id, { scale: s0 }, { durationMs: 420 }),
-    });
-  },
   // 转化闪变节拍（宾语身份跃迁的生效反馈主体）：蓄势下压 → 谷底起变换演出
   // （charReveal 双脸过渡接管换脸）→ 过冲弹起（演出并行）→ 回稳 → 新脸停留窗。
   // 停留窗对齐演出全长（820ms），保证读得完白光收束后的新脸；且斩系
@@ -554,7 +517,11 @@ export const cardBeats = {
         // 谷底起变换演出（charReveal 接管换脸，
         // 金光粒子的职责由燃烧尾迹/白光承担）
         if (payload?.cardView) {
-          playCardTransform(view, payload.cardView, { bakeFace: this._bakeFace });
+          this._sounds?.play('steel', { rate: 1.24, volume: 0.86, pan: -0.15 });
+          playCardTransform(view, payload.cardView, {
+            mode: payload.cardView.subsystem === 'blade' ? 'edgeReveal' : 'charReveal',
+            bakeFace: this._bakeFace,
+          });
         }
         this.animator.animate(id, { scale: s0 * 1.42 }, { // 过冲弹起（跃迁感）
           durationMs: 170,

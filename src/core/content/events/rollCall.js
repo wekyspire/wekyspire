@@ -3,22 +3,22 @@ import { healPlayer, grantManaBonus } from '../../run/runEffects.js';
 
 encounter(2, {
   id: 'rollCall', name: '缺席的那一声',
-  pages: [{ speaker: '旁白', text: '一把号角躺在湿漉漉的台阶上。它每吹一声，墙后就有人答到。吹到第三声，墙后静了。' }],
-  prompt: '号角把第三声又吹了一遍。',
+  pages: [{ speaker: '旁白', text: '墙后在点名。号角响一声，有人答一声到。第三声响过，没人答。' }],
+  prompt: '号角从墙洞里探出来，正对着你的耳朵。',
   choices: () => [
-    { id: 'answer', label: '大声答到', hint: '开战前魏启 +2。对阵点名号手与引雷铁卫，获战斗奖励' },
+    { id: 'answer', label: '喊一声“到”', hint: '开战前魏启 +2。对阵点名号手与引雷铁卫，获战斗奖励' },
     { id: 'sleep', label: '把头盔扣在号角上', hint: '恢复 14 生命' },
-    { id: 'listen', label: '等第三个人来', hint: '下场战斗初始魏启 +1，恢复 5 生命' },
+    { id: 'listen', label: '听听墙后的动静', hint: '下场战斗初始魏启 +1，恢复 5 生命' },
   ],
   resolve(run, choice, ctx) {
     const source = '点名';
     if (choice === 'answer') {
       grantManaBonus(ctx, 2, { source });
-      return { ...result('好。现在两人一组，拿迟到的那位练一下。', '点名号手'),
+      return { ...result('归队。……等会儿，你穿的谁的盔甲？', '点名号手'),
         outcome: { battle: ['lateBugler', 'wireGuard'] } };
     }
     if (choice === 'listen') grantManaBonus(ctx, 1, { source });
     healPlayer(ctx, choice === 'sleep' ? 14 : 5, { source });
-    return result(choice === 'sleep' ? '清静了。你坐下来，听了会儿雨。' : '水沟里钻出一只小蜗牛，冲号角伸了伸触角。');
+    return result(choice === 'sleep' ? '头盔里嗡嗡响了两下。你靠着墙，睡过了整轮点名。' : '“他调走几年了？”\n“表上还得点。”');
   },
 });

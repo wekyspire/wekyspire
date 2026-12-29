@@ -11,7 +11,7 @@ import { startPose } from '../../animator/PoseMixer.js';
 import { DRAW } from '../../animator/castPoses.js';
 import { drawCut } from './drawCut.js';
 import { cartoonNova } from './cartoonNova.js';
-import { unitH } from '../scripts/enemies/fxPieces.js';
+import { hitPoint, unitH } from '../scripts/enemies/fxPieces.js';
 
 // 爆裂术大爆炸的去重表（defId → 上次爆心演出的 performance.now()）
 const _novaRecent = new Map();
@@ -49,7 +49,7 @@ async function novaBlast(ctx, deps, { at, scale = 1, spread = 0 }) {
 
 // ---- 刀光方向语义（卡名后缀 = 数据）：…斩=竖劈斩、…劈=横扫劈、…刀舞=连击；缺省斜 ----
 const SLASH_VARIANTS = {
-  chop:  { angle: 1.38, ms: 320 },   // 斩：竖置（近垂直，微偏读作「劈落」）
+  chop:  { angle: 0.84, dir: -1, ms: 320 },   // 斩：循牌画裂纹自右上向左下落刃
   sweep: { angle: 0.10, ms: 340 },   // 劈：横置
   combo: { jitter: 0.85, ms: 210 },  // 刀舞：逐击随机斜率 + 短促
   diagonal: { angle: -0.30, ms: 300 }, // 缺省
@@ -165,7 +165,7 @@ export async function runDotTickBeat(ctx, deps, { unit, tag, dealt }) {
   if (!unit) return;
   const s = unit._baseScale ?? 1;
   const k = Math.min(1.6, Math.max(0.7, Math.sqrt((dealt || 1) / 12)));
-  const chest = { x: unit.position.x, y: unit.position.y + unitH(unit) * 0.50, z: unit.position.z };
+  const chest = hitPoint(unit);
   const feet = { x: unit.position.x, y: unit.position.y + 0.6 * s, z: unit.position.z };
   if (tag === 'burn') {
     deps.particles?.spawn?.(chest.x, chest.y, {
@@ -203,7 +203,7 @@ export async function runDotTickBeat(ctx, deps, { unit, tag, dealt }) {
 
 /**
  * 在伤害节拍跑一次命中演出（units.js _damageHit 经 _fxRunScript 调用，
- * fire-and-forget 不占节拍时序）。锚点口径：胸口锚 = 立绘中心（unitH × 0.50），
+ * fire-and-forget 不占节拍时序）。锚点口径：胸口锚 = 施术瞄准点（hitPoint），
  * 脚边锚 = 落地爆心（火向上烧）。fromX = 攻击来向（拳面镜像）。
  * projSync（投射物抵达门，projectileTrack.js）：tracked = 施术拍发射的飞行
  * （await gate() 等真实抵达）；owned = 本拍自持发射（火花乱射——发完 arcProjectile
@@ -212,7 +212,7 @@ export async function runDotTickBeat(ctx, deps, { unit, tag, dealt }) {
 export async function runDamageBeat(ctx, deps, { fx, unit, dealt, fromX = null, projSync = null }) {
   if (!fx || !unit) return;
   const s = unit._baseScale ?? 1;
-  const chest = { x: unit.position.x, y: unit.position.y + unitH(unit) * 0.50, z: unit.position.z };
+  const chest = hitPoint(unit);
   const feet = { x: unit.position.x, y: unit.position.y + 0.6 * s, z: unit.position.z };
   switch (fx.kind) {
     case 'slash':
@@ -244,7 +244,7 @@ export async function runDamageBeat(ctx, deps, { fx, unit, dealt, fromX = null, 
         });
       }
       await slashSweep(ctx, deps, {
-        at: chest, angle, ms: v.ms,
+        at: chest, angle: angle * (v.dir ?? 1), dir: v.dir ?? 1, ms: v.ms,
         // 焰刃：下限抬高（火刀要罩住敌人全身）+ 上移避开血条 + 弧更弯（火舌感）
         scale: flame ? Math.max(slashScaleFor(dealt), 0.9) : slashScaleFor(dealt),
         color: look.color, fringe: look.fringe,
@@ -262,12 +262,9 @@ export async function runDamageBeat(ctx, deps, { fx, unit, dealt, fromX = null, 
     }
     case 'punch': {
       const dir = fromX != null ? Math.sign(unit.position.x - fromX) || 1 : 1;
-      const s = unit._baseScale ?? 1;
-      // 拳锚明显高于胸口（4.9×scale）——胸口锚与血条同位互相污染
-      const at = { x: unit.position.x, y: unit.position.y + 4.9 * s, z: unit.position.z };
       await punchImpact(ctx, deps, {
-        at, dir,
-        scale: Math.max(punchScaleFor(dealt, fx.heavy), 0.8),
+        at: chest, dir,
+        scale: Math.max(punchScaleFor(dealt, fx.heavy), Math.min(1.45, Math.max(0.92, unitH(unit) / 18))),
         ms: fx.heavy ? 340 : fx.rapid ? 200 : 260,
         sparkCount: fx.heavy ? 26 : 14,
         lampIntensity: fx.heavy ? 950 : 620,
@@ -286,12 +283,10 @@ export async function runDamageBeat(ctx, deps, { fx, unit, dealt, fromX = null, 
       // 空形拳兑付：施术拍的静场在此炸开（静极而动）——全白重击 + 白闪 + 大震
       // + 冷白落地尘。量级顶格（55 真伤是 S 签名的全部赌注）
       const dir = fromX != null ? Math.sign(unit.position.x - fromX) || 1 : 1;
-      const s = unit._baseScale ?? 1;
-      const at = { x: unit.position.x, y: unit.position.y + 4.9 * s, z: unit.position.z };
       ctx.spawn((c) => screenFlash(c, deps, { intensity: 0.5, ms: 200, attackMs: 40 }));
       deps.shake?.impulse?.(3.2);
       await punchImpact(ctx, deps, {
-        at, dir,
+        at: chest, dir,
         scale: Math.min(2.6, Math.max(punchScaleFor(dealt, true), 1.2) * 1.15),
         ms: 380,
         color: [1.0, 1.0, 1.0], hot: [1.7, 1.7, 1.8], rim: [1.2, 1.3, 1.6],
@@ -306,7 +301,7 @@ export async function runDamageBeat(ctx, deps, { fx, unit, dealt, fromX = null, 
     case 'fireburst': {
       if (fx.proj === 'tracked') await projSync?.gate();   // 等投射物真实抵达再爆
       await fireBurst(ctx, deps, {
-        at: feet,
+        at: fx.ground ? feet : chest, centered: !fx.ground,
         scale: fireScaleFor(dealt) * (fx.ground ? 0.9 : 1.0),
         ms: fx.ground ? 480 : 420,
         // 火雨落地：火花压低贴地横向铺（坠感余韵）；火球落点：向上迸（爆感）
@@ -362,7 +357,7 @@ export async function runDamageBeat(ctx, deps, { fx, unit, dealt, fromX = null, 
         await projSync?.gate();   // 点火链：施术拍点种的投射物落定再引燃
       }
       await fireBurst(ctx, deps, {
-        at: feet,
+        at: chest, centered: true,
         // 引燃是「点」不是「爆」：下限 0.72（下限过高会让 0 伤点种也烧出火球级）
         scale: Math.max(0.72, fireScaleFor(dealt) * 0.9),
         ms: 420,

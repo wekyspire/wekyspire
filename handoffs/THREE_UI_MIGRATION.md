@@ -103,7 +103,7 @@
 | 拾取 | `picker/Picker.js`：`addPickable(id, obj, {kind, space})`、`pick()`、`hover()`（发 `TOOLTIP_SHOW/MOVE/HIDE`）、隐藏对象不可命中 | BattleStage 已接（`:171`）；**MapStage 未接** |
 | 状态件先例 | `TopResourceBarObject.js`（金币 + 遗物槽，含签名 diff 免重烘）、`PlayerStatusObject.js` | `MapStage` 已在用 |
 
-### 1.3 四个缺口（管道 / 原语 / tooltip 转发 / 滚动）
+### 1.3 迁移前的四个缺口（现行输入与词条见 §2.3）
 
 1. **管道**：`MapStage.js:25` 构造器不接收 picker；`App.vue:96-104` 的 `onPointer` 硬编码
    「只转发 battleStage，且限 `gameStage === 'battle'`」。塔楼层/房间层**没有任何 canvas 内交互通道**。
@@ -170,30 +170,12 @@ onPanelIntent({ kind: 'room', action: 'spin' });        // → runController 分
 
 **不得**把这些写成 `layout/LayoutEngine.js` 的新分支——那是手牌专用力学，继续专物专用。
 
-### 2.3 输入路由与 tooltip 转发（P0 的两件交付物）
+### 2.3 输入路由与 tooltip 转发（0.21.0 校正）
 
-- **指针路由**：`MapStage` 增 `new Picker({ stageManager, bus })` + `handlePointerMove/Down/Up(x,y)`
-  （照抄 `BattleStage.js:171`、`:1325-1331`，含 hover 前 `uiScene.updateMatrixWorld(true)`）。
-  `App.vue` 的 `onPointer` 改为「转发给当前舞台」：`battle` → battleStage，其余 → mapStage。
-- **bus 选择（已定）**：用 run 级 `animBus`——它在 `runController.js:80` 创建一次、
-  以 `frontendBus` 注入每场战斗（`:178`），**跨阶段存活**，正是 rest 阶段也需要的生命周期。
-- **tooltip 转发管道（v1 漏项，P0 必须建）**：新增一个**常驻**转发器（挂在 `App.vue`
-  或 `TooltipOverlay` 层，不随 `gameStage` 卸载），订阅 `animBus` 的
-  `TOOLTIP_SHOW/MOVE/HIDE` → 调 `tooltipHub` 的 `tooltipShow/Move/Hide`。
-  订阅关系：
-
-  ```
-  rest 阶段：MapStage.Picker ──animBus──▶ [常驻转发器] ──▶ tooltipHub ──▶ TooltipOverlay(DOM)
-  战斗阶段：BattleStage.Picker ──frontendBus(=animBus)──▶ BattleHud(现有转发器) ──▶ tooltipHub
-  DOM 源：  CardFacePreview ──(直调 tooltipHub)──▶ tooltipHub        ← 随面板迁移逐步退役
-  ```
-
-  注意两条转发器会**同时**存在（BattleHud 战斗中挂载、常驻器始终在）。**必须避免同一事件被转发两次**：
-  常驻转发器只在 `gameStage !== 'battle'` 时消费，或改为把 BattleHud 的转发职责整体移入常驻器
-  （二选一，P0 内定，并在契约/视觉门里锁住「战斗内 tooltip 不抖动」）。
-- **键盘不变**：`App.vue:124` 的 Esc 是 window 全局监听，与 DOM 无关。
-- **面板显示时屏蔽世界层拾取**（等价于现状 DOM 面板盖住 canvas）：由 Picker 优先级 + `ownsHit` 保证，
-  须进验收。
+- `App.vue` 把指针交给当前舞台。战后奖励仍在 `BattleStage` 上。选卡、选遗物和特写打开时由 `stagePickerKit` 限定命中范围。
+- `a340f25` 起，战斗使用独立的 `battleBus`。塔楼、房间和结算使用 `animBus`。战斗桥和 `BattleHud` 会在领取奖励之前卸载，挂在 HUD 上的监听器收不到奖励牌的悬停消息。
+- 由 `runController` 调一次 `attachTooltipForwarding(animBus, battleBus)`，整局销毁时摘掉。观战由 `WatchApp` 接远程桥的总线。每条总线只转发一次，统一进 `tooltipHub` 和 `TooltipOverlay`。
+- 验收用 `node tools/testInteractionsBrowser.mjs checkHand`。等桥卸载后移动真实鼠标，检查 DOM 中的术语、卡牌和效果提示，点词条领取卡牌，再检查浮层已收起。
 
 ### 2.4 演出
 

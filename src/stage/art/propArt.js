@@ -24,6 +24,26 @@ const ITEM_ART_URLS = typeof document !== 'undefined' ? indexArtUrls(
   import.meta.glob('../../assets/items/*.{png,jpg,jpeg,webp}', { eager: true, query: '?url', import: 'default' })
 ) : {};
 
+// 只共享解码结果的界面用这条路径。调用处的资源域持有返回值。
+export function createArtTexture(image, maxEdge = 0) {
+  if (!image?.width || !image.height) return null;
+  let source = image;
+  const edge = Math.max(image.width, image.height);
+  if (maxEdge > 0 && edge > maxEdge) {
+    source = document.createElement('canvas');
+    source.width = Math.max(1, Math.round(image.width * maxEdge / edge));
+    source.height = Math.max(1, Math.round(image.height * maxEdge / edge));
+    const ctx = source.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(image, 0, 0, source.width, source.height);
+  }
+  const tex = new THREE.Texture(source);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export class PropArtCache extends ArtImageCache {
   /**
    * @param urls 可选的 key → URL 表；缺省 = props/items 两张表。
@@ -58,12 +78,8 @@ export class PropArtCache extends ArtImageCache {
     if (!url) return null;
     const hit = this._textures.get(url);
     if (hit) return hit;
-    const img = this.getByUrl(url);
-    if (!img) return null;
-    const tex = new THREE.Texture(img);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
-    tex.needsUpdate = true;
+    const tex = createArtTexture(this.getByUrl(url));
+    if (!tex) return null;
     pinGpuResource(tex, `propArt:${url}`);
     this._textures.set(url, tex);
     return tex;

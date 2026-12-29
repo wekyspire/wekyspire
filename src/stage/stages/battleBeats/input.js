@@ -17,7 +17,7 @@ export const inputBeats = {
     // 查看器模态：悬浮照常走 Picker（卡面 token → tooltip:*、整卡 → hover 抬升，
     // 与手牌同链路），但屏蔽瞄准/拖拽等战斗交互
     if (this._viewer.opened) {
-      const hit = this.picker.hover(x, y);
+      const hit = this.picker.hover(x, y, h => this._viewer.ownsHit(h) || isDeckChipHit(h));
       this._syncButtonHover(null);
       this._syncChipHover(hit);   // chip（z 180）在查看器之上：hover 照常
       // 卡面 token（富文本/S 标）视作仍在悬浮所属卡：画廊抬升不中断（与手牌同语义）
@@ -51,7 +51,9 @@ export const inputBeats = {
       this._setDragTarget(this._targetableEnemyId(hit));
       return;
     }
-    const hit = this.picker.hover(x, y);
+    // 奖励背板并非可拾取物，先挡掉背后战场的词条。盖在上面的选卡器和牌组照常接管。
+    const modal = this._pickerKit.uiBusy ? this._pickerKit : (this._panel?.isModal ? this._panel : null);
+    const hit = this.picker.hover(x, y, modal ? h => modal.ownsHit(h) || isDeckChipHit(h) : null);
     // chip hover 先于模态路由同步（chip 在一切模态层之上：画廊/面板开着时也照常反馈）
     this._syncChipHover(hit);
     // 全屏选卡（战后删卡机会）：悬浮交它（候选卡抬起 + 卡面 hover）。
@@ -85,15 +87,34 @@ export const inputBeats = {
     this._setButtonState(key);   // 用缓存的上一次数据重烘（hover 已进签名）
     if (key === 'main') this._updateDoomMarks();
   },
+  // 鼠标拖出画布、触屏被系统接管或切到其他窗口时，原画布不会再收到抬起。
+  handlePointerCancel() {
+    this._modalDown = null;
+    if (this._aiming) this._cancelAiming();
+    if (this._dragging) {
+      const { id } = this._dragging;
+      this._dragging = null;
+      this._views.get(id)?.paper.hold(false);
+      this._setDragTarget(null);
+      if (this.animator.getState(id) === 'dragging') this.animator.enterIdle(id);
+    }
+    this.picker.clearHover();
+    this._setOverCard(null);
+    this._syncButtonHover(null);
+    this._syncChipHover(null);
+  },
+
   handlePointerDown(x, y) {
+    if (this._aiming || this._dragging) this.handlePointerCancel();
+    this._modalDown = null;
     if (this._viewer.opened) return; // 查看器内无按压语义（抬起时统一判定开/关）
     if (this._pick) return;          // 选卡覆盖层：点按语义在抬起时统一处理（不瞄准/不拖拽）
-    if (this._pickerKit.deckViewerOpen) return; // 卡组画廊模态：无按压语义（防止穿透到卡牌拖拽/瞄准）
-    if (this._pickerKit.cardPicker?.opened) {   // 全屏选卡（战后删卡机会）：滚动条拖拽从按下开始
-      this._pickerKit.routePointerDown?.(this.picker.pick(x, y), x, y);
+    if (this._pickerKit.uiBusy || this._panel) {
+      this.uiScene.updateMatrixWorld(true);
+      this._modalDown = this.picker.pick(x, y);
+      this._pickerKit.routePointerDown(this._modalDown, x, y);
       return;
     }
-    if (this._panel) return;         // 面板模态中：只走面板自己的点按（不拖牌/不瞄准）
     this.scene.updateMatrixWorld(true);
     this.uiScene.updateMatrixWorld(true);
     const hit = this.picker.pick(x, y);
@@ -117,6 +138,7 @@ export const inputBeats = {
         // **可选目标只剩一个时不进瞄准**：退化成免目标卡的拖拽交互（拖过出牌线即打出，
         // 目标自动取那唯一的候选人）——单目标也**不要**"点一下就出牌"，出牌手势必须
         // 一致（"点按"在手牌里没有语义，误触代价太大）。
+        this._views.get(hit.id)?.paper.hold(true);
         const targetMode = proj?.hand.find(c => c.uniqueID === hit.id)?.targetMode ?? 'none';
         const solo = (targetMode === 'enemy' || targetMode === 'ally')
           ? this._soloTargetId(targetMode) : null;
@@ -139,7 +161,17 @@ export const inputBeats = {
     this.uiScene.updateMatrixWorld(true);
     // 「卡组」chip：最高层常驻入口——先于一切模态分支（画廊/面板/选卡开着也能按；
     // 画廊开着时再点一次 = 关闭）。舞台直达路由，不经结算仲裁 → 演出/敌方回合照常可用。
-    if (isDeckChipHit(this.picker.pick(x, y))) {
+    const down = this._modalDown;
+    this._modalDown = null;
+    const released = this.picker.pick(x, y);
+    if (this._pickerKit.uiBusy || this._panel) {
+      if (!this._pickerKit.isClick(down, released)) return;
+    } else if (down) return; // 按下时的面板已被收走，松手不能操作底下的手牌
+    if ((this._aiming || this._dragging) && isDeckChipHit(released)) {
+      this.handlePointerCancel();
+      return;
+    }
+    if (isDeckChipHit(released)) {
       this._onIntent?.({ action: 'deckViewToggle' });
       return;
     }
@@ -149,8 +181,8 @@ export const inputBeats = {
       return;
     }
     // 全屏选卡 / 面板模态：只由它们自己处理点击（背板外的战场物件一律不响应）
-    if (this._pickerKit.routeClick(this.picker.pick(x, y))) return;
-    if (this._panel) { this._panel.onClick(this.picker.pick(x, y)); return; }
+    if (this._pickerKit.routeClick(released)) return;
+    if (this._panel) { this._panel.onClick(released); return; }
     const proj = this._snapshot;
     const pending = proj?.pendingInput?.request ?? null;
 
@@ -187,6 +219,7 @@ export const inputBeats = {
     if (this._dragging) {
       const { id, soloTarget } = this._dragging;
       this._dragging = null;
+      this._views.get(id)?.paper.hold(false);
       this._setDragTarget(null);
       const world = this._worldAt(x, y, 30); // 出牌线判定与拖拽同深
       // 松手点在存活敌人身上 → 指定目标打出；否则**过出牌线**才打出（与免目标卡同一条闸）。
@@ -267,6 +300,7 @@ export const inputBeats = {
   },
   // 瞄准收尾：清状态 + 藏箭头 + 重排手牌（去高亮/收撑开）。卡全程未离锚点，无需归位
   _cancelAiming() {
+    this._views.get(this._aiming?.id)?.paper.hold(false);
     this._aiming = null;
     this._arrow.hide();
     this._setDragTarget(null);

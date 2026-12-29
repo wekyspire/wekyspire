@@ -68,15 +68,13 @@ registerEffect({
   }],
 });
 
-// 防御（EFFECTS.md 词条）：受到的伤害减少层数层。各单位 base 防御由 PreBattle 统一
-// 转入效果轨（battleRoot），此后增减一律 AddEffect。常驻不衰减；结算公式读
-// getStat('defense') 不变，pierce/fixed 照旧绕过。
+// 伤害公式只从防御效果取值。常态层数在入场和破防恢复时写入。
 registerEffect({
   id: 'defense',
   type: 'buff',
   stacking: 'count',
   name: '防御',
-  description: '受到的伤害减少层数层。',
+  description: '每层使受到的伤害减少 1 点。穿透、固定伤害及灵体下的伤害除外。',
   icon: '🧱',
   color: 'gray',
   statModifiers: { defense: (stacks) => stacks },
@@ -535,14 +533,14 @@ registerEffect({
   id: 'stun',
   type: 'debuff',
   stacking: 'count',
-  name: '晕眩',
+  name: '眩晕',
   description: '回合行动时跳过行动，然后层数减少 1。',
   icon: '💫',
   color: 'gray',
   subscriptions: (unit) => [{
     when: AIActInstruction,
     phase: 'pre',
-    filter: (instr) => instr.unit === unit,
+    filter: (instr) => instr.unit === unit && !unit.guard?.broken,
     react: (instr, ctx) => ctx.kernel.veto(instr, 'stun', [
       new AddEffectInstruction({ target: unit, effectId: 'stun', stacks: -1 }),
     ]),
@@ -729,7 +727,7 @@ registerEffect({
   type: 'buff',
   stacking: 'count',
   name: '纯净',
-  description: '抵消一次负面效果赋予，层数减少 1。无法抵消破防造成的晕眩。',
+  description: '抵消一次负面效果赋予，层数减少 1。无法抵消破防造成的眩晕。',
   icon: '✨',
   color: 'blue',
   subscriptions: (unit) => [{

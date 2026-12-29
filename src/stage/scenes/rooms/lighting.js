@@ -46,6 +46,14 @@ function makeMoonlight(intensity) {
 }
 
 export const LIGHTING_PRESETS = {
+  // 南孚宫。朦胧的雷雨天，左廊的灯和当班的柜台各借一盏反弹光。
+  palace: {
+    hemi: [0x414550, 0x322f30, 1.04],
+    moon: 1.08, fill: 0.14, bounce: [[133, 102], [126, 93]],
+    battleGlow: [0xb3babe, 4820, 190], centerFill: [0xa5aebc, 3370, 164],
+    fire: { base: 0, dist: 98, cap: 0 },
+    tint: { base: [0.54, 0.55, 0.59], fireGain: [0.18, 0.18, 0.2], radius: 54 },
+  },
   // 对比度总处方：
   // 环境光一律压到 ~1.0/0.12——逐项单开都不亮，叠加却把全场洗成牛奶蓝（衰减都很慢：
   // hemi 无衰减、fill 平行光无衰减、火 decay 1.8 + 十余盏互叠是最大洗墙源）。
@@ -99,6 +107,18 @@ export const LIGHTING_PRESETS = {
   // 营地&训练场（休息房）：**火光主导的暖调**——与赌厅"中央暖金吊灯撑亮度"不同，
   // 这里的光源是地上的篝火/火盆（火点光基数更高、罩得更远、盏数更多），环境光压到最低
   // （"暗处围着火"的营地感），再留一道高窗月光做冷暖对比。
+  // 哨所只有火盆照暖角色，余光来自门下的冷反射。留一个火位给营火，别处不借火发亮。
+  winterCamp: {
+    hemi: [0x58647a, 0x212334, 0.85],
+    moon: 0.55, fill: 0.21,
+    bounce: [[67, 80], [96, 80]],
+    battleGlow: [0x9caec6, 2700, 144],
+    centerFill: [0x97afc9, 3300, 139],
+    fire: { base: 760, dist: 67, cap: 1 },
+    lamp: { color: 0xffbf88, base: 440, dist: 65, cap: 1 },
+    focus: { color: 0xd8d4ca, base: 830, dist: 58, offset: 15, dim: 0.4, rise: 3.8, lift: 0.13 },
+    tint: { base: [0.45, 0.52, 0.65], fireGain: [0.36, 0.18, 0.07], radius: 30 },
+  },
   camp: {
     hemi: [0x453a34, 0x2a221c, 1.05],
     moon: 0.6,                           // 高窗透进一点月光：给暖火光做冷暖对比
@@ -260,13 +280,13 @@ export function createLighting(key, fireAnchors = [], lampAnchors = []) {
   // 相位**（确定性：由坐标派生，同布局重放一致）。
   const torches = [];
   for (const a of fireAnchors.slice(0, preset.fire.cap)) {
-    const light = new THREE.PointLight(desatFire(P.fireLight), preset.fire.base, preset.fire.dist, 1.8);
+    const light = new THREE.PointLight(a.color ?? desatFire(P.fireLight), preset.fire.base, preset.fire.dist, 1.8);
     light.position.set(a.x, a.y + 3, a.z + 2);
     group.add(light);
     const seed = a.x * 7.13 + a.z * 3.71;
     const freq = 0.72 + hash01(seed) * 0.6;   // 0.72~1.32 倍频：彻底打散齐闪节奏
     torches.push({
-      x: a.x, y: a.y, z: a.z, light,
+      x: a.x, y: a.y, z: a.z, light, campfire: a.campfire,
       phase: hash01(seed + 13.7) * Math.PI * 2,
       w1: 11 * freq, w2: 23 * freq,
       intensity: 1, emitterAcc: 0,
@@ -365,9 +385,11 @@ export function createLighting(key, fireAnchors = [], lampAnchors = []) {
       t.intensity = 1
         + 0.16 * Math.sin(time * t.w1 + t.phase)
         + 0.08 * Math.sin(time * t.w2 + t.phase * 1.7);
+      const level = t.campfire?.heat ?? 1;
+      t.intensity *= level;
       t.light.intensity = preset.fire.base * t.intensity * periph * mood.fireGain;
       if (particles) {
-        t.emitterAcc += dt * FLAME_RATE;
+        t.emitterAcc += dt * FLAME_RATE * level;
         while (t.emitterAcc >= 1) {
           t.emitterAcc -= 1;
           // 火星粒子：尺寸小、颜色暗（加色+bloom 偏移下亮色会过曝刺眼）

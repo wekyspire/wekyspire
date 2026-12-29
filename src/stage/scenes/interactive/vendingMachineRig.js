@@ -13,49 +13,23 @@
 import * as THREE from 'three';
 import { P, shade } from '../kit/index.js';
 import { bakeBoldText } from '../../objects/textBakers.js';
-import { goodsArtTexture } from '../../art/goodsArt.js';
+import { goodsArtImage } from '../../art/goodsArt.js';
 import { UI_FONT } from '../../richtext/uiFont.js';
 import { releaseGpuResource, replaceGpuResource } from '../../gpuResources.js';
 
-// 货品种类 → 无美术时的占位色/字（与 shop.js 的 kind 口径一致：potion/apple/relic/pack）
-const KIND_TINT = {
-  potion: () => P.potionRed,
-  apple: () => P.potionGreen,
-  relic: () => P.potionBlue,
-  pack: () => P.gold,
-};
-const KIND_GLYPH = { potion: '药', apple: '果', relic: '遗', pack: '包' };
-const tintOfKind = (kind) => (KIND_TINT[kind] ?? (() => shade(P.wax, -0.1)))();
+import { drawGoodsIcon } from '../../art/goodsIcon.js';
 
 const DOOR_OPEN = 0.3;      // 柜门荡开/合上时长（秒）
 const DROP_T = 0.42;        // 货物落下时长
 
 // 商品卡（机器局部单位，机器再整体放大 2.2）。宽高比 = 烘焙画布 256×360。
-const CARD = { w: 0.9, h: 1.2, gap: 0.06 };
+const CARD = { w: 1.05, h: 1.52, gap: 0.035 };
 const CARD_PX = { w: 256, h: 360 };
 
 const PRICE_OK = '#ffd75e';      // 买得起：金
 const PRICE_NO = '#ff6060';      // 买不起：红
 
 /** three 的调色板 token 是**数值** hex（`shade` 返回 number）——canvas 的 fillStyle 只吃字符串。 */
-const cssHex = (n) => `#${(n >>> 0).toString(16).padStart(6, '0').slice(-6)}`;
-
-/** 圆角矩形路径（无 roundRect 依赖：headless 版 Chromium 不一定有）。 */
-function roundRect(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
-}
-
-/** 单行文本，超宽自动降字号（价格/名称都不许溢出货盘）。 */
 function fitText(ctx, text, { fontPx, maxW, weight = 'normal' }) {
   let px = fontPx;
   ctx.font = `${weight} ${px}px ${UI_FONT}`;
@@ -73,7 +47,7 @@ function fitText(ctx, text, { fontPx, maxW, weight = 'normal' }) {
  * 文字直接浮在图下方（黑描边保证在亮柜内也读得清）。
  * @returns {{texture, canvas}}
  */
-function bakeCard(item, artTex) {
+function bakeCard(item, img) {
   const { w: W, h: H } = CARD_PX;
   const canvas = document.createElement('canvas');
   canvas.width = W;
@@ -82,28 +56,12 @@ function bakeCard(item, artTex) {
   const afford = item.affordable !== false;
   // ① 商品图（有美术用美术；没有就色块 + 一个字，占位阶段也读得出是什么）
   const AX = 10, AY = 8, AW = W - 20, AH = 186;
-  const img = artTex?.image ?? null;
   if (img) {
     const k = Math.min(AW / img.width, AH / img.height);
     const dw = img.width * k, dh = img.height * k;
     ctx.drawImage(img, AX + (AW - dw) / 2, AY + (AH - dh) / 2, dw, dh);
   } else {
-    roundRect(ctx, AX + AW * 0.22, AY + 10, AW * 0.56, AH - 20, 12);
-    ctx.fillStyle = cssHex(shade(tintOfKind(item.kind), -0.05));
-    ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = 'rgba(0,0,0,0.55)';
-    ctx.stroke();
-    ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = 'rgba(0,0,0,0.85)';
-    ctx.lineWidth = 4;
-    ctx.lineJoin = 'round';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const g = KIND_GLYPH[item.kind] ?? '物';
-    fitText(ctx, g, { fontPx: 72, maxW: AW * 0.5 });
-    ctx.strokeText(g, W / 2, AY + AH / 2);
-    ctx.fillText(g, W / 2, AY + AH / 2);
+    drawGoodsIcon(ctx, item.kind);
   }
   // ② 名称（白字黑边；太长就缩字号）
   const name = item.name ?? item.label ?? '';
@@ -113,12 +71,12 @@ function bakeCard(item, artTex) {
   ctx.strokeStyle = 'rgba(0,0,0,0.9)';
   ctx.lineWidth = 5;
   ctx.fillStyle = '#ffffff';
-  fitText(ctx, name, { fontPx: 30, maxW: W - 30 });
+  fitText(ctx, name, { fontPx: 43, maxW: W - 14 });
   ctx.strokeText(name, W / 2, 224);
   ctx.fillText(name, W / 2, 224);
   // ③ 价格（**买不起 = 红字**已经说清"钱不够"，不另加「金币不足」小字）
   const price = `${item.price} 金`;
-  fitText(ctx, price, { fontPx: 54, maxW: W - 30 });
+  fitText(ctx, price, { fontPx: 55, maxW: W - 16 });
   ctx.lineWidth = 7;
   ctx.strokeStyle = 'rgba(0,0,0,0.92)';
   ctx.strokeText(price, W / 2, 296);
@@ -131,7 +89,7 @@ function bakeCard(item, artTex) {
 }
 
 export function createVendingMachineRig({
-  object, parts, seed = 'vending', art = goodsArtTexture, onDispensed = null,
+  object, parts, seed = 'vending', art = goodsArtImage, onDispensed = null,
 } = {}) {
   const body = parts?.body ?? object;
   const door = parts?.doorPivot ?? null;
@@ -144,11 +102,12 @@ export function createVendingMachineRig({
   if (marquee) marquee.material = new THREE.MeshBasicMaterial({ color: shade(P.wax, 0.35) });
   if (display) display.material = new THREE.MeshBasicMaterial({ color: shade(P.wax, 0.2) });
   const flapBaseZ = flap?.position.z ?? 0;
+  const displayBase = new THREE.Color(shade(P.wax, 0.2));
   const marqueeBase = marquee ? new THREE.Color(shade(P.wax, 0.35)) : null;
 
   const st = {
     t: 0,
-    phase: Math.random() * 10,
+    phase: (object.position.x * 0.25 + object.position.z) % (Math.PI * 2),
     capacity: slots.length,   // 一台能装几件（宿主据此切片货架）
     hover: 0,
     focus: 0,
@@ -203,10 +162,11 @@ export function createVendingMachineRig({
     if (!it) return;
     // 遗物立绘的 key = **遗物显示名**（与 art/relicArt.js 的约定一致）；其余按 kind 查道具/物品图
     const artKey = it.kind === 'relic' ? (it.name ?? '') : artKeyOfKind(it);
-    const artTex = artKey ? art(artKey) : null;
-    const key = `${it.kind}|${artKey}|${it.price}|${it.affordable !== false}|${artTex ? artTex.uuid : 'noart'}`;
+    const source = artKey ? art(artKey) : null;
+    const img = source?.image ?? source;
+    const key = `${it.kind}|${it.name ?? it.label}|${artKey}|${it.price}|${it.affordable !== false}|${img?.src ?? source?.uuid ?? 'noart'}`;
     if (key === tile.texKey) return;
-    const baked = bakeCard(it, artTex);
+    const baked = bakeCard(it, img);
     tile.texKey = key;
     replaceGpuResource(tile.mat, 'map', baked.texture);
     tile.mat.needsUpdate = true;
@@ -222,7 +182,7 @@ export function createVendingMachineRig({
     releaseGpuResource(tile.mesh.geometry);
     releaseGpuResource(tile.mat.map);
     releaseGpuResource(tile.mat);
-    goods.delete(tile.slot);
+    if (goods.get(tile.slot) === tile) goods.delete(tile.slot);
   }
 
   const _q = new THREE.Quaternion();
@@ -248,7 +208,12 @@ export function createVendingMachineRig({
         const tile = goods.get(s);
         if (tile) {
           // 刚卖掉 → 演出（演出期间卡片由动画接管，见 _playDispense）；本来就是空的 → 直接收掉
-          if (was && !was.sold && it?.sold) { tile.index = it.index; tile.item = it; _playDispense(tile); }
+          // 售出当帧即从可点货位移交给出货队列。后续快照不能提前拆掉还在下落的模型。
+          if (was && !was.sold && it?.sold) {
+            goods.delete(s);
+            tile.root.userData.token = null;
+            _playDispense(tile);
+          }
           else { disposeTile(tile); }
         }
         continue;
@@ -297,7 +262,7 @@ export function createVendingMachineRig({
         { dur: 0.18, fn: () => { if (flap) flap.position.z = flapBaseZ + 0.22; st.flash = 1; } },
         { dur: 0.22, fn: (k) => { if (flap) flap.position.z = flapBaseZ + 0.22 * (1 - k); } },
         { dur: DOOR_OPEN, fn: (k) => { if (door) door.rotation.y = -0.95 * (1 - k); } },
-        { dur: 0.1, fn: () => { disposeTile(tile); } },
+        { dur: 0, fn: () => { disposeTile(tile); } },
       ],
     };
   }
@@ -325,7 +290,8 @@ export function createVendingMachineRig({
 
   function update(dt, camera = null) {
     st.t += dt;
-    if (stepSeq(dt)) onDispensed?.(_lastDispensed);
+    const dispensed = _lastDispensed;
+    if (stepSeq(dt)) onDispensed?.(dispensed);
     st.hover += ((st.hoverTarget ?? 0) - st.hover) * Math.min(1, dt * 8);
     st.focus += ((st.focusTarget ?? 0) - st.focus) * Math.min(1, dt * 5);
     st.flash = Math.max(0, st.flash - dt * 2.6);
@@ -340,7 +306,7 @@ export function createVendingMachineRig({
     // 显示条：微闪（通电感；出货时压一档亮度让灯牌抢眼）
     if (display) {
       const flick = 0.96 + 0.04 * Math.sin(st.t * 9.1 + st.phase);
-      display.material.color.copy(new THREE.Color(shade(P.wax, 0.2)))
+      display.material.color.copy(displayBase)
         .multiplyScalar(flick * (1 - 0.35 * st.flash));
     }
     // 商品卡：正对相机 + 呼吸浮动 + hover 抬起 + 被拒摇头
@@ -355,8 +321,8 @@ export function createVendingMachineRig({
       const hovered = st.hoverGoods === tile.index;
       const bob = Math.sin(st.t * 1.8 + tile.index * 1.7) * 0.03;
       const shake = st.deny > 0 ? Math.sin(st.t * 46) * 0.075 * st.deny : 0;
-      tile.root.position.set(shake, tile.baseY + bob + (hovered ? 0.14 : 0), 0);
-      tile.root.scale.setScalar(1 + (hovered ? 0.07 : 0));
+      tile.root.position.set(shake, tile.baseY + bob + (hovered ? 0.07 : 0), 0);
+      tile.root.scale.setScalar(1 + (hovered ? 0.045 : 0));
       // 悬停/被拒：盘子整体提亮（乘算保色相）
       tile.mat.color.setScalar(hovered ? 1.18 : (st.deny > 0 ? 1 + 0.5 * st.deny : 1));
     }

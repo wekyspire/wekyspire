@@ -26,6 +26,11 @@ export const unitW = (u) => (
   u?._groundRadius ? u._groundRadius * 2 * (u._baseScale ?? 1) : unitH(u) * 0.8
 );
 
+// 远程投射、近战气浪和命中形状必须指向同一点，闪躲时仍打向原站位。
+export const hitPoint = u => ({
+  x: u.position.x, y: u.position.y + unitH(u) * 0.52, z: u.position.z,
+});
+
 // ============ 电弧束（静电毛球 zapChain 主体）============
 // **世界 Y 截面 ribbon 沿 3D 航线**（四顶点直写世界坐标，quad 变换恒等）：
 // 真实战斗的敌我纵深差有 ~75 世界单位（dungeon slots: 敌 z=-60 / 玩家 z=15），

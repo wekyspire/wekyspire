@@ -19,9 +19,8 @@ import MenuPopup from './components/MenuPopup.vue';
 import MenuDialog from './components/MenuDialog.vue';
 import TooltipOverlay from './components/TooltipOverlay.vue';
 import { fitGameFrame } from './frame.js';
-import { stopMusic, playWind, duckWind, stopWind, preloadAudio, mixTowerWind } from './audio.js';
+import { createFoley, stopMusic, playWind, duckWind, stopWind, preloadAudio, mixTowerWind } from './audio.js';
 import { audioPackInfo } from './audiopack.js';
-import { attachTooltipForwarding } from './tooltipForward.js';
 import { menuDialogState } from './menuDialog.js';
 import CutsceneOverlay from './overlay/CutsceneOverlay.vue';
 import SceneWipeOverlay from './overlay/SceneWipeOverlay.vue';
@@ -61,7 +60,6 @@ const renderFailure = shallowRef(null);
 const checkpoint = shallowRef(null);
 let stageManager = null;
 let mapStage = null;
-let detachTooltipForward = null; // 常驻 3D→tooltip 转发（随 ctrl 生命周期）
 
 const phase = ref('menu');      // 'menu' | 'game'（菜单级与游戏级的最外层切换）
 const menuOpen = ref(false);    // 游戏内弹出菜单（Esc）
@@ -175,10 +173,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 function newGame({ storyMode = false, loadSave = null, debugMode = false, route = 'body' } = {}) {
   if (renderFailure.value) return;
   ctrl.value?.dispose(); // 战斗舞台释放 + 挂起演出瞬落
-  detachTooltipForward?.();
-  detachTooltipForward = null;
   mapStage?.dispose();
-  mapStage = new MapStage({ onWeather: mixTowerWind });
+  mapStage = new MapStage({ onWeather: mixTowerWind, sounds: createFoley() });
   ctrl.value = createRunController({
     stageManager, mapStage, save: loadSave, storyMode, debugMode, route,
     // 要取此刻的 run。普通局中途操作过调试面板也可能已经转成了调试局。
@@ -188,9 +184,8 @@ function newGame({ storyMode = false, loadSave = null, debugMode = false, route 
     },
   });
   ctrl.value.debug.setToast((text) => showPopup('调试', text));   // 调试回执同时进全局 toast
-  // 地图舞台的输入通道 + 常驻 tooltip 转发：装配点在此（同时持有 stageManager 与 animBus）
+  // 地图舞台与房间共用局内总线。
   mapStage.attachInput({ stageManager, bus: ctrl.value.animBus });
-  detachTooltipForward = attachTooltipForwarding(ctrl.value.animBus);
   mapStage.setFloor(ctrl.value.run.floor, ctrl.value.run.totalFloors);
   mapStage.snapCameraToFloor();   // 读档起跑：相机直接锚到存档层（不播"从 1 层爬上来"的假爬升）
   stageManager.setStage(mapStage);
@@ -274,8 +269,6 @@ function toTitle() {
   stopWind();  // 风声床只随局存在
   ctrl.value?.dispose(); // 战斗舞台释放 + 挂起演出瞬落
   stageManager?.setStage(null); // 主菜单是 DOM，停止提交旧场景，回收 UI 后处理附件
-  detachTooltipForward?.();
-  detachTooltipForward = null;
   mapStage?.dispose();
   mapStage = null;
   ctrl.value = null;
@@ -324,6 +317,8 @@ function onWheel(e) {
 }
 const onPointerDown = onPointer('handlePointerDown');
 const onPointerUp = onPointer('handlePointerUp');
+const onPointerCancel = () => activeStage()?.handlePointerCancel?.();
+watch(menuOpen, open => { if (open) onPointerCancel(); });
 
 // 16:9 取景框（尺寸计算抽到 frame.js，观战页共用；框带 translateZ，内部一切
 // position:fixed 的 UI（面板/菜单/toast）以框为包含块，编排只依赖 16:9 画布）
@@ -334,8 +329,6 @@ function onRenderFailure(report) {
   renderFailure.value = recordRenderFailure(report);
   checkpoint.value = renderCheckpoint(ctrl.value?.run);
   gsap.globalTimeline.pause();
-  detachTooltipForward?.();
-  detachTooltipForward = null;
   ctrl.value?.dispose();
   stopMusic({ fadeOut: 0 });
   stopWind({ fadeOut: 0.15 });
@@ -365,6 +358,7 @@ onMounted(async () => {
   watch(() => settings.maxRenderRes, (t) => stageManager?.setMaxRenderHeight(RES_H[t] ?? Infinity));
   fitFrame();
   window.addEventListener('resize', fitFrame);
+  window.addEventListener('blur', onPointerCancel);
   stageManager.start();
   // 开屏预热样卡与施术面片，房间在幕间切换时首绘。?warmup=0 可关闭开屏预热。
   import('../stage/warmup.js').then(
@@ -373,11 +367,14 @@ onMounted(async () => {
     }),
   ).catch(() => {});
   void autoStartFromUrl();
-  // Esc = 游戏内弹出菜单开关（菜单级界面不响应；全局模态弹窗打开时让位，Esc 归弹窗取消）；
+  // Esc 先退房间特写，再开菜单。菜单和全局对话框优先接管自己的退出。
   // F9 = 调试面板开关（仅调试模式开着时响应——面板本身在同一条件下才渲染）
   keyHandler = (e) => {
     if (renderFailure.value) return;
     if (e.key === 'Escape' && phase.value === 'game' && !menuDialogState().open) {
+      if (e.repeat) return;
+      if (!menuOpen.value && ctrl.value?.cutscene.state.mode === 'idle' && !ctrl.value?.sceneWipe.state.active
+        && activeStage()?.handleRoomEscape?.()) return;
       menuOpen.value = !menuOpen.value;
       return;
     }
@@ -390,6 +387,7 @@ onMounted(async () => {
 });
 onBeforeUnmount(() => {
   window.removeEventListener('resize', fitFrame);
+  window.removeEventListener('blur', onPointerCancel);
   window.removeEventListener('keydown', keyHandler);
   ctrl.value?.dispose();
   mapStage?.dispose();
@@ -406,6 +404,8 @@ onBeforeUnmount(() => {
       @pointermove="onPointerMove"
       @pointerdown="onPointerDown"
       @pointerup="onPointerUp"
+      @pointercancel="onPointerCancel"
+      @pointerleave="onPointerCancel"
       @wheel="onWheel"
     ></canvas>
     <!-- 加载门 = index.html 静态启动壳（assetsReady 时已揭幕退场）；

@@ -33,9 +33,9 @@ export class ButtonObject extends THREE.Mesh {
   }
 
   /** 设置按钮数据（同签名不重烘）；返回是否发生了重烘。 */
-  setData({ label, sublabel = null, enabled = true, active = false } = {}) {
-    const sig = `${label}|${sublabel ?? ''}|${enabled}|${active}|${this.hovered}`;
-    this.data = { label, sublabel, enabled, active };
+  setData({ label, sublabel = null, enabled = true, active = false, coinCost = null, affordable = false } = {}) {
+    const sig = `${label}|${sublabel ?? ''}|${enabled}|${active}|${this.hovered}|${coinCost}|${affordable}`;
+    this.data = { label, sublabel, enabled, active, coinCost, affordable };
     if (sig === this._sig) return false;
     this._sig = sig;
     this._rebake();
@@ -67,9 +67,7 @@ export class ButtonObject extends THREE.Mesh {
     const active = this.data.active || (this.hovered && this.data.enabled);
     const baked = this._gpu.createWith(
       () => bakeButtonFace({
-        label: this.data.label ?? '',
-        sublabel: this.data.sublabel,
-        enabled: this.data.enabled,
+        ...this.data,
         active,
       }, { width: this._width, height: this._height }),
       (b) => b.texture,

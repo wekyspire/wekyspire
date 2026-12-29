@@ -8,11 +8,12 @@
 // 事件界面交互：对话框入场/文字渐显/选项错峰入场与确认回拍/
 // 继续指示呼吸/CG 缓推。全部纯呈现层（CSS 挂载动画 + 选项确认的 200ms 视觉拍），
 // 不改播放器闸门协议——点击推进与 choose 回执时序保持不动。
-import { computed, ref, watch } from 'vue';
+import { computed, ref, watch, onBeforeUnmount } from 'vue';
 
 const props = defineProps({ player: { type: Object, required: true } });
 const state = computed(() => props.player.state);
 const step = computed(() => state.value.step);
+const closing = computed(() => step.value?.type === 'backdrop');
 const page = computed(() => (step.value?.type === 'dialogue')
   ? step.value.pages[state.value.pageIndex] ?? null
   : null);
@@ -28,12 +29,19 @@ const cgDur = computed(() => {
 // 选项确认回拍：点选后先亮 200ms（选中项提亮、其余压暗）再 choose 开闸——
 // 结算与推进只发生在这之后（核心不感知这段视觉延迟）。同拍重复点击忽略。
 const chosenId = ref(null);
-watch(() => [state.value.step, state.value.pageIndex], () => { chosenId.value = null; });
+let choiceTimer = null;
+function resetChoice() {
+  clearTimeout(choiceTimer);
+  choiceTimer = null;
+  chosenId.value = null;
+}
+watch(() => [state.value.step, state.value.pageIndex], resetChoice);
+onBeforeUnmount(resetChoice);
 function confirmChoice(c) {
   if (chosenId.value || c.disabled) return;
   chosenId.value = c.id;
-  setTimeout(() => {
-    if (chosenId.value === c.id) props.player.choose(c.id);
+  choiceTimer = setTimeout(() => {
+    if (chosenId.value === c.id && !props.player.choose(c.id)) resetChoice();
   }, 200);
 }
 </script>
@@ -53,7 +61,7 @@ function confirmChoice(c) {
          CG 组（黑底衬 + 图 + 纱）不随剧本重挂：换页/换剧本时背景连续过渡，
            只有对白框重播入场拍（.box 按 state.script 重挂）。黑底衬保证 CG 淡入淡出
            窗口里只露黑、不透出底下的塔楼/房间渲染 -->
-    <div v-else-if="page" class="dialogue" :class="{ 'has-bg': !!step.bg }" @click="player.advance()">
+    <div v-else-if="page || closing" class="dialogue" :class="{ 'has-bg': !!step.bg, closing }" @click="player.advance()">
       <Transition name="bgb">
         <div v-if="step.bg" class="bgblack"></div>
       </Transition>
@@ -61,7 +69,7 @@ function confirmChoice(c) {
         <img v-if="step.bg" :key="step.bg" class="bgimg" :src="step.bg" alt="">
       </Transition>
       <div v-if="step.bg" class="scrim"></div>
-      <div :key="state.script" class="box">
+      <div v-if="page" :key="state.script" class="box">
         <div :key="state.pageIndex" class="page">
           <div class="speaker">
             <span class="speaker-text">{{ page.speaker }}</span>
@@ -111,6 +119,12 @@ function confirmChoice(c) {
 /* 对话框（**黑色半透明 flat 框**，方角厚边，UI_LANGUAGE） */
 .dialogue { position: absolute; inset: 0; cursor: pointer; background: rgba(5, 5, 5, .55); }
 .dialogue.has-bg { background: rgba(5, 5, 5, .38); }
+/* 末页点击收掉对白，仅留原背景随切幕一起淡黑。 */
+.dialogue.closing { cursor: default; }
+.dialogue.closing::after {
+  content: ''; position: absolute; inset: 0; background: #04060e;
+  animation: bgIn 300ms ease-out both;
+}
 /* CG 黑底衬：CG 在场期间垫一层不透明黑——淡入淡出窗口里露的是黑而非游戏场景 */
 .bgblack { position: absolute; inset: 0; background: #04060e; }
 .bgb-enter-active { transition: opacity 300ms ease; }

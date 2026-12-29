@@ -30,11 +30,12 @@ export default {
       const a = i * (Math.PI * 2 / 3) + 0.5;
       const rootR = 0.4, footR = 1.22, drop = 1.6;
       const leg = K.cyl({ color: shade(P.iron, -0.08), r: 0.15, rTop: 0.11, h: Math.hypot(footR - rootR, drop), seg: 5, family: 'metal' });
-      K.tilt(leg, 0, -a, -Math.atan2(footR - rootR, drop));
+      K.aim(leg, Math.cos(a) * (rootR - footR), drop, Math.sin(a) * (rootR - footR));
       const midR = (rootR + footR) / 2;
       g.add(K.put(leg, Math.cos(a) * midR, drop / 2, Math.sin(a) * midR));
     }
     // 炭盆：束腰鼓腹 + 盆沿箍圈（盆底离地约 1.6）；口内暗盘读作火塘空腔（同 vaseClay 瓮口）
+    g.add(K.put(K.cyl({ color: P.iron, r: 0.62, h: 0.19, seg: 8, family: 'metal' }), 0, 1.59, 0));
     g.add(K.put(K.lathe({ color: P.iron, profile: BOWL, seg: 8, family: 'metal' }), 0, 1.6, 0));
     g.add(K.put(K.cyl({ color: shade(P.iron, 0.08), r: 1.72, h: 0.14, seg: 8, family: 'metal' }), 0, 2.68, 0));
     g.add(K.put(K.cyl({ color: P.night, r: 1.5, h: 0.08, seg: 8, family: 'unlit' }), 0, 2.62, 0));
@@ -52,7 +53,7 @@ export default {
     }
     for (let i = 0; i < 3; i++) {
       const aa = r() * Math.PI * 2, rad = 0.25 + r() * 0.6;
-      g.add(K.put(K.sphereLo({ color: P.ember, r: 0.16 + r() * 0.1, seg: 0, jitter: 0.3, rng: r, family: 'unlit' }), Math.cos(aa) * rad, 3.0 + r() * 0.18, Math.sin(aa) * rad));
+      g.add(K.put(K.sphereLo({ color: lit ? P.ember : 0x402622, r: 0.16 + r() * 0.1, seg: 0, jitter: 0.3, rng: r, family: 'unlit' }), Math.cos(aa) * rad, 3.0 + r() * 0.18, Math.sin(aa) * rad));
     }
     if (banked) {
       // 炉灰下尚有暗金火星。把低矮火舌向一侧拨开，避免远看像两枚白色箭头。

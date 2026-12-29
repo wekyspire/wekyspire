@@ -14,24 +14,24 @@ import { pinGpuResource } from '../gpuResources.js';
 // 楼层语义表（小标尺刻度长短/配色 + 预告文案共用）：
 // len = 刻度长档（wu；current 档由标尺自身 HDR 通道接管，不在此表）；
 // color = 线体与符号的语义色（Boss 敌人红；金色只留给金钱相关 → market）；
-// label = 一句话身份（hover 冒泡/楼层预告标题）；hint = 可选副行（冒泡第二行用，可空）。
+// label = 一句话身份（hover 冒泡/楼层预告标题）。
 export const KIND_SEMANTICS = Object.freeze({
-  battle:    { draw: 'cross',    len: 2.7, color: 0xc9c9c9, label: '战斗',              hint: null },
-  elite:     { draw: 'crossOutline', len: 3.5, color: 0xc9c9c9, label: '精英战斗',      hint: null },
-  boss:      { draw: 'crown',    len: 4.6, color: 0xe85a5a, label: 'Boss',              hint: null },
-  rest:      { draw: 'triangle', len: 2.0, color: 0xa8c6e8, label: '营地与训练场',      hint: '篝火休整与训练' },
-  shop:      { draw: 'square',   len: 2.0, color: 0xa8c6e8, label: '商店',              hint: '售货机、老虎机与银行机' },
-  event:     { draw: 'question', len: 2.0, color: 0xa8c6e8, label: '事件',              hint: null },
-  challenge: { draw: 'flag',     len: 2.4, color: 0xeda24e, label: '挑战事件',          hint: '挑战精英、遭遇敌人或走安全小路' },
-  market:    { draw: 'coin',     len: 2.0, color: 0xe8c86a, label: '购物事件',          hint: '光顾商店或领取金币' },
-  restEvent: { draw: 'question', len: 2.2, color: 0xa8c6e8, label: '休息事件',          hint: '篝火休整或领取其它补给' },
-  myth:      { draw: 'gem',      len: 2.4, color: 0xc9a6e8, label: '断剑神龛',          hint: '肉鸽模式可选遗物、重铸符合条件的 A 阶卡或疗伤' },
-  gurpas:    { draw: 'star',     len: 2.3, color: 0xa8c6e8, label: '古尔帕斯之店',      hint: null },
-  nightPost: { draw: 'letter',   len: 2.3, color: 0xe8c86a, label: '夜班邮局',          hint: '捎信、逛商店或替铁卫值班' },
-  lastBoat:  { draw: 'boat',     len: 2.3, color: 0xa8c6e8, label: '末班渡船',          hint: '休整、捞云或帮船家缠缆绳' },
-  cloudGate: { draw: 'gate',     len: 3.0, color: 0xe8d9b6, label: '云上的门',          hint: '以胜利结算，或领取神龛奖励后挑战第四章' },
-  cloudReply: { draw: 'book',    len: 2.4, color: 0xc9a6e8, label: '云的背面',          hint: '在书里留下你对云的注解' },
-  lastFolio: { draw: 'scope',    len: 2.4, color: 0xc9a6e8, label: '倒着装的望远镜',    hint: '透过镜筒往下看，领取最后的神龛奖励' },
+  battle:    { draw: 'cross',    len: 2.7, color: 0xc9c9c9, label: '战斗' },
+  elite:     { draw: 'crossOutline', len: 3.5, color: 0xc9c9c9, label: '精英战斗' },
+  boss:      { draw: 'crown',    len: 4.6, color: 0xe85a5a, label: 'Boss' },
+  rest:      { draw: 'triangle', len: 2.0, color: 0xa8c6e8, label: '营地与训练场' },
+  shop:      { draw: 'square',   len: 2.0, color: 0xa8c6e8, label: '商店' },
+  event:     { draw: 'question', len: 2.0, color: 0xa8c6e8, label: '事件' },
+  challenge: { draw: 'flag',     len: 2.4, color: 0xeda24e, label: '挑战事件' },
+  market:    { draw: 'coin',     len: 2.0, color: 0xe8c86a, label: '购物事件' },
+  restEvent: { draw: 'question', len: 2.2, color: 0xa8c6e8, label: '休息事件' },
+  myth:      { draw: 'gem',      len: 2.4, color: 0xc9a6e8, label: '断剑神龛' },
+  gurpas:    { draw: 'star',     len: 2.3, color: 0xa8c6e8, label: '古尔帕斯之店' },
+  nightPost: { draw: 'letter',   len: 2.3, color: 0xe8c86a, label: '夜班邮局' },
+  lastBoat:  { draw: 'boat',     len: 2.3, color: 0xa8c6e8, label: '末班渡船' },
+  cloudGate: { draw: 'gate',     len: 3.0, color: 0xe8d9b6, label: '云上的门' },
+  cloudReply: { draw: 'book',    len: 2.4, color: 0xc9a6e8, label: '云的背面' },
+  lastFolio: { draw: 'scope',    len: 2.4, color: 0xc9a6e8, label: '倒着装的望远镜' },
 });
 
 // 预告与刻度用同一份固定事件映射。kind 仍来自宿主，绝不推算未知事件的掷取结果。

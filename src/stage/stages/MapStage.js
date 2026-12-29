@@ -10,7 +10,7 @@ import { TowerRulerObject } from '../objects/TowerRulerObject.js';
 import { floorGlyphKind } from '../objects/kindGlyphs.js';
 import { FloorPreviewObject } from '../objects/FloorPreviewObject.js';
 import { FloorChromeObject } from '../objects/FloorChromeObject.js';
-import { disposeObject3DResources, releaseGpuResource } from '../gpuResources.js';
+import { disposeObject3DResources, releaseGpuResource, retainGpuResource } from '../gpuResources.js';
 import { ZoneFrameObject } from '../objects/ZoneFrameObject.js';
 import { PanelObject } from '../objects/PanelObject.js';
 import { BubbleLayer } from '../objects/BubbleLayer.js';
@@ -49,7 +49,8 @@ const _swayLook = new THREE.Vector3();
 const _swayWorldUp = new THREE.Vector3(0, 1, 0);
 
 export class MapStage {
-  constructor({ onWeather } = {}) {
+  constructor({ onWeather, sounds } = {}) {
+    this._sounds = sounds;
     this._onWeather = onWeather;
     this.name = 'map';
     this.scene = new THREE.Scene();
@@ -95,11 +96,6 @@ export class MapStage {
     // 顶端居中资源行（金币数值 + 遗物槽；与战斗内同物同位）
     this._topBar = new TopResourceBarObject({ bakeLabel: this._bakeLabel });
     this.uiScene.add(this._topBar);
-    this._unsubArt = this._unitArt.addOnLoad(() => {
-      this._applyAvatar();
-      // 水晶/金币的晚到补挂由 PlayerStatusObject 自身的 onLoad 订阅负责（unitArt 已注入）
-    });
-    this._applyAvatar();
 
     this._unsubTick = null;
     this._unsubCardArt = null; // 卡图到图 → 面板卡面重烘
@@ -112,6 +108,8 @@ export class MapStage {
     // bus 传 getter：总线在 attachInput 里才注入，而界面是惰性创建的——传快照值会让
     // 之后创建的界面永远拿不到 tooltip 出口。
     this._pickerKit = createStagePickerKit({
+      sound: sounds?.play,
+      particleContext: () => ({ manager: this._sm, view: this.renderView }),
       uiScene: this.uiScene,
       getPicker: () => this._picker,
       bakeFace: this._bakeFace,
@@ -303,7 +301,7 @@ export class MapStage {
       this.uiScene.add(g);
       gsap.to(g.scale, { x: 1, y: 1, duration: 0.14, ease: 'back.out(2.5)' });
     }
-    this._relicFlights.add(g);
+    this._trackRelicGhost(g);
     if (!to) {   // 无落点（面板未开等）：原地淡出
       g.userData.tw = gsap.to(g.material, {
         opacity: 0, duration: 0.2,
@@ -326,11 +324,19 @@ export class MapStage {
     return g;
   }
 
+  // 装卸意图会立即重建背包和顶栏，图标仍要飞到落点。
+  _trackRelicGhost(g) {
+    if (this._relicFlights.has(g)) return;
+    retainGpuResource(g.material.map, 'relicFlight');
+    this._relicFlights.add(g);
+  }
+
   _disposeRelicGhost(g, onDone) {
-    this._relicFlights.delete(g);
+    if (!this._relicFlights.delete(g)) return;
     this.uiScene.remove(g);
     releaseGpuResource(g.geometry);
-    releaseGpuResource(g.material);   // map 归槽位/图标缓存共享，只弃材质
+    releaseGpuResource(g.material.map);
+    releaseGpuResource(g.material);
     onDone?.();
   }
 
@@ -410,6 +416,7 @@ export class MapStage {
       if (!srcMat.map) ghost.material.color.set(0x1c1c1c);
       ghost.position.z = 60;   // 压过面板/窄条的一切
       this.uiScene.add(ghost);
+      this._trackRelicGhost(ghost);
       const sp = slot.getWorldPosition(new THREE.Vector3());
       this._topBarDrag = { relicId: press.relicId, index: press.index, ghost, from: { x: sp.x, y: sp.y } };
       this._bus?.emit(EventNames.TOOLTIP_HIDE, {});   // 拖拽中悬停 tooltip 让位（盖住 ghost/框）
@@ -592,7 +599,8 @@ export class MapStage {
     if (!this._picker) return;
     this.uiScene.updateMatrixWorld(true);
     this.scene.updateMatrixWorld(true);   // 敌人预告在世界场景（billboard 拾取要世界矩阵）
-    const hit = this._picker.hover(x, y);
+    const hit = this._picker.hover(x, y, this._pickerKit.uiBusy
+      ? h => this._pickerKit.ownsHit(h) || isDeckChipHit(h) : null);
     this._deckChip.setHovered(isDeckChipHit(hit)); // chip 在模态层之上：路由前先同步
     this._ruler.setHover(TowerRulerObject.floorOfPickId(hit?.id));
     this._ruler.setPointer(rulerPt);
@@ -700,7 +708,7 @@ export class MapStage {
     const hit = this._picker.pick(x, y);
     const down = this._downHit;
     this._downHit = null;
-    if (!down || !hit || down.kind !== hit.kind || down.id !== hit.id) return;
+    if (!this._pickerKit.isClick(down, hit)) return;
     // 「卡组」chip：最高层常驻入口——先于模态路由（面板/选卡/画廊开着也能按）
     if (isDeckChipHit(hit)) { this._onIntent?.({ action: 'deckViewToggle' }); return; }
     if (this._pickerKit.routeClick(hit)) return;   // 特写点任意处退出 / 全屏界面接管
@@ -721,15 +729,6 @@ export class MapStage {
     if (relics) this._topBar.setRelics(relics);
     if (remi) this._statusBar.setRemi(remi);
     if (deckCount != null) this._deckChip.setCount(deckCount);
-  }
-
-  _applyAvatar() {
-    // 骑士徽章头像与战斗内同源（knight_avatar.png，近方肖像整图入圆）；
-    // 瑞米专用圆像同源补挂（remi_avatar.png，素材已预翻转）
-    const img = this._unitArt.getFile('knight_avatar.png');
-    if (img) this._statusBar.setAvatar(img, { crop: 'full', mirror: true });
-    const remiImg = this._unitArt.getFile('remi_avatar.png');
-    if (remiImg) this._statusBar.setRemiAvatar(remiImg);
   }
 
   // 帧驱动：状态栏整体过渡（资源点颜色渐变/弹跳 + 双血环弧长/低量脉动）
@@ -830,7 +829,7 @@ export class MapStage {
 
   dispose() {
     this.onExit();
-    this._unsubArt?.(); // 共享缓存订阅摘除（防幽灵舞台补挂头像）
+    this._sounds?.dispose();
     this._unsubCardArt?.();
     this._unsubCardArt = null;
     for (const h of this._fxScripts) h.kill(); // 在途剧本协程统一取消
@@ -849,11 +848,8 @@ export class MapStage {
     for (const g of this._relicFlights) {   // 在途飞行 ghost 统一收尾
       g.userData.tw?.kill();
       gsap.killTweensOf(g.scale);
-      this.uiScene.remove(g);
-      releaseGpuResource(g.geometry);
-      releaseGpuResource(g.material);
+      this._disposeRelicGhost(g);
     }
-    this._relicFlights.clear();
     this._slotMeter.dispose();      // 槽位条（grit 纹理/轨道烘焙）
     this._ruler.dispose();          // 刻度尺（刻度材质/层号文本）
     this._floorChrome.dispose();    // 层链 chrome（层号烘焙/引出线/敌人预告一并释放）

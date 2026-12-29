@@ -76,6 +76,7 @@ export function drawPlacements(ctx, placements, { style, drawIcon = defaultDrawI
   // 字族取块级 style.fontFamily（per-glyph 无字族切换需求），缺省正文字族
   const glyphFont = (s) => `${s.fontWeight && s.fontWeight !== 'normal' ? `${s.fontWeight} ` : ''}${s.fontSize}px ${st.fontFamily ?? UI_FONT_BODY}`;
   if (textStroke) {
+    ctx.textBaseline = 'middle'; // 与填充共用基线，避免描边落在字形上方
     ctx.lineJoin = 'round';
     ctx.lineWidth = textStroke.width ?? 3;
     ctx.strokeStyle = textStroke.color ?? 'rgba(5, 7, 12, 0.85)';

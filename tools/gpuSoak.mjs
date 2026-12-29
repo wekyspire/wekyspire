@@ -2,6 +2,8 @@
 //   node tools/saveForge.mjs --out gpu-soak --floor 7 --seed 2712
 //   node tools/gpuSoak.mjs --rounds 5 --height 1080 --speed 1 --gc
 //   node tools/gpuSoak.mjs --rounds 6 --height 720 --speed 3 --gc --assert-resources
+//   node tools/gpuSoak.mjs --save palace-soak --rounds 6 --same-loot --assert-resources
+// --same-loot 仅在测试页移除每场新掉的遗物并还原奖励随机流。背包图标数量固定，便于查同一现场的泄漏。
 // 在 npm run dev 上运行。沿用 browserHarness 的 WEKY_URL 和 CHROME_EXE。
 // --gc 在各轮地图采样前强制 V8 GC，只用于查保留量。--assert-rt 检查热身后 RT 是否回落。
 // --assert-resources 额外检查几何、纹理、属性、UBO、旧舞台与演出状态。
@@ -21,6 +23,7 @@ const { values } = parseArgs({ options: {
   height: { type: 'string', default: '720' },
   speed: { type: 'string', default: '1' },
   gc: { type: 'boolean' },
+  'same-loot': { type: 'boolean' },
   'assert-rt': { type: 'boolean' },
   'assert-resources': { type: 'boolean' },
 } });
@@ -172,6 +175,12 @@ async function run() {
     if (t.total > 2 * 1024 ** 3) throw new Error('Three 估算资源超过 2 GiB，结束本次测试以限制额外负载');
   };
 
+  if (values['same-loot']) {
+    await h.eval(() => {
+      const { player, rng } = window.__shell.ctrl.value.run;
+      window.__gpuSoakLoot = { ids: new Set(player.relics), seed: rng.getState() };
+    });
+  }
   await sample(0);
   for (let i = 1; i <= rounds; i++) {
     armTimeout('第 ' + i + ' 场');
@@ -179,7 +188,8 @@ async function run() {
     await h.waitFor(() => {
       const c = window.__shell.ctrl.value;
       return c.run.gameStage === 'battle' && c.getBattleStage()?._snapshot?.turn?.side === 'player'
-        && c.getBattleBridge()?.sequencer.pendingCount === 0;
+        && c.getBattleBridge()?.sequencer.pendingCount === 0
+        && !c.sceneWipe.state.active && !c.getBattleStage()._arrival && !c.getBattleStage()._arrivalQueued;
     });
     await h.eval(track => {
       const c = window.__shell.ctrl.value;
@@ -190,8 +200,41 @@ async function run() {
     await h.dbgCall('killAllEnemies');
     await h.waitStage('reward');
     await h.waitFor(() => !window.__shell.ctrl.value.getBattleBridge()?.sequencer.pendingCount);
-    await h.eval(() => window.__shell.ctrl.value.claimReward(null));
+    // 首领遗物需要玩家收起特写。上方空白处避开装备按钮，也不会改变下一轮的配装。
+    // Boss 可能有连续几件遗物。每件只收一次，等退场或下一件就绪。
+    while (await h.eval(() => !!window.__shell.ctrl.value.getBattleStage()?.showcasing)) {
+      await h.clickAt({ x: viewport.width * 0.1, y: viewport.height * 0.25 });
+      await h.waitFor(() => {
+        const st = window.__shell.ctrl.value.getBattleStage();
+        return !st?.showcasing || st.uiScene.getObjectByName('itemShowcase')?._phase === 'hold';
+      });
+    }
+    const remove = await h.eval(() => {
+      const c = window.__shell.ctrl.value;
+      c.claimReward(null);
+      return c.run.pendingCardRemoval > 0;
+    });
+    if (remove) {
+      // 首领战跳过卡牌奖励后，还有一次可选删卡。点取消，下一轮仍用原牌组。
+      await h.waitFor(() => {
+        const c = window.__shell.ctrl.value;
+        return !c.run.pendingCardRemoval || c.getBattleStage()?.cardPicker?.opened;
+      });
+      if (await h.eval(() => !!window.__shell.ctrl.value.getBattleStage()?.cardPicker?.opened)) {
+        await h.waitIdleFrames(3);
+        await h.clickAt(await h.screenOfUi("rs.cardPicker._buttons.get('picker:back').getWorldPosition(new V())"));
+      }
+    }
     await waitMap();
+    if (values['same-loot']) {
+      const extra = await h.eval(() => {
+        const { ids, seed } = window.__gpuSoakLoot;
+        const { player, rng } = window.__shell.ctrl.value.run;
+        rng.setState(seed);
+        return player.relics.filter(id => !ids.has(id));
+      });
+      for (const id of extra) await h.dbgCall('removeRelic', id);
+    }
     await h.dbgCall('setFloor', report.floor);
     await sample(i);
   }

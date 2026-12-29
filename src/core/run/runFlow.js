@@ -196,7 +196,7 @@ export function enterRoomFromPrep(run) {
 }
 
 // room 阶段完成（房间内部逻辑在 rooms/，本函数只迁移阶段）。
-// 训练 = 必做阶段且先于篝火——campTraining/training 房未训练不许离房。进阶事件已在
+// 训练和篝火顺序自由——campTraining/training 房未训练不许离房。进阶事件已在
 // 训练开始时房内先行（beginTraining），下面的达标检查保留为兜底（编排层异常漏播时
 // 离房仍能接上）。
 // 离房义务门（问句协议单一执法点）：任何待答问句（包未开/产出未领/词条未选/尾款

@@ -32,10 +32,13 @@
 //     （刻意保留）；状态档（dim/highlight）与副作用反应全部压阈下——状态是读数不是演出；
 //   · 合成顺序固定：状态档 → 徽章辉光 → 反应 → 焚毁（焚毁最大，盖过一切状态）。
 import {
-  Fn, If, Discard, uniform, uv, materialColor,
+  Fn, If, Discard, uniform, uv, materialColor, float,
   vec2, vec3, vec4, mix, sin, dot, floor, fract, oneMinus, length, smoothstep,
   min, pow, exp, abs, step, clamp,
 } from 'three/tsl';
+import { Vector4 } from 'three';
+import { BURN_TRAVEL, BURN_LEAD } from '../animator/CardPaper.js';
+import { ART_RECT, CARD_FACE_SIZE } from '../richtext/cardFace.js';
 
 const PATCH_KEY = '_cardBodyFx';
 
@@ -71,6 +74,51 @@ const cbfShade = Fn(([base, uDim, uHighlight, uTime]) => {
 // 反应配方 mode 词汇（uReactKind 取值）：体系 × 极性。体系归属 = 卡 type
 // （fire/wood/air…）优先，type 'normal' 的体系卡按 subsystem 归宗（刀/拳/格挡，
 // 桶语义在 subsystem）。
+// 纸边的掠光与画心分开。画内用原画的明暗挑反光，不对整面卡二次采样，也不照亮正文和费用。
+const paperLight = Fn(([base, p, motion, ink]) => {
+  const c = base.toVar();
+  const t = motion.y, power = motion.z;
+  const q = min(p, oneMinus(p));
+  const rim = oneMinus(smoothstep(0.008, 0.024, min(q.x, q.y.mul(1.35))));
+  const plane = p.x.mul(0.76).add(p.y.mul(0.44));
+  const stripe = exp(abs(plane.sub(t.mul(1.51).sub(0.145))).mul(-10));
+  const glint = exp(abs(plane.sub(motion.w)).mul(-5));
+  const foil = stripe.mul(0.96).add(glint.mul(0.26)).mul(motion.x);
+  c.addAssign(vec3(0.76, 0.87, 1).mul(foil).mul(rim));
+  const a = ART_RECT, s = CARD_FACE_SIZE;
+  const at = p.mul(vec2(s.width, s.height)).sub(vec2(a.x, s.height - a.y - a.h)).div(vec2(a.w, a.h));
+  const edges = min(at, oneMinus(at));
+  const mask = smoothstep(0.012, 0.091, min(edges.x.mul(2), edges.y)).mul(ink.w);
+  If(mask.greaterThan(0), () => {
+    const delta = at.sub(ink.xy).mul(vec2(2, 1));
+    const d = length(delta);
+    const luma = dot(base, vec3(0.30, 0.59, 0.11));
+    const light = smoothstep(0.012, 0.5, luma);
+    const trace = vec3(0.64, 0.82, 1).mul(foil).mul(light.add(0.028)).toVar();
+    const r = t.mul(1.68).sub(0.14);
+    const ring = exp(abs(d.sub(r)).mul(-15));
+    const star = exp(min(abs(delta.x), abs(delta.y)).mul(-75)).mul(exp(d.mul(-5.5)));
+    If(ink.z.equal(1), () => {
+      const cut = abs(at.x.add(at.y.mul(0.24)).sub(float(1.31).sub(t.mul(1.49))));
+      trace.addAssign(vec3(0.71, 0.87, 1).mul(exp(cut.mul(-32))).mul(light.mul(2.1).add(0.073)).mul(motion.x));
+      trace.addAssign(vec3(1, 0.86, 0.56).mul(star).mul(power).mul(3.6));
+    }).ElseIf(ink.z.equal(2), () => {
+      const streak = smoothstep(0, 0.92, delta.x).mul(exp(abs(delta.y.add(delta.x.mul(0.17))).mul(-9)));
+      trace.addAssign(vec3(1, 0.74, 0.49).mul(ring.mul(0.42).add(streak).add(exp(d.mul(-4.4))))
+        .mul(light.add(0.15)).mul(power).mul(2.35));
+    }).ElseIf(ink.z.equal(3), () => {
+      const ripple = ring.mul(0.32).add(star.mul(3.2)).add(exp(d.mul(-5)));
+      trace.addAssign(vec3(0.51, 0.79, 1).mul(ripple).mul(power));
+    }).ElseIf(ink.z.equal(4), () => {
+      const noise = cbfNoise(at.mul(vec2(13, 5)).sub(vec2(0, t.mul(2.83))));
+      const heat = smoothstep(0.029, 0.48, base.r).mul(noise.add(0.38));
+      trace.assign(vec3(1, 0.34, 0.069).mul(heat).mul(power.mul(1.6).add(foil)));
+    });
+    c.addAssign(trace.mul(mask));
+  });
+  return c;
+});
+
 export const CARD_REACT_MODES = {
   fire: { benefit: 1, backfire: 2 },
   blade: { benefit: 3, backfire: 4 },
@@ -183,6 +231,8 @@ export function attachCardBodyFx(material) {
     uDevour: uniform(0),
     uDevourSide: uniform(0),
     uDim: uniform(0),
+    uPaper: uniform(new Vector4(0, 0, 0, 0)), // 强度 / 扫过进度 / 施术 / 朝向
+    uInk: uniform(new Vector4(0.5, 0.5, 0, 0)), // 受光点 / 类型 / 有画
     uHighlight: uniform(0),
     uTime: uniform(0),
     uCostGlow: uniform(0),
@@ -207,6 +257,9 @@ export function attachCardBodyFx(material) {
         // 像素过 bloom 阈起晕，暗环乘完仍暗（「只有徽章图案在发光」，光晕由 bloom
         // pass 代劳）；再叠阈下同色加色保底徽章整体可读。构建期按 costBadges 静态
         // 展开（≤2 枚；空数组 = 整段无操作）。
+        If(rec.uPaper.x.greaterThan(0.001), () => {
+          c.assign(paperLight(c, fxUv, rec.uPaper, rec.uInk));
+        });
         If(rec.uCostGlow.greaterThan(0.001), () => {
           for (const b of rec.costBadges) {
             // uv 底起 ↔ 徽章 v 顶起；像素距离（×200/270 还原等比圆）
@@ -225,7 +278,7 @@ export function attachCardBodyFx(material) {
         If(rec.uBurn.greaterThan(0.001), () => {
           const n = cbfNoise(fxUv.mul(vec2(5.0, 8.0)).add(vec2(rec.uSeed, rec.uSeed.mul(0.7)))).mul(0.6)
             .add(cbfNoise(fxUv.mul(vec2(11.0, 17.0)).sub(rec.uSeed)).mul(0.4));
-          const line = rec.uBurn.mul(1.45).sub(0.2);              // 前沿自底向上推进（两端留噪声余量）
+          const line = rec.uBurn.mul(BURN_TRAVEL).sub(BURN_LEAD);              // 前沿自底向上推进（两端留噪声余量）
           const d = fxUv.y.sub(line).add(n.sub(0.5).mul(0.45));   // 距前沿的有符号距离
           If(d.lessThan(-0.05), () => {
             Discard();                                            // 已燃尽区域

@@ -4,10 +4,8 @@
 // `gameStage === 'room'` 且该房间有休息房配方时，经 **cutscene 幕间黑幕** 切进来
 // （`restRecipeFor(roomType)` 给配方；无配方的房间继续用塔楼层 + 占位面板）。
 //
-// 呈现：PCG 房间几何（`getScene('pcg:<recipe>')`）+ 可动机器 rig + 头顶浮标（可点）；
-// 点机器 → 该机器的操作面板**停靠**在屏幕下沿（PanelObject 的 dock 形态），房间始终看得见；
-// 右下角常驻**「继续前进」大箭头**——场景式休息房没有自动离开，玩家点它
-// 才离开休息室回塔楼层（宿主据此走 `leaveRoom` 意图 → completeRoom → 幕间黑幕回塔楼）。
+// 全景里点机器或头顶名牌，镜头推近后在屏幕下沿操作。右下角随镜头切换返回和继续。
+// 只在全景离房，具体结算和切幕由宿主响应 leaveRoom 意图。
 //
 // 数据边界：本舞台**不读 run 状态**——面板走 `setPanel(snap)`
 // 下行快照、点击走 `setPanelIntentHandler` 上行意图、状态栏走 `setStatus`。机器 rig 的输入
@@ -24,6 +22,7 @@ import { disposeObject3DResources } from '../gpuResources.js';
 import { PanelObject, PANEL_ABOVE_Z } from '../objects/PanelObject.js';
 import { ContinueButtonObject } from '../objects/ContinueButtonObject.js';
 import { MachineMarkerObject } from '../objects/MachineMarkerObject.js';
+import { ButtonObject } from '../objects/ButtonObject.js';
 import { PlayerStatusObject, PLAYER_STATUS_POS } from '../objects/PlayerStatusObject.js';
 import { DeckChipObject, isDeckChipHit } from '../objects/DeckChipObject.js';
 import { TopResourceBarObject } from '../objects/TopResourceBarObject.js';
@@ -38,6 +37,7 @@ import { makeCardFaceBaker } from '../richtext/cardFaceDefaults.js';
 import { sharedCardArtCache } from '../art/cardArtCache.js';
 import { bakeAutoLine } from '../objects/textBakers.js';
 import { sharedUnitArtCache } from '../art/unitArt.js';
+import { createCampPerformance } from '../scenes/interactive/campPerformance.js';
 import { createRoomUnits } from './roomUnits.js';
 import { WORLD_HEIGHT, UI_CAMERA_LOOK_AT_Y } from '../StageManager.js';
 import { Cast } from '../fx/cast.js';
@@ -52,7 +52,7 @@ const HALF_UI_W = ((WORLD_HEIGHT * 16) / 9) / 2;
 // 默认一套适用所有尺寸（距离自适应），个别物件要贴脸/退远时由**机器模块的 focusOf** 覆盖。
 const FOCUS_DEFAULT = { fracH: 0.50, bottom: 0.46, pad: 0.92 };
 
-const ZOOM_MS = 0.62;   // 推近/拉远的补间时长（秒）
+const ZOOM_SECONDS = 0.4;   // 推近/拉远的补间时长（秒）
 // 「继续前进」按钮：右下角——避开下沿停靠面板（面板宽 62 wu、居中），故放最右侧
 const CONTINUE_POS = { x: HALF_UI_W - 16, y: UI_CAMERA_LOOK_AT_Y - 30 };
 
@@ -69,7 +69,7 @@ export class RoomStage {
    * 与 BattleStage 同律：**自己建 Picker**（App.vue 只给 mapStage 注入输入通道，
    * 战斗/房间舞台各自持有自己的拾取器）。
    */
-  constructor({ recipe, seed, floor = null, stageManager, snap = null, units = null, bus = null } = {}) {
+  constructor({ recipe, seed, floor = null, stageManager, snap = null, units = null, bus = null, sounds = null } = {}) {
     this.name = 'room';
     this.recipe = recipe;
     this.scene = new THREE.Scene();
@@ -81,6 +81,7 @@ export class RoomStage {
     this._grantBusy = false;    // 「择卡得卡」演出进行中：吞掉点击（见 _activate/_onPanelAction）
     this._picker = null;
     this._bus = bus;
+    this._sounds = sounds;
     this._panel = null;          // 下沿停靠的机器操作面板（惰性建）
     this._panelKind = null;      // 当前面板对应的机器（null = 收起）
     this._stagePanel = null;     // 阶段级模态面板（非 room 快照，如房内进阶面板；见 setPanel）
@@ -118,17 +119,22 @@ export class RoomStage {
 
     // ---- 机器 rig + 头顶浮标（可点：浮标比机器大得多，远景也点得中）----
     this._rigs = new Map();      // name -> rig
-    this._markers = [];          // { name, entry, marker(箭头浮标), hover }
+    this._markers = [];          // { name, entry, marker(箭头), hover }
 
     // ---- 房间活物：骑士常驻立牌（无血条）+ 瑞米在场游荡 ----
     // 单位指令通道（后端驱动）：core 事件 → presenter → runController → roomUnitCommand，
     // 与 cutscene 的 unit 步骤共用（见 stages/roomUnits.js 头注）。
     // 立牌素材缓存：应用级共享单例（到图后补挂，见下方 onLoad 订阅）
     this._unitArt = sharedUnitArtCache;
+    this._camp = createCampPerformance({
+      room: this._room, scene: this.scene, manager: stageManager, view: this.renderView, sounds,
+    });
     this._roomUnits = createRoomUnits({
+      room: this._room, seed, sounds,
       scene: this.scene,
       unitArt: this._unitArt,
       remi: !!units?.remi,
+      sword: !!units?.sword,
     });
     // ---- 机器模块（machines/：每台机器的 rig/取景/面板/拾取/演出/义务门都归它的模块）----
     // RoomStage 只做通用舞台机制；加新机器 = machines/index.js 登记一行。
@@ -174,6 +180,8 @@ export class RoomStage {
     // ⚠ 必须在 `_bakeFace` 就位之后建（卡面烘焙是按值传进去的，早建会让候选卡面隐身）；
     // bus 传 getter：套件的界面惰性创建，创建时现取总线（三舞台同一写法）。
     this._pickerKit = createStagePickerKit({
+      sound: sounds?.play,
+      particleContext: () => ({ manager: this._sm, view: this.renderView }),
       uiScene: this.uiScene,
       getPicker: () => this._picker,
       bakeFace: this._bakeFace,
@@ -186,13 +194,8 @@ export class RoomStage {
     this._statusBar = new PlayerStatusObject({ unitArt: this._unitArt });
     this._statusBar.position.set(PLAYER_STATUS_POS.x, PLAYER_STATUS_POS.y, PLAYER_STATUS_POS.z);
     this.uiScene.add(this._statusBar);
-    // 立绘晚到补挂（与塔楼层/战场同源同款）：漏这一步的症状是「休息房里玩家与瑞米的
-    // 头像都是空圆」。素材通常已预载就绪，先挂一次；
-    // 未就绪则由 addOnLoad 回调补挂（水晶/金币的晚到补挂走 PlayerStatusObject 自己的订阅）。
-    this._unsubArt = this._unitArt.addOnLoad(() => this._applyAvatar());
-    // 房间单位立牌的素材晚到补挂（骑士/瑞米/未来姿势图）
+    // 状态栏自行订阅头像加载，这里只补房间里的立绘。
     this._unsubUnitArt = this._unitArt.addOnLoad(() => this._roomUnits.refreshArt());
-    this._applyAvatar();
     // 卡图晚到重烘（与战场/塔楼层同语言）：房间面板（训练四选一等）与全屏选卡的
     // 候选卡都不在卡组里、没有战斗预热，首拍常是无图占位——不订阅就永远空白。
     // 每图一通知，用脏标记合批成一拍。
@@ -216,7 +219,11 @@ export class RoomStage {
     this._continue = new ContinueButtonObject();
     this._continue.position.set(CONTINUE_POS.x, CONTINUE_POS.y, PANEL_ABOVE_Z + 2);
     this._continue.setEnabled(true);   // 拾取登记在构造尾的 _registerPickables
-    this.uiScene.add(this._continue);
+    this._back = new ButtonObject({ id: 'room:back', width: 170, height: 64 });
+    this._back.setData({ label: '返回' });
+    this._back.position.copy(this._continue.position);
+    this._back.visible = false;
+    this.uiScene.add(this._continue, this._back);
     // 「卡组」chip（build 画廊入口）：顶栏右端槽位（摆位由 TopResourceBarObject 下发）。
     // z 压过一切模态层 → 机器聚焦/停靠面板/全屏选卡/画廊开着时也能按；点击走意图上行
     // （deckViewToggle）。计数经 setStatus（编排器 syncMapStatus 下发）。
@@ -278,6 +285,14 @@ export class RoomStage {
     // 随后才被幕间黑幕盖住）。
     this._removeStagePanel();
     this._snap = snap;
+    const fire = this._room?.campfire;
+    if (snap.camp?.used && fire && !fire.spent) {
+      if (this._focused === 'camp') this._roomUnits.rest(() => this._camp?.rest());
+      fire.extinguish(this._focused !== 'camp');
+      if (snap.room === 'campTraining') fire.done.then(() => {
+        if (this._room?.campfire === fire && this._focused === 'camp') this.backToRoom();
+      });
+    }
     if (this._panelKind) this._renderPanel();
     for (const m of this._machines) m.sync?.(snap);   // 各机器按快照同步（spin/货架/屏幕/恶魔起止）
   }
@@ -289,6 +304,7 @@ export class RoomStage {
     if (!entry) { this._removeStagePanel(); return; }
     if (!this._stagePanel || this._stagePanelKind !== snap.kind) {
       this._removeStagePanel();
+      this._picker?.clearHover();
       this._stagePanelUi = { selected: new Set() }; // 换面板 = 清空面板本地交互态（勾选缓冲）
       this._stagePanel = new PanelObject({
         form: entry.form,
@@ -322,15 +338,8 @@ export class RoomStage {
     if (hp != null && maxHp != null) this._statusBar.setPlayerHp(hp, maxHp);
     if (relics) this._topBar.setRelics(relics);
     if (remi) this._statusBar.setRemi(remi);
+    if (remi?.present) this._roomUnits?.rejoin();
     if (deckCount != null) this._deckChip.setCount(deckCount);
-  }
-
-  /** 挂骑士/瑞米头像立绘（与 MapStage._applyAvatar 同源同款）。 */
-  _applyAvatar() {
-    const img = this._unitArt?.getFile('knight_avatar.png');
-    if (img) this._statusBar.setAvatar(img, { crop: 'full', mirror: true });
-    const remiImg = this._unitArt?.getFile('remi_avatar.png');
-    if (remiImg) this._statusBar.setRemiAvatar(remiImg);
   }
 
   /** 机器聚焦监听注入（name, entry）：推近/拉远的表观侧反馈（篝火增音）。 */
@@ -342,7 +351,12 @@ export class RoomStage {
   handlePointerMove(x, y) {
     if (!this._picker) return;
     this.uiScene.updateMatrixWorld(true);
-    const hit = this._picker.hover(x, y);
+    const hit = this._picker.hover(x, y, h => {
+      if (isDeckChipHit(h)) return true;
+      if (this._pickerKit.uiBusy) return this._pickerKit.ownsHit(h);
+      if (this._stagePanel) return this._stagePanel.ownsHit(h);
+      return !this._camTween;
+    });
     this._deckChip.setHovered(isDeckChipHit(hit)); // chip 在模态层之上：路由前先同步
     if (this._pickerKit.routeHover(hit, x, y)) return;   // 特写吞掉 hover / 全屏界面接管
     // 阶段级模态面板（房内进阶面板等）在台：hover 全归它，机器/浮标/继续键/停靠面板
@@ -365,17 +379,18 @@ export class RoomStage {
     // 故聚焦时统一喂 null，机器 rig 与浮标都不进入 hover 态。
     this._hoverName = name;
     for (const [n, rig] of this._rigs) rig.setHover?.(n === name);
-    for (const m of this._markers) m.hover = (m.name === name);   // 箭头浮标 hover 提亮
+    for (const m of this._markers) m.hover = (m.name === name);   // 悬停时点亮箭头
     // 各机器的通知型 hover（售货机商品卡：悬停抬起 + 盘子提亮；下标全局唯一，各 rig 只认自己的）
     for (const m of this._machines) m.hover?.(hit);
     this._continue.setHovered(hit?.id === this._continue.pickId);
+    this._back.setHovered(hit?.id === this._back.pickId);
     this._panel?.onHover?.(hit);   // 面板按钮/卡面 hover（缺席 = 无面板）
   }
 
   handlePointerDown(x, y) {
     if (!this._picker) return;
     this.uiScene.updateMatrixWorld(true);
-    this._downHit = this._picker.pick(x, y);
+    this._downHit = this._camTween ? null : this._picker.pick(x, y);
     this._pickerKit.routePointerDown?.(this._downHit, x, y);   // 滚动条拖拽从按下开始
     if (this._downHit?.id === this._continue.pickId) this._continue.setPressed(true);
   }
@@ -388,31 +403,35 @@ export class RoomStage {
     const down = this._downHit;
     this._downHit = null;
     // 「卡组」chip：最高层常驻入口——先于机器/模态路由（机器聚焦/面板/选卡/画廊开着也能按）
+    if (!this._pickerKit.isClick(down, hit) || this._camTween) return;
     if (isDeckChipHit(hit)) { this._onIntent?.({ action: 'deckViewToggle' }); return; }
     // 各机器的 pointerUp 点选（先于面板路由）：安慰奖演出中选一件货
-    for (const m of this._machines) if (m.handlePointerUp?.(hit)) return;
     if (this._pickerKit.routeClick(hit)) return;   // 特写点任意处退出 / 全屏界面接管
     // 阶段级模态面板在台：一切点击归它——未命中的落点被背板吞掉，不落到机器/停靠面板/
     // 相机聚焦（模态期间点空白不得收面板拉远镜头）。
     if (this._stagePanel) {
-      if (down && hit && down.kind === hit.kind && down.id === hit.id) this._stagePanel.onClick?.(hit);
+      this._stagePanel.onClick?.(hit);
       return;
     }
-    if (down && hit && down.kind === hit.kind && down.id === hit.id) {
-      this._activate(hit);
-      return;
-    }
-    // 抬起与按下不一致（拖出/误触）：只做"点空白处收起面板"
-    if (!hit || hit.kind === 'background') this._focusMachine(null);
+    for (const m of this._machines) if (m.handlePointerUp?.(hit)) return;
+    this._activate(hit);
   }
 
   onEnter(manager) {
     this._sm = manager;
     manager.restoreBaseCamera?.();   // 接手时先回基准机位（上一舞台可能留下变形取景）
+    const pose = this._basePose();
+    if (pose) {
+      manager.camera.position.copy(pose.position);
+      manager.camera.quaternion.copy(pose.quaternion);
+      manager.camera.updateMatrixWorld();
+    }
     this._unsubTick = manager.onTick((dt) => this._tick(dt));
   }
 
   onExit() {
+    this._roomUnits?.cancel();
+    this._sounds?.dispose();
     this._unsubTick?.();
     this._unsubTick = null;
     for (const m of this._machines) m.onExit?.();   // 各机器停掉自己的定时器/演出
@@ -430,10 +449,10 @@ export class RoomStage {
     this.onExit();
     for (const t of this._warmTimers ?? []) clearTimeout(t);   // 未触发的预热拍随舞台拆除作废
     this._warmTimers = null;
-    this._unsubArt?.();
-    this._unsubArt = null;
     this._unsubUnitArt?.();
     this._unsubUnitArt = null;
+    this._camp?.dispose();
+    this._camp = null;
     this._roomUnits?.dispose();
     this._roomUnits = null;
     this._unsubCardArt?.();
@@ -445,6 +464,7 @@ export class RoomStage {
     this._bubbles.dispose();
     for (const m of this._machines) m.dispose?.();   // 各机器收尾（onExit 已调过，模块自身幂等）
     this._continue.dispose();
+    this._back.dispose();
     this._deckChip.dispose();    // 卡组 chip（纹理随父级销毁）
     this._pickerKit.dispose();   // 选卡/选遗物/特写（未创建的实例无事发生）
     this._removePanel();
@@ -517,9 +537,35 @@ export class RoomStage {
     // 高度从**包围盒顶**算，各种尺度的机器都不用逐个调参。
     const topY = new THREE.Box3().setFromObject(entry.object).max.y;
     const marker = new MachineMarkerObject({ size: Math.max(1, entry.scale * 0.52) });
-    marker.position.set(entry.x, FLOOR_Y + Math.max(4, topY - FLOOR_Y + 1.3), entry.z);
+    marker.position.set(entry.x, Math.max(FLOOR_Y + 4, topY + 1.3), entry.z);
     this._room.group.add(marker);
     this._markers.push({ name, entry, marker, hover: false });
+  }
+
+  playTrainingStrike(ascensionDue) {
+    if (this._focused !== 'training') return;
+    this._practicing = true;
+    this._sounds?.play('air', { rate: 0.77, volume: 0.65, pan: -0.19 });
+    return Promise.resolve(this._roomUnits.train(() => {
+      this._camp?.strike();
+      if (!ascensionDue) this._practicing = false;
+    }))
+      .finally(() => { this._practicing = false; });
+  }
+
+  whenCampfireOut() {
+    const fire = this._room?.campfire;
+    return fire?.spent ? fire.done : null;
+  }
+
+  _available(name) {
+    if (name === 'camp') return !this._snap?.camp?.used;
+    if (name === 'training') {
+      // 领牌后可选段已经结束，尚未选完的升级仍要能从木桩继续。
+      const t = this._snap?.training;
+      return !t?.optionalDone || !!t.pendingUpgrade;
+    }
+    return true;
   }
 
   /** 拾取登记：浮标 + 机器本体（world 空间）+ 商品卡 + UI（继续按钮 / 面板按钮）。 */
@@ -531,6 +577,7 @@ export class RoomStage {
       // **不含玻璃门**）：整机登记的话，玻璃门会先被射线命中，柜内的商品卡永远点不到
       this._picker.addPickable(`room:body:${m.name}`, m.entry.parts?.pickBody ?? m.entry.object, { kind: 'machine' });
     }
+    this._picker.addPickable(this._back.pickId, this._back, { kind: 'button', space: 'ui' });
     this._picker.addPickable(this._continue.pickId, this._continue, { kind: 'button', space: 'ui' });
     this._picker.addPickable('deckChip', this._deckChip, { kind: 'deckChip', space: 'ui' });
     this._panel?.attachPicker(this._picker);
@@ -541,23 +588,25 @@ export class RoomStage {
   /** hit → 机器名（浮标或本体任一命中）。 */
   _machineOf(hit) {
     if (hit?.kind !== 'machine') return null;
-    return hit.id.startsWith('room:machine:') ? hit.id.slice('room:machine:'.length)
+    const name = hit.id.startsWith('room:machine:') ? hit.id.slice('room:machine:'.length)
       : hit.id.startsWith('room:body:') ? hit.id.slice('room:body:'.length) : null;
+    return this._available(name) ? name : null;
   }
 
   _activate(hit) {
     if (this._grantBusy) return;   // 得卡演出中：吞掉一切点击（机器/继续键/面板都先让路）
     // 各机器的吞掉型点击（恶魔词条 / 投料口 / 商品卡）：命中即消化
+    if (hit.id === this._back.pickId) { this.backToRoom(); return; }
+    if (this._navigationLocked() && !hit.id?.startsWith('room:demon:')) return;
     for (const m of this._machines) if (m.handleClick?.(hit)) return;
-    if (!hit || hit.kind === 'background') {
+    if (hit.kind === 'background') {
       this._panel?.onClick?.(hit);
-      this._focusMachine(null);   // 点房间空白处 = 收起机器面板
+      this.backToRoom();
       return;
     }
     if (hit.id === this._continue.pickId) {
-      // 营地&训练房的防误触口径：聚焦机器时点继续 = 只退焦，
-      // 不收房——玩家正盯着训练桩/篝火看，那一击多半是想去碰机器而不是想走。
-      if (this._campContinueGated() && this._focused) { this._focusMachine(null); return; }
+      // 继续只在全景可用，聚焦期间的迟到点击一律忽略。
+      if (this._focused || !this._canLeave()) return;
       // 「继续前进」的**义务门**：机器模块先接管自己认得的问句种类（拉回镜头提示 /
       // 播离房安慰奖）；都没接管时若快照还有待答问句（duty，questions.js 单一事实源），
       // 在继续键上给通用拦截——义务门的完整覆盖由 duty 保证，机器只做定向提示。
@@ -587,9 +636,27 @@ export class RoomStage {
     return !!this._snap?.duty || this._machines.some(m => m.pendingDuty?.(this._snap));
   }
 
-  /** 营地&训练房的继续键防误触口径适用判定（训练未开始不显示 / 聚焦态只退焦）。 */
-  _campContinueGated() {
-    return this._snap?.room === 'campTraining';
+  _canLeave() {
+    return this._snap?.room !== 'campTraining' || this._snap.training?.started;
+  }
+
+  _navigationLocked() {
+    return this._practicing || this._grantBusy || this._stagePanel || this._pickerKit.uiBusy || this._camTween
+      || this._snap?.slot?.spinning || this._machines.some(m => m.locksFocus?.());
+  }
+
+  /** 聚焦时「返回」只退到房间。离开整层必须在全景点「继续」。 */
+  handleRoomEscape() {
+    // 特写、转轮和必选流程占有当前输入。Esc 不可放弃奖励，也不能在操作中途穿透到菜单。
+    if (this._pickerKit.deckViewerOpen) { this._pickerKit.closeDeckViewer(); return true; }
+    if (this._navigationLocked()) return true;
+    return this.backToRoom();
+  }
+
+  backToRoom() {
+    if (!this._focused || this._navigationLocked()) return false;
+    this._focusMachine(null);
+    return true;
   }
 
   /** 世界锚点 → UI 空间（泡泡/文字挂在物件上方）。 */
@@ -618,29 +685,35 @@ export class RoomStage {
    */
   _focusMachine(name) {
     if (this._focused === name) return;
+    // 切镜一开始就撤旧热区。上一个面板不能在镜头运动中继续购买、下注或存取。
+    this._downHit = null;
+    this._picker?.clearHover();
+    this._panelKind = null;
+    this._removePanel();
+    this._hoverName = null;
+    this._back.setHovered(false);
+    this._continue.setHovered(false);
+    for (const m of this._markers) { m.hover = false; m.marker.visible = false; }
+    for (const rig of this._rigs.values()) rig.setHover?.(false);
+    for (const m of this._machines) m.hover?.(null);
     this._focused = name;
+    this._roomUnits.frame(name);
     for (const [n, rig] of this._rigs) rig.setFocus?.(n === name);
     // 表现侧聚焦反馈上行（Shell 注入；name=null = 拉远）：篝火推近时火声放大等
-    const focusEntry = this._markers.find(m => m.name === name)?.entry ?? null;
-    this._onMachineFocus?.(name, focusEntry);
-    // 聚焦时隐藏全部机器浮标：箭头是「这台能点」
-    // 的全景指引，聚焦特写里职责已完成；且特写机位把它顶到画面上沿，发光体经
-    // bloom 链与顶栏文本发生层序穿插（金币数字被盖、遗物徽章又压其上）。聚焦时
-    // hover 本就不响应（AGENTS 语义），浮标一并退场。
-    for (const m of this._markers) m.marker.visible = this._focused == null;
     const entry = this._markers.find(m => m.name === name)?.entry ?? null;
+    // 音效失败时也要兑现取景、打开面板，避免锁在「已聚焦」的半途。
+    try { this._onMachineFocus?.(name, entry); }
+    catch (e) { console.warn('[RoomStage] 聚焦反馈失败', e); }
     if (!entry) {
-      this._panelKind = null;
-      this._removePanel();
       this._room?.lighting.setFocus(null);
-      this._startCamTween(this._basePose(), ZOOM_MS, null);
+      this._startCamTween(this._basePose(), ZOOM_SECONDS, null);
       return;
     }
     const p = new THREE.Vector3(entry.x, this._focusLightY(entry), entry.z);
     // 各机器的焦点补光覆盖（售货机：**只压暗外围、不打正面补光**——柜内商品是 unlit 自发光）
     const light = this._moduleOfKind[entry.kind]?.focusLightOf?.(entry);
     this._room?.lighting.setFocus(p, light?.fill === false ? { fill: false } : { strength: 1 });
-    this._startCamTween(this._focusPose(entry, p), ZOOM_MS, () => {
+    this._startCamTween(this._focusPose(entry, p), ZOOM_SECONDS, () => {
       if (this._focused === name) this._openPanel(name);   // 推到位才开面板
     });
   }
@@ -652,14 +725,14 @@ export class RoomStage {
     return box.min.y + h * (this._moduleOfKind[entry.kind]?.focusLightOf?.(entry)?.y ?? 0.5);
   }
 
-  /** 全景基准机位（StageManager 构造时那套）。 */
+  /** 房间交互物成排靠后摆放。正对柜台略俯看，保留前景骑士与瑞米的走动空间。 */
   _basePose() {
-    const base = this._sm?.cameraBase;
-    const cam = this._sm?.camera;
-    if (!cam) return null;   // headless（无舞台管理器）：不做机位动画，面板直接开
-    return base
-      ? { position: base.position.clone(), quaternion: base.quaternion.clone() }
-      : { position: cam.position.clone(), quaternion: cam.quaternion.clone() };
+    if (!this._sm?.camera) return null;
+    const x = this.recipe === 'campRest' ? -10 : 0;
+    const position = this._camp ? new THREE.Vector3(x + 12, 9.5, 61) : new THREE.Vector3(x + 16, 15, 74);
+    const aim = this._camp ? new THREE.Vector3(x, -21, -35) : new THREE.Vector3(x, -21, -27);
+    const m = new THREE.Matrix4().lookAt(position, aim, new THREE.Vector3(0, 1, 0));
+    return { position, quaternion: new THREE.Quaternion().setFromRotationMatrix(m) };
   }
 
   /**
@@ -688,6 +761,7 @@ export class RoomStage {
     const centerFrac = cfg.bottom + (size.y / visibleH) / 2;
     const fwd = new THREE.Vector3(Math.sin(entry.ry ?? 0), 0, Math.cos(entry.ry ?? 0));
     const position = c.clone().addScaledVector(fwd, dist);
+    position.y += (cfg.elevation ?? 0) * dist;
     const look = new THREE.Vector3(c.x, c.y - visibleH * (centerFrac - 0.5), c.z);
     const m = new THREE.Matrix4().lookAt(position, look, new THREE.Vector3(0, 1, 0));
     return { position, quaternion: new THREE.Quaternion().setFromRotationMatrix(m) };
@@ -702,7 +776,7 @@ export class RoomStage {
    * 超过 dur+400ms 时保险丝会抢在补间前面点火，掐死补间则相机永远停在半途，
    * 且 _focused 已置位、再点同一机器被幂等挡下 = 「按了没反应」）。
    */
-  _startCamTween(to, dur = ZOOM_MS, then = null) {
+  _startCamTween(to, dur = ZOOM_SECONDS, then = null) {
     const cam = this._sm?.camera;
     if (!cam || !to) { then?.(); return; }   // 无相机（headless/单测）：跳过动画，直接兑现后续
     clearTimeout(this._camFuse);
@@ -791,9 +865,7 @@ export class RoomStage {
       });
       this.uiScene.add(this._panel);
     }
-    // 停靠面板只放"这台机器能做的事"：**不给「返回房间」按钮**——点面板外的房间空白处
-    // 即拉远回全景（推近后的退出口应当是"点别处"，UI 里多一个返回键既
-    // 占地方又和底部操纵条的语义打架）。widgets 由该机器模块的 panel builder 产出。
+    // 停靠面板只展示当前机器的操作，返回和空白处点击由房间统一处理。
     const entry = this._markers.find(m => m.name === this._panelKind)?.entry;
     const mod = entry ? this._moduleOfKind[entry.kind] : null;
     const widgets = mod?.panel?.(this._panelKind, snap) ?? null;
@@ -818,9 +890,10 @@ export class RoomStage {
     const camPos = this._sm?.camera?.position ?? null;
     this._room?.update(dt, null, camPos);
     for (const rig of this._rigs.values()) rig.update(dt);
-    // 浮标：跳动的发光箭头（聚焦/hover 的那台更亮更大，远景也读得出"当前在看哪台"）
+    // 名牌只在全景接受指针，安慰奖选择时也要收起。
     for (const m of this._markers) {
-      m.marker.setHighlight(m.name === this._focused || !!m.hover);
+      m.marker.visible = !this._focused && !this._navigationLocked() && this._available(m.name);
+      m.marker.setHighlight(m.hover);
       m.marker.update(dt);
       // 无 rig 的陈设交互物（篝火/训练桩）的 hover 反馈：整体轻微放大——老虎机/银行机/售货机
       // 由各自 rig 做同类反馈，这里给"没有 rig 的可交互物"补上同一套可交互暗示。
@@ -835,18 +908,14 @@ export class RoomStage {
     }
     // 各机器的帧驱动（恶魔相位机 / 安慰奖 billboard 面向相机 + 浮动）
     for (const m of this._machines) m.tick?.(dt);
-    this._roomUnits?.tick(dt, this._sm?.camera ?? null);
-    // 「继续前进」的明度：获得演出/全屏选择界面是**模态覆盖层**，期间这枚常驻按钮必须明显不可用。
-    // 只靠 3D 遮罩压不住它——它在 UI 层比遮罩更靠前，会画在半透明遮罩之上、看起来还能点。
-    // 故这里逐帧给一个很低的暗度；其余时间按房间欠账（恶魔 roll /
-    // 卡包待选 / 强绑抓牌）压到 0.4，正常为 1。放帧驱动是因为演出起止不走快照。
-    this._continue.setDim(
-      this._pickerKit.uiBusy ? 0.18
-        : (this._pendingRoomDuty() ? 0.4 : 1),
-    );
-    // 营地&训练房：训练未开始整枚继续键不显示（防误触——压暗仍会被点中，不如不存在；
-    // 隐形即不可拾取，Picker 的 visibleUp 防线）。开始训练后亮起（尾款升级仍走压暗+硬拦）。
-    this._continue.visible = !(this._campContinueGated() && !this._snap?.training?.started);
+    this._camp?.update(dt, this._sm?.camera);
+    this._roomUnits?.tick(dt, this._sm?.camera, this._camp?.key, this._hoverName);
+    // 拾取与画面在同一帧开关，避免遮罩之上残留可点的返回键。
+    const navigate = !this._navigationLocked();
+    this._continue.visible = navigate && !this._focused && this._canLeave();
+    this._continue.setDim(this._pendingRoomDuty() ? 0.4 : 1);
+    this._back.visible = navigate && !!this._focused;
+    if (this._panel) this._panel.visible = !this._practicing && !this._stagePanel && !this._pickerKit.uiBusy && !this._camTween;
     this._continue.update(dt);
     this._pickerKit.update(dt);
     this._panel?.update(dt);       // dock 面板卡阵 fx
@@ -882,7 +951,7 @@ export class RoomStage {
 // setPanel（room 快照 / 阶段模态双轨路由）与 dock 面板三件套（机器 widget 归口是本地分叉）。
 installPanelHost(RoomStage, {
   localActions: {
-    openShop() { this.openShop(); },
+    openShop() { this._focusMachine('shop'); },
     openUpgradePicker(a) { this.openUpgradePicker(a.source); },
     openShopPack() { this.openShopPackPicker(); },
     openShopRelicPack() { this.openShopRelicPackPicker(); },

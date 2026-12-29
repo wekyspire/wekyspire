@@ -11,27 +11,27 @@ registerEvent({
   art: 'challenge',
   fixed: true,
   pages: [
-    { speaker: '旁白', text: '前方的岔口立着一座石碑：近路穿过强敌的领地，绕路要多走很久。' },
-    { speaker: '旁白', text: '石碑背面刻着潦草的字迹——有人从这里活着回来了，也有人没有。' },
+    { speaker: '旁白', text: '路牌上刻了三条路。正门那条被人拿剑划掉了。旁边又挤着一行小字。' },
+    { speaker: '路牌', text: '“换岗时走侧门。要是赶不上，贴着外墙绕。”' },
   ],
   choices: () => [
-    { id: 'elite', label: '挑战精英', hint: '一场精英战斗，战后奖励更好' },
-    { id: 'fight', label: '遭遇敌人', hint: '一场普通战斗' },
-    { id: 'safe', label: '走安全小路', hint: '绕开麻烦，无事发生' },
+    { id: 'elite', label: '走正门', hint: '一场精英战斗，战后奖励更好' },
+    { id: 'fight', label: '从侧门溜进去', hint: '一场普通战斗' },
+    { id: 'safe', label: '沿外墙绕过去', hint: '跳过战斗' },
   ],
   resolve(run, choiceId) {
     if (choiceId === 'elite') {
       return {
-        pages: [{ speaker: '旁白', text: '（你踏上近路。领地的主人从阴影里直起身来。）' }],
+        pages: [{ speaker: '旁白', text: '你刚推开半扇门，一记重击便把门板砸回了门框里。' }],
         outcome: { battle: generateSideBattle(run, { elite: true }) },
       };
     }
     if (choiceId === 'fight') {
       return {
-        pages: [{ speaker: '旁白', text: '（你踏上近路。几双眼睛在暗处亮了起来。）' }],
+        pages: [{ speaker: '旁白', text: '门轴吱地响了一声。门里的脚步声停了。' }],
         outcome: { battle: generateSideBattle(run, {}) },
       };
     }
-    return { pages: [{ speaker: '旁白', text: '（小路安静得只听见风声。你绕过了所有的麻烦。）' }] };
+    return { pages: [{ speaker: '旁白', text: '走到路的另一头，你才看见换岗的时刻表。' }] };
   },
 });

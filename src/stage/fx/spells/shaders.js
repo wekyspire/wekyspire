@@ -20,9 +20,8 @@ import {
  * 刀光斩痕（新月扫掠带）：
  *  · 形状 = 弓形中心线（刀走弧线）+ 两端收尖的新月带（厚度沿 x 变化）；
  *  · 横截面双带：窄热核（推 HDR）+ 宽色缘；
- *  · 纵向 = 扫掠头（随 uProgress 推进的锐亮前沿 + 命中尖峰）+ 指数拖尾
- *    （头前缘 smoothstep 正向截断：未扫过区域严格为 0）；
- *  · 细条纹调制（刀锋流光的方向感）+ 全局尾段渐隐。
+ *  · 刀罡已经在抵达前划过空中。接触帧刀尖落在中心，前段切透，后段收刃。
+ *  · 冷光在刃口内侧多留一根细痕，尾端裂成两股。
  *  · 画布横向加宽 SLASH_QUAD_SPAN 倍 + x 坐标补偿（世界形状不变）——扫掠头热区
  *    若不加宽会直接冲出 quad 直边，横向读出两道断层；真边缘由 edge mask 软收。
  * @param vUv       quad uv
@@ -41,38 +40,30 @@ export const slashShade = Fn(([vUv, uProgress, uColor, uFringe, uArc, uDir, uDbg
   // 直边切出竖直亮缝
   const edge = oneMinus(smoothstep(float(0.40), float(0.50), abs(p.x)))
     .mul(oneMinus(smoothstep(float(0.42), float(0.50), abs(p.y))));
-  const yc = uArc.mul(x.mul(x).mul(4.0).sub(1.0));
-  // 沿 x 的收尖（新月：两端薄、中段厚）——直接调制各层宽度；补偿后 |x| 可达
-  // 0.65（taper 转负）→ 钳 0，带宽恒为非负
-  const taper = max(oneMinus(pow(abs(x.mul(2.0)), float(2.5))), float(0.0));
-  const thin = taper.mul(0.55).add(0.45);   // 宽度系数 0.45..1
-  // 截面用**显式宽度**（UV 单位）分层——塞进一条薄带里核/晕/影互相挤压读不出层次：
-  //   热核 ~4px 细线（HDR 白）、aura 3 倍宽冷蓝裙（阈下辉光）、画布高 5 世界单位给裙展开空间
-  const dyC = abs(y.sub(yc)).div(thin.mul(float(0.16)));    // 核宽 0.16uv
-  const core = exp(dyC.mul(dyC).mul(-1.0));
-  const dyA = abs(y.sub(yc)).div(thin.mul(float(0.42)));    // 裙宽 2.6×核
-  const fringe = exp(dyA.mul(dyA).mul(-1.0));
-  // 纵向扫掠包络：头部推进（-0.75 → 0.95，越过带端读「斩出」）
-  const head = uProgress.mul(1.7).sub(0.75);
-  const rel = head.sub(x);
-  const front = smoothstep(float(-0.10), float(0.04), rel);   // 头前缘截断（正向写法）
-  const tail = exp(rel.mul(-6.5)).mul(front);                 // 拖尾衰减（亮刃短于暗缝）
-  const spike = exp(rel.mul(rel).mul(-60.0)).mul(front);       // 命中前沿尖峰
-  // 全局尾段渐隐 + 起手淡入
-  const fade = oneMinus(smoothstep(float(0.70), float(1.0), uProgress))
-    .mul(smoothstep(float(0.0), float(0.10), uProgress));
-  // 细条纹（刀锋流光）
-  const stri = sin(y.mul(36.0).add(x.mul(7.0))).mul(0.5).add(0.5).mul(0.45).add(0.7);
-  const energy = tail.add(spike.mul(5.0)).mul(fade);   // 头部尖峰系数即「最热」担当
-  // ⚠ TSL 坑：中间量（const 节点）被最终表达式**二次引用**会输出全黑
-  // （spike 同时进 energy 与 rgb 第三项时画面即黑；d 的双引用子树反而无事）。
-  // 头部热度由包络里的 spike 系数承担，rgb 不单独引用 spike。
-  const rgb = uFringe.mul(fringe.mul(1.6)).add(uColor.mul(core.mul(stri).mul(6.5)));
+  const t = uProgress;
+  const yc = uArc.mul(x.mul(x).mul(4).sub(0.65));
+  const k = max(oneMinus(x.mul(x).mul(3.6)), 0);
+  const head = oneMinus(pow(oneMinus(t), float(4))).mul(0.73).add(0.022);
+  const tail = smoothstep(0.28, 1, t).mul(1.3).sub(0.7);
+  const left = smoothstep(tail, tail.add(0.28), x);
+  const reach = oneMinus(smoothstep(head.sub(0.11), head, x));
+  const cut = k.mul(left).mul(reach);
+  const w = cut.mul(oneMinus(t).mul(0.043).add(0.017)).add(0.003);
+  const dy = y.sub(yc);
+  const core = oneMinus(smoothstep(w.mul(0.17), w, abs(dy)));
+  const mist = exp(abs(dy).mul(-16));
+  const thread = dy.sub(k.mul(t.mul(0.19).add(0.047))).add(x.mul(0.037));
+  const split = oneMinus(smoothstep(0.003, 0.027, abs(thread))).mul(smoothstep(-0.24, 0.19, x));
+  const impact = exp(abs(x).mul(-20).sub(abs(y).mul(5))).mul(oneMinus(smoothstep(0, 0.36, t)));
+  const energy = oneMinus(smoothstep(0.27, 0.98, t));
+  const rgb = uColor.mul(core.mul(2.7).add(impact.mul(3)))
+    .add(uFringe.mul(split.mul(0.93).add(mist.mul(0.65)))).mul(cut)
+    .add(uColor.mul(impact.mul(1.13)));
   const out = vec4(rgb.mul(energy).mul(edge), float(1.0));
   // 排障可视化（spelldebug=shape/energy）：分段输出中间量定位黑屏项
   return select(uDbg.greaterThan(float(2.5)), vec4(uColor, float(1.0)),   // 排障：颜色 uniform 直读
     select(uDbg.greaterThan(float(1.5)), vec4(energy, energy, energy, float(1.0)),
-      select(uDbg.greaterThan(float(0.5)), vec4(core, fringe, stri, float(1.0)), out)));
+      select(uDbg.greaterThan(float(0.5)), vec4(core, mist, split, float(1.0)), out)));
 });
 
 /**
@@ -298,21 +289,27 @@ export const punchShade = Fn(([vUv, uProgress, uColor, uHot, uRim]) => {
   const mask = oneMinus(smoothstep(float(0.43), float(0.50), abs(p.x)))
     .mul(oneMinus(smoothstep(float(0.43), float(0.50), abs(p.y))));
   // y 压扁 1.5 倍 → 环横向拉长（贴身水平撞击，不是球形爆炸）
-  const r = length(vec2(x, y.mul(1.5)));
-  const ring = exp(pow(abs(r.sub(uProgress.mul(0.48).add(0.13))), float(2.0)).mul(-45.0));
-  const core = exp(r.mul(r).mul(-16.0)).mul(pow(oneMinus(uProgress), float(2.0)));
-  // 纵向速度线：y 向条带从中心向外淡出（**不挂环门控**——线要填满环内读「冲击」；
-  // 径向 ×1.3 收在环峰内侧，到不了画布边——边带是 clip 病根）
-  const bands = sin(y.mul(24.0).add(x.mul(3.0))).mul(0.5).add(0.5);
-  const lines = pow(bands, float(2.4)).mul(oneMinus(r.mul(1.3)));
-  // 前向偏置（来向侧线密）+ 全局尾段渐隐
-  const fw = smoothstep(float(-0.6), float(0.7), x).mul(0.5).add(0.6);
-  const fade = oneMinus(smoothstep(float(0.55), float(1.0), uProgress));
-  // ⚠ 项式一律**平铺 add**（mul 参数里嵌 add 的项整项归零）；
-  // 层分离：冷白环缘（最亮、读「冲击波」）｜暖线（内部）｜窄白核（命中一瞬）
-  const rgb = uRim.mul(ring.mul(2.8))
-    .add(uColor.mul(lines.mul(fw).mul(2.2)))
-    .add(uHot.mul(core.mul(3.5)));
+  // 拳势推开的空气挤在冲击点前，一圈不对称的断笔绕开拳心。
+  const t = uProgress;
+  const q = x.sub(t.mul(0.21));
+  const r = length(vec2(q.mul(1.04), y));
+  const ringR = t.mul(0.35).add(0.062);
+  const g = sin(y.mul(38).add(q.mul(17))).mul(0.011);
+  const gap = abs(r.sub(ringR).add(g));
+  const cover = smoothstep(0.016, 0.135, abs(y.add(q.mul(0.41))));
+  const rim = oneMinus(smoothstep(0.002, 0.034, gap)).mul(cover);
+  const flash = exp(r.mul(-12)).mul(oneMinus(t));
+  const streak = (slope, length, offset) => {
+    const u = x.sub(t.mul(0.54)).add(offset);
+    const width = oneMinus(smoothstep(0.036, length, abs(u))).mul(0.026).add(0.002);
+    return oneMinus(smoothstep(0, width, abs(y.sub(x.mul(slope)).sub(g))))
+      .mul(oneMinus(smoothstep(0.02, length, abs(u))));
+  };
+  const lines = streak(0.42, 0.51, 0.12).add(streak(-0.32, 0.43, -0.13)).add(streak(0.065, 0.54, -0.06));
+  const fade = oneMinus(smoothstep(0.31, 1, t));
+  const rgb = uRim.mul(rim.mul(1.4))
+    .add(uColor.mul(lines.mul(1.86).add(exp(gap.mul(-27)).mul(0.34))))
+    .add(uHot.mul(flash.mul(4.5)));
   return vec4(rgb.mul(fade).mul(mask), float(1.0));
 });
 

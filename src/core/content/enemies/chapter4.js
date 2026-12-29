@@ -15,11 +15,7 @@ import { shift, strike, guard } from './actionPlan.js';
 registerEnemy({
   difficulty: { base: 8, floorMin: 34, floorMax: 43 },
   id: 'tomeWarden', name: '禁书守卫',
-  createUnit: () => new Enemy({ defId: 'tomeWarden', name: '禁书守卫', maxHp: 94 }),
-  onBattleStart(ctx, unit) {
-    ctx.kernel.submitInstruction(new AddEffectInstruction({
-      target: unit, effectId: 'defense', stacks: 3 }));
-  },
+  createUnit: () => new Enemy({ defId: 'tomeWarden', name: '禁书守卫', maxHp: 94, normalDefense: 3 }),
   act(actx) {
     const phase = actx.unit.actionIndex % 3;
     if (phase === 1) {

@@ -210,7 +210,7 @@ export class FloorChromeObject extends THREE.Group {
   _previewFor(floor) {
     let pv = this._previews.get(floor);
     if (!pv) {
-      pv = new FloorPreviewObject({ unitArt: this._unitArt });
+      pv = new FloorPreviewObject({ unitArt: this._unitArt, floor });
       if (this._picker) pv.attachPicker(this._picker);
       this._previews.set(floor, pv);
     }

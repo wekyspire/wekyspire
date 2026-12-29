@@ -14,6 +14,7 @@ import { EventNames } from '../../bridge/events.js';
 import { fitGameFrame } from '../frame.js';
 import { battleRoomOverride } from '../battleRoom.js';
 import BattleHud from '../components/BattleHud.vue';
+import { attachTooltipForwarding } from '../tooltipForward.js';
 import TooltipOverlay from '../components/TooltipOverlay.vue';
 import SpectatorPanel from './SpectatorPanel.vue';
 import RenderRecovery from '../components/RenderRecovery.vue';
@@ -77,7 +78,8 @@ function queueMoment(m) {
   });
 }
 
-// BattleHud 只要这两样：拿到 bridge（订 STATE_DIRTY / 转发 tooltip）、读 log
+// BattleHud 只要这两样：拿到 bridge（订 STATE_DIRTY）、读 log
+let detachTooltips;
 const fakeCtrl = { log, getBattleBridge: () => remote?.bridge ?? null };
 
 let stageManager = null;
@@ -219,6 +221,7 @@ onMounted(async () => {
       renderFailure.value = recordRenderFailure(report);
       gsap.globalTimeline.pause();
       clearInterval(listTimer);
+      detachTooltips?.();
       clearInterval(corpseTimer);
       remote?.close();
       remote?.bridge.sequencer.cancelAll();
@@ -243,6 +246,7 @@ onMounted(async () => {
   listTimer = setInterval(loadSessionList, 8000);
 
   if (!remote) return;
+  detachTooltips = attachTooltipForwarding(remote.bridge.frontendBus);
   remote.setRecordHandler(onRecord);
   remote.setStatusHandler((s) => { status.value = s; });
   remote.bridge.backendBus.on(EventNames.BATTLE_LOG, pushLog);
@@ -260,6 +264,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   window.removeEventListener('resize', fitHandler);
   clearInterval(listTimer);
+  detachTooltips?.();
   clearInterval(corpseTimer);
   battleStage?.dispose();
   stageManager?.dispose();

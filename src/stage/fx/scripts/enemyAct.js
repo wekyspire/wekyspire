@@ -32,14 +32,14 @@ async function empowerCast(ctx, deps, { unit, light = false, heal = false }) {
 }
 
 export function registerEnemyActScript(registerScript) {
-  registerScript('enemyAct', async ({ ctx, args, cast, particles, shake, camera, renderCamera, unitById, scene, uiScene, releaseBeat, notify, say }) => {
+  registerScript('enemyAct', async ({ ctx, args, cast, particles, shake, camera, renderCamera, unitById, scene, uiScene, releaseBeat, notify, say, palace, sound }) => {
     const unit = unitById(args?.unit);
     if (!unit || unit._dead) return;
     // 旧动作在收势时才登记复位。提前跳过蓄力也要交还姿态，不能把半蹲留给下一拍。
     // 正常完成或提前释放节拍时由各剧本保留自己的收势。
     ctx.onKill(() => { if (ctx.killed) unit.resetPose?.(); });
     const kinds = args?.kinds ?? [];
-    const deps = { scene, uiScene, particles, cast, shake, camera, renderCamera, notify, say };
+    const deps = { scene, uiScene, particles, cast, shake, camera, renderCamera, notify, say, palace, sound };
     // Boss 专属起手优先（内容归属：fx/scripts/bosses/ 注册）——attack 拍通常也由
     // Boss beat 自己静默吞掉（起手 = 突进 + 命中主题 beat）
     const custom = ENEMY_ACT_BEATS.get(unit._defId);

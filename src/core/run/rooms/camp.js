@@ -4,19 +4,12 @@ import { createRunContext } from '../runContext.js';
 
 // 营地（RUN_DESIGN §4.3）：Boss 前保底由楼层表编排（towerLayout.js 的 kind 表，rest 层 → 'campTraining'）。
 // 选项随 run 状态动态可见：找回瑞米（仅被打跑时）、休整。
-// 合并房里**训练先于篝火**——训练没开始（或抓卡尾款未清）时
-// 篝火不可用（UI 据快照 camp.locked 压暗提示，core 侧同一守卫拦连点/直调）。
+// 合并房中篝火和训练各自记账，顺序自由。
 // 营地不能升级卡（升级全部收进训练房）——只保留回血/找回瑞米。
 
 export const CAMP_PLACEHOLDER = {
   restHealRatio: 0.35, // 休整恢复最大生命比例（§4.3）
 };
-
-// 营地训练场的篝火门：训练必做且先行
-export function campLocked(run) {
-  return run.currentRoom === 'campTraining'
-    && (!run.roomData?.trained || !!run.roomData?.pendingUpgrade);
-}
 
 export function campOptions(run) {
   const opts = [];
@@ -28,15 +21,23 @@ export function campOptions(run) {
 // 休整：玩家 35% 生命 + 全部魏启 + 瑞米全部状态（占位：瑞米每场战斗按满血出战）
 // 每房一次的营地动作守卫（合并房里训练部分有自己的计时，互不干扰）
 function markCampUsed(run) {
-  if (campLocked(run)) throw new Error('先完成训练，才能使用篝火');
   if (run.roomData?.campUsed) throw new Error('本房的营地动作已经用过了');
   run.roomData = { ...(run.roomData ?? {}), campUsed: true };
+}
+
+const baseHeal = p => Math.ceil(p.maxHp * CAMP_PLACEHOLDER.restHealRatio);
+
+/** 休息按钮只读预览。山泉壶的额外治疗仍由遗物回调结算。 */
+export function campHealAmount(run) {
+  const p = run.player;
+  const bonus = activeRelics(run).reduce((n, id) => n + (getRelicDefinition(id).campHealBonus ?? 0), 0);
+  return Math.max(0, Math.min(p.maxHp - p.hp, baseHeal(p) + bonus));
 }
 
 export function campRest(run) {
   markCampUsed(run);
   const p = run.player;
-  p.hp = Math.min(p.maxHp, p.hp + Math.ceil(p.maxHp * CAMP_PLACEHOLDER.restHealRatio));
+  p.hp = Math.min(p.maxHp, p.hp + baseHeal(p));
   p.mana = p.maxMana;
   run.remi.drivenOff = false;
   // 非槽位式遗物的营地钩子（如山泉壶「休息时额外回血」）——已激活的才算；

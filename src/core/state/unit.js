@@ -6,7 +6,7 @@ let unitCounter = 1;
 // 禁令：不 import 内核/Bridge，不发表现意图，不含 DOM/Vue。
 // 只做纯粹的状态持有与派生计算；结算逻辑（扣血/加盾的顺序与联动）在指令里。
 export default class Unit {
-  constructor({ name = '', maxHp = 1, attack = 0, defense = 0 } = {}) {
+  constructor({ name = '', maxHp = 1, attack = 0, normalDefense = 0 } = {}) {
     this.uniqueID = `u${unitCounter++}`;   // 投影 reconcile / presenter 寻址用
     this.side = null;                      // 'player' | 'enemy'，战斗装配时指派
     this.name = name;
@@ -14,7 +14,7 @@ export default class Unit {
     this.hp = maxHp;
     this.shield = 0;
     this.attack = attack;   // base 值；修正后数值走 getStat()
-    this.defense = defense;
+    this.normalDefense = normalDefense; // 破防恢复的目标层数。实际减伤只读「防御」效果
     this.effects = [];      // [{ effectId, stacks }]，行为经注册表反查
   }
 

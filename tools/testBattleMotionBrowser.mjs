@@ -19,23 +19,23 @@ const stable = () => h.waitFor(() => {
   return stage()?._snapshot?.turn?.side === 'player' && !bridge().sequencer.pendingCount;
 }, { timeout: 30000 });
 
-async function enter(id) {
+async function enter(id, encounter = [id], floor = id === 'youngRakshasa' ? 12 : 17) {
   const url = 'motion-' + id;
   const run = createRun({ seed: 2712 });
   run.debugMode = true;
-  setFloor(run, id === 'youngRakshasa' ? 12 : 17);
-  run.encounter = [id];
+  setFloor(run, floor);
+  run.encounter = encounter;
   const save = snapshotRun(run);
   await page.route('**/debug-saves/' + url + '.json', r => r.fulfill({ json: save }));
   await h.goto('?debug=1&tickScale=3&save=' + url);
   await h.waitStage('prep');
   await h.togglePanel(false);
-  if (ids.includes(id)) await h.dbgCall('setInvulnerable', true);
+  if (ids.includes(id) || floor >= 19) await h.dbgCall('setInvulnerable', true);
   await h.eval(() => {
     const ctrl = window.__shell.ctrl.value;
     const sm = window.__shell.stageManager;
     const stage = () => ctrl.getBattleStage(), bridge = () => ctrl.getBattleBridge();
-    const log = window.trace = { stage, bridge, errors: [], attacks: [], phases: [] };
+    const log = window.trace = { stage, bridge, errors: [], attacks: [], phases: [], arrivals: [], actions: [], actors: new Set() };
     sm._renderer.backend.device.addEventListener('uncapturederror', e => log.errors.push(e.error.message));
     let prev;
     log.off = sm.onTick(() => {
@@ -53,6 +53,12 @@ async function enter(id) {
       if (a && prev !== a) log.attacks.push(a.clip.name);
       prev = a;
       if (s._arrival) log.started = true;
+      for (const actor of s._units.values()) {
+        if (actor.side !== 'enemy') continue;
+        log.actors.add(actor);
+        if (actor.motion._lanes.has('entrance') && !log.arrivals.includes(actor._defId)) log.arrivals.push(actor._defId);
+        if (actor.motion._lanes.has('action') && !log.actions.includes(actor._defId)) log.actions.push(actor._defId);
+      }
     });
     ctrl.startBattle();
   });
@@ -86,15 +92,16 @@ async function leave() {
   await h.waitStage('prep');
   await h.waitFor(() => window.__quiescence.sample());
   assert.deepEqual(await h.eval(() => {
-    const { enemy, errors } = window.trace;
-    return [enemy._tickFns.size, enemy.motion.active, enemy._sockets.size, window.__shell.stageManager._tickErrorCount, errors];
-  }), [0, false, 0, 0, []]);
+    const { actors, errors } = window.trace;
+    return [[...actors].filter(a => a._tickFns.size || a.motion.active || a._sockets.size).map(a => a._defId),
+      window.__shell.stageManager._tickErrorCount, errors];
+  }), [[], 0, []]);
   assert.deepEqual(h.errors, []);
   assert.deepEqual(h.consoleErrors, []);
   assert.deepEqual(warnings, []);
 }
 
-try {
+async function fortress() {
   await enter('youngRakshasa');
   await extraTurn();
   await extraTurn();
@@ -117,6 +124,16 @@ try {
       return r.marks.count >= 1 && r.group.getObjectByName('fortress:gate').position.y
         === r.interior.group.position.y - 3.8;
     });
+    if (id === 'pangolinKing') {
+      assert(await h.eval(() => {
+        const u = window.trace.enemy;
+        return !u._guardMark.visible && u._hpFill.material.transparent && u._hpBg.material.transparent
+          && u._hpFill.renderOrder > u._hpBg.renderOrder
+          && u._hpFill.geometry.parameters.width === u._hpBg.geometry.parameters.width;
+      }), '血条底板和红条必须在同一绘制队列中按顺序显示');
+      await extraTurn(); // 原作首拍长出背甲，在有甲状态下进入转段
+      assert(await h.eval(() => window.trace.enemy._fxLayer.get('bossPlates')?.mesh.visible));
+    }
     // 击中转段阈值。护甲和格挡都经实际结算，破防眩晕可能占去第一回合。
     if (id !== 'corruptSource') {
       await h.dbgCall('addBattleEffect', 'player', 'strength', ({ pangolinKing: 144, mefm1: 177 })[id] ?? 110);
@@ -144,4 +161,47 @@ try {
     await leave();
     console.log('通过亮相、转段、架盾保留常驻灯和拆台', id);
   }
+}
+
+const works = () => h.eval(() => window.trace.stage()._scene3D.interior.works.state);
+async function palace() {
+  for (const [floor, encounter, turns] of [
+    [35, ['knightCommander'], 2], [35, ['candleWarden'], 4],
+    [35, ['bishopMarchand'], 3], [35, ['oracleYes', 'oracleNo'], 2],
+    [30, ['wireGuard', 'lampClerk', 'lateBugler'], 2],
+    [19, ['nymph', 'burnBot', 'recruitGunner'], 2],
+  ]) {
+    const id = encounter[0];
+    await enter(id, encounter, floor);
+    if (floor === 35) {
+      await h.waitFor(() => window.trace.started && !window.trace.stage()._arrival);
+      assert.deepEqual(await h.eval(() => window.trace.arrivals), encounter);
+      assert.equal((await works()).entered, true);
+    }
+    assert.deepEqual(await h.eval(() => [...window.trace.actors].filter(a => !a._fxLayer.body.palace).map(a => a._defId)), []);
+    for (let i = 0; i < turns; i++) {
+      if (id === 'oracleYes' && i === 1) {
+        assert.equal((await works()).pair, -1);
+        for (let j = 0; j < 3; j++) await play('guardC', false);
+        assert.equal((await works()).pair, 1);
+      }
+      await extraTurn();
+      if (id === 'knightCommander' && !i) assert.equal((await works()).guards, 2);
+      if (id === 'candleWarden' && i === 2) assert(['muted', 'toll'].includes((await works()).toll));
+    }
+    await h.waitFor(() => {
+      const t = window.trace;
+      return !t.stage()._fxScripts.size && ![...t.actors].some(a => a.motion.active || a._sockets.size);
+    });
+    const actions = await h.eval(() => window.trace.actions);
+    for (const name of encounter) assert(actions.includes(name), name + ' 缺动作，当前 ' + actions);
+    assert.equal(await h.eval(() => window.__shell.stageManager.cameraDirector._fovOffsets.has('bossEntrance')), false);
+    await leave();
+    console.log('通过宫殿行动、场景机关和拆台', encounter.join(' / '));
+  }
+}
+
+try {
+  if (!process.argv.includes('--palace')) await fortress();
+  await palace();
 } finally { await h.close(); }

@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import '../src/core/content/index.js';
 import { BattleDriver } from '../src/core/sdk/driver.js';
 import { DealDamageInstruction, GainShieldInstruction } from '../src/core/instructions/combat.js';
+import { UnitSpawnInstruction } from '../src/core/instructions/units.js';
 import { AddEffectInstruction } from '../src/core/instructions/effects.js';
 import { refreshIntentions } from '../src/core/instructions/aiAct.js';
 import { getEventDefinition } from '../src/core/events/registry.js';
+import { campHealAmount, campRest } from '../src/core/run/rooms/camp.js';
 import { eventView, playEvent } from '../src/core/run/rooms/event.js';
 import { createRun, completeRoom, enterRoomFromPrep, roomOf } from '../src/core/run/runFlow.js';
 import { snapshotRun } from '../src/shell/saves.js';
@@ -19,7 +21,21 @@ import { ENEMY_INITIAL_SLOTS, lowestFreeEnemySlot } from '../src/core/state/batt
 import { activeRelics } from '../src/core/run/prep.js';
 import { promoteCard } from '../src/core/run/promotion.js';
 import { keywordsOf } from '../src/core/skills/cardModifiers.js';
+import { initGuard } from '../src/core/state/guard.js';
+import { commonPool, spawnRewards, chooseRewardPack, rollTrainingChoices } from '../src/core/run/rewards.js';
 import { recordKills } from '../src/core/run/runStats.js';
+
+// 按钮用实际可恢复的生命，不溢出，不漏常驻遗物的治疗。
+for (const [hp, flask, amount] of [[5, false, 23], [5, true, 31], [50, true, 15], [65, true, 0]]) {
+  const run = createRun({ seed: 2712 });
+  run.currentRoom = 'campRest';
+  run.player.hp = hp;
+  if (flask) run.player.relics.push('springFlask');
+  assert.equal(campHealAmount(run), amount);
+  assert.equal(run.player.hp, hp);
+  campRest(run);
+  assert.equal(run.player.hp, hp + amount);
+}
 
 const punches = Array(10).fill('punchC');
 function battle(enemies, relics = [], deck = punches) {
@@ -30,6 +46,116 @@ function battle(enemies, relics = [], deck = punches) {
 }
 function hit(d, target, amount) {
   d.dispatch(new DealDamageInstruction({ source: d.player, target, amount }));
+}
+
+// 原有取整与两个上限都翻倍。首层三拳只走一半，下回合要重新集火。
+{
+  for (const defId of ['slime', 'weirdRemi']) {
+    for (let maxHp = 18; maxHp <= 600; maxHp++) {
+      const e = { maxHp, defId };
+      initGuard(e, false);
+      const cap = defId === 'weirdRemi' ? 30 : 40;
+      const previous = Math.max(8, Math.min(cap, Math.round(maxHp <= 60 ? 0.32 * maxHp : 10 + 0.17 * maxHp)));
+      assert.equal(e.guard.threshold, previous * 2);
+      assert.ok(e.guard.threshold < maxHp);
+    }
+  }
+  for (const [defId, hp, story] of [['slime', 47, true], ['slime', 17], ['intactDrone', 200], ['blastPod', 45]]) {
+    const unit = { maxHp: hp, defId };
+    initGuard(unit, story);
+    assert.equal(unit.guard, null);
+  }
+  const d = battle(['slime']);
+  const [enemy] = d.state.enemies;
+  d.playAll(['punchC', 'punchC', 'punchC']);
+  assert.equal('defense' in enemy, false);
+  assert.equal(enemy.getEffectStacks('defense'), 1);
+  assert.equal(enemy.normalDefense, 1);
+  assert.deepEqual(enemy.guard, { threshold: 30, lost: 15, broken: false });
+  d.endTurn();
+  assert.equal(enemy.guard.lost, 0);
+  hit(d, enemy, 30);
+  assert.equal(enemy.guard.lost, 29);
+  assert(!enemy.guard.broken);
+  hit(d, enemy, 2);
+  assert(enemy.guard.broken);
+  assert.equal(enemy.getEffectStacks('defense'), 0);
+  assert.deepEqual(enemy.intention.kinds, ['stun']);
+  const before = enemy.actionIndex;
+  d.state.scratch.skipEnemyTurns = 1;
+  d.endTurn();
+  assert(enemy.guard.broken);
+  assert.equal(enemy.getEffectStacks('defense'), 0);
+  d.endTurn();
+  assert.equal(enemy.actionIndex, before);
+  assert(!enemy.guard.broken);
+  assert.equal(enemy.getEffectStacks('stun'), 0);
+  assert.equal(enemy.getEffectStacks('defense'), enemy.normalDefense);
+  assert(!enemy.intention.kinds.includes('stun'));
+  const [wolf, king] = battle(['snowwolf', 'pangolinKing']).state.enemies;
+  assert.equal(wolf.guard.threshold, 36);
+  assert.equal(wolf.getEffectStacks('defense'), 2);
+  assert.equal(king.guard, null);
+  assert.equal(king.getEffectStacks('defense'), 0);
+}
+
+// 召唤和开战用相同的防御来源。临时增益不会混入常态值。
+{
+  const d = battle(['slime']);
+  const u = spawnEnemy('rockPangolin');
+  d.dispatch(new UnitSpawnInstruction({ unit: u }));
+  assert.equal(u.normalDefense, 4);
+  assert.equal(u.getEffectStacks('defense'), 4);
+  const grant = () => d.dispatch(new AddEffectInstruction({ target: u, effectId: 'defense', stacks: 3 }));
+  grant();
+  hit(d, u, u.guard.threshold + 7);
+  assert(u.guard.broken);
+  grant();
+  assert.equal(u.getEffectStacks('defense'), 0);
+  d.endTurn();
+  assert.equal(u.getEffectStacks('defense'), 4);
+  assert.equal(u.actionIndex, 0);
+}
+
+// 穿山甲王即使损血超过通用上限也照常行动；打碎 50 护盾才触发原有的一拍眩晕。
+{
+  const d = battle(['pangolinKing']);
+  const [u] = d.state.enemies;
+  d.endTurn();
+  assert.equal(u.getEffectStacks('defense'), 2);
+  hit(d, u, 85);
+  assert.equal(u.getEffectStacks('stun'), 0);
+  d.endTurn();
+  assert.equal(u.shield, 50);
+  hit(d, u, 52);
+  assert.equal(u.getEffectStacks('stun'), 1);
+  assert.equal(u.getEffectStacks('defense'), 2);
+  d.endTurn();
+  assert.equal(u.actionIndex, 2);
+  assert.equal(u.getEffectStacks('stun'), 0);
+}
+
+// 新增散卡不挤占常规选牌。首层和同通道的后续楼层应走同一条抽取路径。
+{
+  const excluded = new Set(['testEdgeC', 'downpourB', 'gatherForceC']);
+  for (const route of ['body', 'fire']) {
+    for (let seed = 1; seed <= 32; seed++) {
+      const make = floor => {
+        const run = createRun({ seed, route });
+        run.floor = floor;
+        spawnRewards(run);
+        if (!run.rewards.packId) chooseRewardPack(run, route);
+        return run;
+      };
+      const first = make(1);
+      assert.deepEqual(first.rewards, make(2).rewards);
+      assert(!commonPool(first, 'A').some(def => excluded.has(def.id)));
+      for (const ids of [first.rewards.skillChoices, rollTrainingChoices(first)]) {
+        assert(!ids.some(id => excluded.has(id)));
+        assert.equal(new Set(ids).size, ids.length);
+      }
+    }
+  }
 }
 
 // 「待发」保持为可悬停的效果词条，说明只随词条走。下回合兑现时不受上限裁切。

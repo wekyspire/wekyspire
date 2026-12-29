@@ -1,7 +1,6 @@
 // 房型配方层 命名配方：爬塔四阶段风格流 + Boss 房 + 隔层特殊房。
 //   第一章 fortress 与 boss 的厅堂、陈列和留白由 fortressPlan 排定。楼层映射见 rooms/index.js。
-//   第二章 palace：空间缩小 15%（room.scale 0.85），左墙多扇高长窗，
-//     墙上精致立柱与横梁（wallStructure 高概率）+ 大量画作旗帜（chapel/cloth 权重），宫殿大厅。
+//   第二章 palace 的值房和内廷按旅途及当班阵容排入宫廊，参见 palacePlan。
 //   第三章 ruins 过往遗迹：塔主还没装修到这儿——楼层保持着被发掘的古代遗迹
 //     原貌（塌方断柱/古浮雕/爬藤苔藓），拿「不需要装修」的废墟主题糊弄；时间消磨的层段，
 //     与自律机械/无人战体（古军事遗留）同调。窗只残存一扇，维护度全场最差。
@@ -67,63 +66,17 @@ const FORTRESS = {
   fog: { color: 0x101318, near: 250, far: 640 },
 };
 
-// ---- 阶段 2 · 宫殿大厅（12-21 层）：空间 -15%，高长窗列，立柱横梁 + 画作旗帜 ----
+// ---- 第二章 · 南孚宫（19–36 层）。左墙只接画外斜光，柜台、灯具和承重件由宫廊统一排布。
 const PALACE = {
-  id: 'palace',
-  theme: 'dungeon',
-  lighting: 'moon',
-  room: { scale: 0.85 }, // 阶段 2 起空间缩小 15%
-  wall: {
-    // 左墙多扇高长窗（透入月光 + 多道光路）
-    windows: [
-      { z0: -46, z1: -34, sill: 14, top: 78 },
-      { z0: -6, z1: 6, sill: 14, top: 78 },
-      { z0: 34, z1: 46, sill: 14, top: 78 },
-    ],
-    slits: [{ x: 66, y: 56 }],
-    brickChance: 0.3,
-  },
-  wallSkin: {
-    spalls: 1,
-    holes: 1, holeChance: 0.5, backHoleChance: 0.15,
-    bites: 1, biteChance: 0.3, backBiteChance: 0.1,
-  },
-  // 宫殿地面平整（amp 7），少坑缝
-  floor: { slabCount: 13, mossChance: 0.12, patches: 4, terrain: { amp: 7, basins: 1, platforms: 1, fissures: 0, slopes: 0 } },
-  facade: {
-    structureProb: 0.78, // 墙上总有精致立柱与横梁装饰
-    structureOverlapProb: 0.5,
-    decorProb: { high: 0.3, mid: 0.6, low: 0.5 }, // 大量画作与旗帜
-    tags: { chapel: 2.6, quarters: 2, cloth: 2.4, generic: 1.4, arcane: 0.8 },
-  },
-  scatter: {
-    tags: { quarters: 2.2, furniture: 1.8, chapel: 1.4, container: 0.8, lightSource: 1.4, generic: 1 },
-    scale: 2.1,
-    bands: {
-      back: { cell: 15, density: 0.7 },
-      left: { cell: 15, density: 0.62 },
-      right: { cell: 16, density: 0.4 },
-      mid: { cell: 22, density: 0.22 },
-      midRight: { cell: 24, density: 0.16 },
-      fgLeft: { cell: 22, density: 0.12 },
-      fgRight: { cell: 22, density: 0.12 },
-      front: { cell: 22, density: 0.14 },
-    },
-  },
-  decals: { count: 9, tags: { decal: 2, rugWorn: 0, generic: 1 } },
-  ceiling: { chandeliers: 2 }, // 宫灯多
-  bigSilhouettes: ['fountainDry', 'statuePedestal', 'benchHall', 'screenFolding'],
-  clusters: 2,
-  breakers: 2, // 宫殿完好：几乎无坍塌打断
-  maintenance: 0.1, // 维护极好
-  fires: [
-    { id: 'torchStanding', x: -58, z: 20 },
-    { id: 'brazierFire', x: 28, z: 28 },
-    { id: 'candelabraFloor', x: 18, z: 2 },
-    { id: 'sconceCandle', x: 24, z: -70 },
-  ],
-  compositionDecal: null,
-  fog: { color: 0x121419, near: 235, far: 600 },
+  id: 'palace', theme: 'dungeon', lighting: 'palace',
+  room: { scale: 0.85 },
+  wall: { windows: [{ z0: 19, z1: 32, sill: 15, top: 66, lightOnly: true }], slits: [], brickChance: 0.21 },
+  wallSkin: { spalls: 1, holeChance: 0, backHoleChance: 0, biteChance: 0, backBiteChance: 0 },
+  floor: { slabCount: 0, patches: 0, terrain: { amp: 0, basins: 0, platforms: 0, fissures: 0, slopes: 0 } },
+  facade: { structureProb: 0, decorProb: { high: 0, mid: 0, low: 0 }, tags: {} },
+  scatter: { scale: 1, bands: {}, tags: {} },
+  decals: { count: 0, tags: {} }, ceiling: { chandeliers: 0 }, fires: [],
+  maintenance: 0, fog: { color: 0x313841, near: 142, far: 450 },
 };
 
 // ---- 阶段 3 · 过往遗迹（23-32 层）：未装修的楼层——遗迹废墟原貌，塌方断柱 + 古浮雕 + 爬藤苔藓 ----
@@ -378,7 +331,7 @@ const CASINO = {
     bites: 1, biteChance: 0.35, backBiteChance: 0.1,
   },
   // 地面平整（机器/桌椅要站得稳）：地形特征全关，只留石板错位与少量苔斑
-  floor: { slabCount: 9, mossChance: 0.06, patches: 3, terrain: { amp: 0, basins: 0, platforms: 0, fissures: 0, slopes: 0 } },
+  floor: { slabCount: 0, mossChance: 0.06, patches: 0, terrain: { amp: 0, basins: 0, platforms: 0, fissures: 0, slopes: 0 } },
   facade: {
     structureProb: 0.34,
     structureOverlapProb: 0.3,
@@ -461,9 +414,7 @@ const CASINO = {
 // 营地 & 训练场（休息房）：**非机器类的场景式休息房**。
 //   · 两个交互物 = 房间的两个部分：**篝火（营地）** 与 **训练桩（训练场）**——
 //     点谁推近看谁，各自的操纵面板下沿停靠（RoomStage 按 interactives 的 name 分发）。
-//   · 布光走 `camp` 预设：火光主导（火是主角，盏数多/基数高）+ 一道高窗月光做冷暖对比。
-//   · 构图：左半营地（篝火/吊锅/铺盖/木箱）、右半演武（训练桩/铁砧/武器架/箭靶），
-//     中轴留给一张长桌（过道感），前景（UI 安全区）只留压边大件。
+//   · 第一章的天光、哨所和门口脚印由 winterShelter 按层装配。中轴与灶侧留给人物。
 // ============================================================================
 const CAMP = {
   id: 'camp',
@@ -483,7 +434,7 @@ const CAMP = {
     bites: 1, biteChance: 0.3, backBiteChance: 0.12,
   },
   // 地面基本平整（道具/铺盖要躺得稳）：只留一点起伏与苔斑，不开盆地/高台/裂缝
-  floor: { slabCount: 8, mossChance: 0.14, patches: 4, terrain: { amp: 4, basins: 0, platforms: 0, fissures: 0, slopes: 1 } },
+  floor: { slabCount: 0, mossChance: 0.14, patches: 0, terrain: { amp: 0, basins: 0, platforms: 0, fissures: 0, slopes: 0 } },
   facade: {
     structureProb: 0.3,
     structureOverlapProb: 0.3,
@@ -516,52 +467,34 @@ const CAMP = {
   breakers: 2,
   maintenance: 0.55,
   // 外围固定火源：两盏落地烛台（边角暖点，不参与撑亮度）
-  fires: [
-    { id: 'candleStand', x: -26, z: -43, scale: 1.2 },
-    { id: 'candleStand', x: 25.5, z: -47.5, scale: 1.2 },
-  ],
-  // 构图定点：**两个交互物** + 各自的功能陈设。整组压到背墙前（z≈-45），前景留空给面板。
+  // 火盆两侧和木桩左侧留给演员。锅和铁砧在其后侧，拉近也不能挡住脸和出招点。
+  fires: [],
   guaranteed: [
-    // —— 左：营地部分（篝火）——
-    // kind = 配方指派交互身份（通用装饰件不当全局机器：篝火在这间房里 = 营地机器）
     { id: 'brazierFire', x: -14, z: -45, ry: 0.08, scale: 2.3, live: true, name: 'camp', kind: 'camp' },
-    { id: 'cauldronWitch', x: -17.6, z: -43.6, ry: 0.4, scale: 1.35 },  // 火边大锅（营地伙食）
-    { id: 'kettleTripod', x: -11.4, z: -46.6, ry: -0.4, scale: 1.4 },   // 吊锅（也是火光）
-    { id: 'logPile', x: -18.8, z: -47.4, ry: -0.3, scale: 1.5 },        // 柴堆
-    { id: 'bedRoll', x: -9.6, z: -42.4, ry: 0.35, scale: 1.3 },         // 铺盖×4（围火睡）
-    { id: 'bedRoll', x: -18.4, z: -41.2, ry: -0.25, scale: 1.3 },
-    { id: 'bedRoll', x: -22.4, z: -43.4, ry: 0.9, scale: 1.3 },
-    { id: 'bedRoll', x: -13.4, z: -39.4, ry: 1.25, scale: 1.3 },
-    { id: 'strawBedding', x: -8.2, z: -46.4, ry: 0.2, scale: 1.7 },     // 干草铺
-    { id: 'stoolSquare', x: -11.6, z: -41.6, ry: 0.5, scale: 1.2 },     // 火边三张凳
-    { id: 'stoolSquare', x: -16.4, z: -46.2, ry: -0.5, scale: 1.2 },
-    { id: 'stoolSquare', x: -17.2, z: -40.2, ry: 0.2, scale: 1.2 },
-    { id: 'crateStack', x: -6.6, z: -48.4, ry: 0.3, scale: 1.35 },      // 营地货箱
-    // —— 右：训练部分（训练桩）——
-    { id: 'trainingDummy', x: 14, z: -45, ry: -0.1, scale: 2.6, live: true, name: 'training', kind: 'training' },
-    { id: 'anvilIron', x: 8.8, z: -43.2, ry: 0.6, scale: 1.6 },         // 铁砧
-    { id: 'weaponRack', x: 19.6, z: -44.8, ry: -0.4, scale: 1.7 },      // 武器架
-    { id: 'arrowTarget', x: 23.2, z: -47.8, ry: -0.5, scale: 1.5 },     // 箭靶
-    { id: 'spearBundle', x: 17.4, z: -41.6, ry: 0.25, scale: 1.45 },    // 长矛捆
-    { id: 'shieldStack', x: 22, z: -42.6, ry: -0.2, scale: 1.5 },       // 盾堆
-    { id: 'toolRackSmith', x: 5.8, z: -47.4, ry: 0.45, scale: 1.5 },    // 工具板
-    { id: 'benchWood', x: 13.6, z: -40.4, ry: 0.1, scale: 1.4 },        // 演武场边的长凳
-    { id: 'crossedSwords', x: 17.2, z: -47.4, ry: 0.5, scale: 1.3 },    // 交叉剑（演武标记）
-    { id: 'spikesGround', x: 10.4, z: -47.8, ry: 0.2, scale: 1.2 },     // 抗性训练桩
-    // —— 中轴：长桌（两区之间的过道感）+ 两条凳 ——
-    { id: 'tableWood', x: 0, z: -49, ry: 0, scale: 1.3 },
-    { id: 'stoolSquare', x: -3.2, z: -48, ry: 0.4, scale: 1.1 },
-    { id: 'stoolSquare', x: 3.2, z: -48, ry: -0.4, scale: 1.1 },
-    // 落地灯笼：两区外侧的柔和灯池（灯笼串走 facade 的 festoon 权重，见上）
-    { id: 'lanternFloor', x: -24.5, z: -45.5, ry: 0.3, scale: 1.1 },
-    { id: 'lanternFloor', x: 24.5, z: -45.5, ry: -0.3, scale: 1.1 },
-    // ⚠ 售货机不在这里：只出现在商店房（独立房间 'shop' + shop 配方）
+    { id: 'cauldronWitch', x: -26.8, z: -49.9, ry: 0.4, scale: 1.68 },
+    { id: 'logPile', x: -23, z: -54, ry: -0.45, scale: 2.04 },
+    { id: 'bedRoll', x: -12.6, z: -52.8, ry: 0.12, scale: 1.8 },
+    { id: 'bedRoll', x: -27.1, z: -42.2, ry: -0.8, scale: 1.52 },
+    { id: 'strawBedding', x: -18.5, z: -50.8, ry: 0.2, scale: 1.72 },
+    { id: 'stoolSquare', x: -8.6, z: -51.1, ry: 0.04, scale: 1.4 },
+    { id: 'stoolSquare', x: -30.4, z: -46.3, ry: 0.21, scale: 1.26 },
+    { id: 'crateStack', x: -4.1, z: -55.9, ry: 0.38, scale: 1.42 },
+    { id: 'barrelStack', x: -32, z: -53.8, ry: -0.2, scale: 1.64 },
+    { id: 'lanternFloor', x: -29.3, z: -42.5, ry: 0.3, scale: 1.1 },
+    ...[
+      { id: 'trainingDummy', x: 14, z: -45, ry: -0.1, scale: 2.6, live: true, name: 'training', kind: 'training' },
+      { id: 'anvilIron', x: 21, z: -41.6, ry: -0.39, scale: 1.62 },
+      { id: 'weaponRack', x: 17.3, z: -55.6, ry: -0.4, scale: 2 },
+      { id: 'arrowTarget', x: 26.6, z: -50.8, ry: -0.52, scale: 1.9 },
+      { id: 'spearBundle', x: 22.1, z: -50, ry: 0.25, scale: 1.68 },
+      { id: 'shieldStack', x: 26.7, z: -45.6, ry: -0.27, scale: 1.46 },
+      { id: 'toolRackSmith', x: 3.7, z: -56.6, ry: 0.33, scale: 1.62 },
+      { id: 'benchWood', x: 9.9, z: -51.8, ry: 0.14, scale: 1.55 },
+    ].map(prop => ({ ...prop, training: true })),
   ],
-  // 交互锚点契约（RoomStage 按 name 分发面板）：篝火 = 营地部分、训练桩 = 训练部分
   anchors: {
     camp: { x: -14, z: -45, ry: 0.08 },
     training: { x: 14, z: -45, ry: -0.1 },
-    table: { x: 0, z: -49, ry: 0 },
     uiSafe: { bottomRatio: 0.42 },
   },
   compositionDecal: null,
@@ -569,11 +502,11 @@ const CAMP = {
 };
 
 // 休息事件专属休息房（TOWER.md）：同一座营地，但训练桩被移走（不能训练）。
-// 只删交互物与它的锚点——训练区的铁砧/武器架等仍留作陈设，空间不至于空掉。
+// 不留指向训练的器材，前景由演员和火盆组成。
 const CAMP_REST = {
   ...CAMP,
   id: 'campRest',
-  guaranteed: CAMP.guaranteed.filter(g => g.name !== 'training'),
+  guaranteed: CAMP.guaranteed.filter(g => !g.training),
   anchors: Object.fromEntries(Object.entries(CAMP.anchors).filter(([k]) => k !== 'training')),
 };
 
@@ -606,7 +539,7 @@ const SHOP = {
     bites: 1, biteChance: 0.3, backBiteChance: 0.1,
   },
   // 地面平整（机器/货堆要站得稳）：地形特征全关，只留石板错位与少量苔斑
-  floor: { slabCount: 9, mossChance: 0.06, patches: 3, terrain: { amp: 0, basins: 0, platforms: 0, fissures: 0, slopes: 0 } },
+  floor: { slabCount: 0, mossChance: 0.06, patches: 0, terrain: { amp: 0, basins: 0, platforms: 0, fissures: 0, slopes: 0 } },
   facade: {
     structureProb: 0.30,          // 赌厅一档（0.34）：墙面立柱/拱是"厅"的骨架
     structureOverlapProb: 0.3,
@@ -660,15 +593,15 @@ const SHOP = {
     // —— 右半场：老虎机 + 银行机（间距收窄贴中轴）——
     { id: 'slotMachine', x: 9.5, z: -44, ry: -0.14, scale: 2.0, live: true, name: 'slot' },
     { id: 'bankMachine', x: 21, z: -44, ry: -0.2, scale: 2.7, live: true, name: 'bank' },
-    { id: 'stoolSquare', x: 9.5, z: -37.5, ry: -0.2, scale: 1.2 },
-    { id: 'stoolSquare', x: 21, z: -37.5, ry: 0.2, scale: 1.2 },
+    { id: 'stoolSquare', x: 4.6, z: -39.5, ry: -0.2, scale: 1.2 },
+    { id: 'stoolSquare', x: 26.4, z: -39.8, ry: 0.2, scale: 1.2 },
     // 「每台机一个赌位」+ 庄家进账：地毯各铺机前、钱箱落银行机右前（赌厅构图读法）
     { id: 'rugWorn', x: 9.5, z: -40, ry: 0.08, scale: 1.6 },
     { id: 'rugWorn', x: 21, z: -40, ry: -0.1, scale: 1.6 },
     { id: 'chestTreasure', x: 27.2, z: -39.8, ry: -0.3, scale: 1.2 },
     // —— 左半场：店侧家具（柜台 + 补给货架 + 钱箱）——
     { id: 'tableLong', x: -4.5, z: -47.6, ry: 0.05, scale: 1.35 },
-    { id: 'stoolSquare', x: -13.5, z: -40.8, ry: 0.3, scale: 1.15 },
+    { id: 'stoolSquare', x: -18.9, z: -40.8, ry: 0.3, scale: 1.15 },
     { id: 'chestTreasure', x: -19, z: -45.6, ry: 0.35, scale: 1.2 },
     { id: 'pantryShelf', x: -20.5, z: -48.4, ry: 0.42, scale: 1.5 },
     { id: 'cupboardClosed', x: -24, z: -45.2, ry: 0.25, scale: 1.35 },

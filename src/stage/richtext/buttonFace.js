@@ -45,10 +45,34 @@ export function bakeButtonFace(data, { width = 150, height = 60, scale = 2 } = {
     ctx.lineWidth = Math.max(1.2, fontPx * 0.07); // 发丝级（与粗体互斥，见 textBakers 头注）
     ctx.strokeStyle = 'rgba(0,0,0,0.85)';
     ctx.fillStyle = color;
-    ctx.strokeText(text, x, y);
-    ctx.fillText(text, x, y);
+    const maxW = Math.max(1, width - 16);
+    ctx.strokeText(text, x, y, maxW);
+    ctx.fillText(text, x, y, maxW);
   };
-  if (sublabel != null) {
+  if (data.coinCost != null) {
+    // 方孔钱与价签同烘焙，在同一个命中面上居中，数字变长时图标随之左移。
+    const size = Math.round(height * 0.42), y = height / 2;
+    const cost = String(data.coinCost);
+    ctx.font = `${size}px ${UI_FONT}`;
+    const n = ctx.measureText(cost).width, w = ctx.measureText(label).width;
+    const x = (width - size - n - w - 24) / 2, r = size * 0.48;
+    const tint = data.affordable ? '#81e593' : '#c47767';
+    ctx.save();
+    ctx.translate(x + size / 2, y);
+    ctx.fillStyle = tint;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.rect(-r * 0.27, -r * 0.27, r * 0.54, r * 0.54);
+    ctx.fill('evenodd');
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.77, 0, Math.PI * 2);
+    ctx.lineWidth = 1.55;
+    ctx.strokeStyle = '#18211cbc';
+    ctx.stroke();
+    ctx.restore();
+    paint(cost, x + size + 7 + n / 2, y + 1, size, tint);
+    paint(label, width - x - w / 2, y + 1, size, theme.text);
+  } else if (sublabel != null) {
     paint(label, width / 2, height * 0.34, Math.round(height * 0.34), theme.text);
     paint(sublabel, width / 2, height * 0.74, Math.round(height * 0.24), theme.sub);
   } else {

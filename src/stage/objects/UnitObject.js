@@ -24,7 +24,7 @@
 
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
-import { uv, length, smoothstep, oneMinus } from 'three/tsl';
+import { contactShadow } from '../fx/contactShadow.js';
 import { PoseMixer } from '../animator/PoseMixer.js';
 import { bodyType, createStandeeSkin } from '../animator/standeeSkin.js';
 import { UnitFxLayer } from '../fx/unitFxLayer.js';
@@ -46,7 +46,6 @@ const HP_FILL_COLORS = Object.freeze({
   enemy: 0xe85a5a,
 });
 
-const HP_BAR_WIDTH = 12;
 const HP_BAR_HEIGHT = 1.5;
 const GUARD_TINT = getNamedTerm('守势').color;
 const BREAK_TINT = getNamedTerm('破防').color;
@@ -72,6 +71,8 @@ const BOARD_YAW_BIAS = THREE.MathUtils.degToRad(14);
 // （不污染体积光 RT 深度），renderOrder 显式排层（depthTest 关闭后只能靠 painter 序）
 function statusify(mesh, order) {
   mesh.renderOrder = STATUS_RENDER_ORDER + order;
+  // WebGPU 分开提交不透明和透明物体，只有同一队列内 renderOrder 才能保证红条盖在底板上。
+  mesh.material.transparent = true;
   mesh.material.depthTest = false;
   mesh.material.depthWrite = false;
   return mesh;
@@ -91,6 +92,8 @@ export class UnitObject extends THREE.Group {
     const { uniqueID, side, standeeHeight = 22, bakeLabel = null, pixelsPerWorld = 10,
       textureAnisotropy = 0 } = options;
     this.uniqueID = uniqueID;
+    this._defId = options.defId;
+    this._hpWidth = options.defId === 'pangolinKing' ? 23 : 12;
     this.side = side;
     this._bakeLabel = bakeLabel || defaultBakeLabel;
     this._ppw = pixelsPerWorld;
@@ -165,19 +168,22 @@ export class UnitObject extends THREE.Group {
     // HP 条：底槽 + 左锚定填充 + 数字文本，叠在脚踝前方（贴脚底会被真 3D 地板
     // 裁掉，故上移叠腿前，z 微抬避免与立牌 z-fight）
     // （rig 层：不随尸体倾倒）
+    // 单独收起冲入人群的单位读数，子项本身继续由快照和死亡状态控制。
+    this._readouts = new THREE.Group();
+    this._rig.add(this._readouts);
     this._hpBar = new THREE.Group();
     this._hpBar.name = 'hpBar';
     this._shortEnemy = side === 'enemy' && standeeHeight <= 16;
     this._statusLift = 0;
     this._hpBar.position.set(0, this._shortEnemy ? 2.7 : 3.4, 0.6);
-    this._rig.add(this._hpBar);
+    this._readouts.add(this._hpBar);
     this._hpBg = statusify(new THREE.Mesh(
-      new THREE.PlaneGeometry(HP_BAR_WIDTH, HP_BAR_HEIGHT),
+      new THREE.PlaneGeometry(this._hpWidth, HP_BAR_HEIGHT),
       new THREE.MeshBasicMaterial({ color: 0x14161e, transparent: true, opacity: 0.85, fog: false }),
     ), 1);
     this._hpBar.add(this._hpBg);
     this._hpFill = statusify(new THREE.Mesh(
-      new THREE.PlaneGeometry(HP_BAR_WIDTH, HP_BAR_HEIGHT - 0.4),
+      new THREE.PlaneGeometry(this._hpWidth, HP_BAR_HEIGHT - 0.4),
       new THREE.MeshBasicMaterial({ color: HP_FILL_COLORS[side] ?? 0x4ade80, fog: false }),
     ), 2);
     this._hpFill.position.z = 0.05;
@@ -196,7 +202,7 @@ export class UnitObject extends THREE.Group {
     this._shieldGroup.name = 'shieldGroup';
     this._shieldGroup.visible = false;
     this._hpBar.add(this._shieldGroup);
-    const fw = HP_BAR_WIDTH + SHIELD_FRAME_PAD * 2;
+    const fw = this._hpWidth + SHIELD_FRAME_PAD * 2;
     const fh = HP_BAR_HEIGHT + SHIELD_FRAME_PAD * 2;
     const ft = 0.32; // 边框厚度
     this._shieldFrame = [];
@@ -225,7 +231,7 @@ export class UnitObject extends THREE.Group {
     // 盾徽数值 chip（放缩跳动作用于整 chip，与牌库脉冲同语言）
     this._shieldChip = new THREE.Group();
     this._shieldChip.name = 'shieldChip';
-    this._shieldChip.position.set(-(HP_BAR_WIDTH / 2 + 1.7), 0, 0.1);
+    this._shieldChip.position.set(-(this._hpWidth / 2 + 1.7), 0, 0.1);
     this._shieldGroup.add(this._shieldChip);
     this._shieldIconMaterial = new THREE.MeshBasicMaterial({ transparent: true, fog: false });
     this._shieldIconMaterial.map = shieldIconTexture();
@@ -262,7 +268,7 @@ export class UnitObject extends THREE.Group {
     this._intention.name = 'intention';
     this._intention.position.set(0, standeeHeight + INTENTION_LIFT + INTENTION_STRIP_H / 2, 0.4);
     this._intention.visible = false;
-    this._rig.add(this._intention);   // rig 层：假死尸体倒平后「?」仍立着
+    this._readouts.add(this._intention);   // rig 层：假死尸体倒平后「?」仍立着
     this._intentionSig = null;
     this._name = '';
     this._intentionT = Math.random() * Math.PI * 2;
@@ -281,13 +287,9 @@ export class UnitObject extends THREE.Group {
     this._fxLayer = new UnitFxLayer(this);
     if (options.moonRim) {
       this._fxLayer.body.moonRim = true;
+      this._fxLayer.body.palace = !!options.palace && side === 'enemy';
       // 脚下短影跟随重心和离地高度，立牌起跳时影子留在地上。
-      const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, color: 0x030714, fog: false });
-      m.opacityNode = oneMinus(smoothstep(0.02, 0.5, length(uv().sub(0.5)))).mul(0.72);
-      const shadow = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m);
-      shadow.rotation.x = -Math.PI / 2;
-      shadow.position.y = 0.18;
-      shadow.raycast = () => {};
+      const shadow = contactShadow();
       this._rig.add(shadow);
       this._footShadow = shadow;
     }
@@ -376,6 +378,23 @@ export class UnitObject extends THREE.Group {
   get body() { return this._body; }
   /** 立牌子组（呼吸/受击仿射与「纵向翻面」都作用在这里，不含血条与意图图标）。 */
   get standee() { return this._standee; }
+
+  // 战线槽位留给快照同步。扑击只移动槽位下的骨架，脚影、挂件、口鼻跟着走。
+  // 读数在离开槽位时收起，收尾、跳过或被替换时由同一条轨道还原。
+  _placeApproach() {
+    const track = this.motion.track('approach');
+    if (!track?.path) {
+      this._readouts.visible = true;
+      this._rig.position.set(0, 0, 0);
+      return;
+    }
+    const { x, z } = track.path;
+    const t = track.value.travel;
+    this._rig.position.set(x * t / this.scale.x, 0, z * t / this.scale.z);
+    this._readouts.visible = t < 0.045;
+  }
+
+  footPoint(out = new THREE.Vector3()) { return this._rig.getWorldPosition(out); }
 
   /** 死亡演出前置：隐藏血条/护盾/效果行等状态绘制——尸体不再读数，焚毁只剩立牌。 */
   hideStatus() { this._hpBar.visible = false; }
@@ -487,14 +506,14 @@ export class UnitObject extends THREE.Group {
     const mark = this._guardMark;
     if (!mark) return;
     // 同一回合掉血时，当前生命与剩余门槛等量减少，刻度保持不动。
-    // 治疗和回合切换会重定刻度。先致死的目标不画虚假的破防点，但仍能查到减伤。
+    // 治疗和回合切换会重定刻度。先致死的目标不画虚假的破防点，仍可查到所需伤害。
     const active = guard && !isDead && hp > 0 && maxHp > 0;
     const remaining = active ? guard.threshold - guard.lost : 0;
     const broken = !!(active && guard.broken);
     mark.visible = !!active && hp > remaining;
     if (mark.visible) {
       const ratio = broken ? (this._hpShown ?? hp / maxHp) : (hp - remaining) / maxHp;
-      mark.position.x = HP_BAR_WIDTH * (ratio - 0.5);
+      mark.position.x = this._hpWidth * (ratio - 0.5);
       const map = guardMarkTexture(broken);
       if (mark.material.map !== map) {
         mark.material.map = map;
@@ -502,14 +521,14 @@ export class UnitObject extends THREE.Group {
       }
     }
     this._guardBroken = broken;
-    const sig = active ? `${guard.reduction}/${remaining}/${broken}/${mark.visible}` : null;
+    const sig = active ? `${remaining}/${broken}/${mark.visible}` : null;
     if (this._guardSig === sig) return;
     this._guardSig = sig;
     // 整条血条和生命数字共享一个热区，指针不必精确对准菱形。
     const token = active ? { type: 'item', payload: {
       title: broken ? '已破防' : '守势',
-      body: broken ? '本回合防护和荆棘失效，跳过下一次行动。'
-        : `每段普通攻击减伤 ${guard.reduction} 点。\n` + (mark.visible
+      body: broken ? '防护和荆棘失效，下次行动只能恢复防御。'
+        : (mark.visible
           ? `本回合再失去 ${remaining} 点生命就会破防，失去防护并跳过下一次行动。`
           : `还需损失 ${remaining} 点生命才会破防，当前会先被击倒。`),
       tint: broken ? BREAK_TINT : GUARD_TINT,
@@ -521,8 +540,8 @@ export class UnitObject extends THREE.Group {
   _applyHpBar(ratio) {
     const r = Math.max(ratio, 0.001);
     this._hpFill.scale.x = r;
-    this._hpFill.position.x = -HP_BAR_WIDTH / 2 + (HP_BAR_WIDTH * r) / 2;
-    if (this._guardBroken) this._guardMark.position.x = HP_BAR_WIDTH * (r - 0.5);
+    this._hpFill.position.x = -this._hpWidth / 2 + (this._hpWidth * r) / 2;
+    if (this._guardBroken) this._guardMark.position.x = this._hpWidth * (r - 0.5);
   }
 
   /**
@@ -556,7 +575,7 @@ export class UnitObject extends THREE.Group {
     this._intention.visible = true;
     this._intention.userData.token = {
       type: 'intention',
-      payload: { intention, unitName: this._name },
+      payload: { intention, unitName: this._name, side: this.side },
     };
   }
 
@@ -637,7 +656,7 @@ export class UnitObject extends THREE.Group {
         return r;
       }, `effectRow:${e.effectId}`);
       // 左对齐：背板左缘对齐血条左缘；行自下而上堆叠（第一个效果最贴近血条）
-      row.position.set(-HP_BAR_WIDTH / 2 + bw / 2, y + bh / 2, 0.1);
+      row.position.set(-this._hpWidth / 2 + bw / 2, y + bh / 2, 0.1);
       this._hpBar.add(row);
       this._fxRows.push(row);
       y += bh + FX_ROW_GAP;
@@ -667,7 +686,7 @@ export class UnitObject extends THREE.Group {
   }
 
   /** 帧驱动：附件钩子（环绕轨道等）+ idle 呼吸 + 意图标签浮动 + 闪红窗口衰减 + 盾徽数值跳动衰减。 */
-  update(dt) {
+  update(dt, incoming = 0) {
     // 逐件 try/catch：tick 件全是视觉装饰，一件抛错不许拖死主循环——且必须就地
     // 摘除病灶件（异常逃出 update 会把 rAF 主循环整链打断：画面冻结但 gsap 继续
     // 推 uniform，数据断言全绿、视觉已死，极难察觉）
@@ -699,6 +718,8 @@ export class UnitObject extends THREE.Group {
       this._shieldChip.scale.set(s, s, 1);
     }
     if (this._intention.visible) {
+      // 敌人扑近时，同行者的意图正好挡在它的面前。只淡出意图，保留血量。
+      if (this.side === 'ally') this._intentionMaterial.opacity = 1 - 0.96 * THREE.MathUtils.smoothstep(incoming, 0.31, 0.72);
       this._intentionT += dt * 2.0;
       const base = this._standeeHeight + this._statusLift + INTENTION_LIFT + INTENTION_STRIP_H / 2;
       this._intention.position.y = base + 0.35 * Math.sin(this._intentionT);
@@ -708,10 +729,13 @@ export class UnitObject extends THREE.Group {
     this._breathT += dt * (kind === 'flight' ? 3.4 : 2.2);
     this._stoop = THREE.MathUtils.damp(this._stoop, this._stoopTarget, 10, dt);
     if (Math.abs(this._stoop - this._stoopTarget) < 0.001) this._stoop = this._stoopTarget;
+    this.motion.update(dt);
+    this._placeApproach();
     const p = this.motion.read();
+    this.rest?.pose(dt, p);
     const breath = Math.sin(this._breathT);
-    const air = kind === 'flight';
-    const stiff = kind === 'shell' || this.side === 'player';
+    const air = kind === 'flight' || kind === 'moth';
+    const stiff = kind === 'shell' || kind === 'engine' || kind === 'guard' || this.side === 'player';
     const h = this._standeeHeight;
     // 行动、受力、呼吸最后一次性合成。往前冲与后仰只动立牌，血条、意图和槽位始终稳定。
     const body = this._standee;
@@ -721,7 +745,18 @@ export class UnitObject extends THREE.Group {
       Math.max(0.55, 1 + p.width) * this._pose.widen,
       Math.max(0.45, 1 + p.stretch + (stiff ? 0.009 : 0.021) * breath) * this._pose.squash, 1,
     );
+    if (this._defId === 'candleWarden') {
+      // 钟体与人物共图，弯腰、颔首和执烛由局部权重完成。
+      body.position.set(0, 0, 0);
+      body.rotation.set(0, 0, 0);
+      body.scale.set(1, 1, 1);
+    }
+    if (kind === 'moth' && !this.motion.active) {
+      const flutter = Math.max(0, Math.cos(this._breathT * 0.84) - 0.59);
+      p.flare = flutter * (0.86 + Math.sin(this._breathT * 6.5) * 0.47);
+    }
     this._skin?.apply(p, this._stoop);
+    this.rest?.update(dt);
     for (const link of this._sockets) this._placeSocket(link);
     if (this._footShadow) {
       const size = Math.max(0.45, 1 - Math.max(0, body.position.y) / (h * 0.65));
@@ -732,7 +767,9 @@ export class UnitObject extends THREE.Group {
 
   /** 先交还所有动作轨，再把倾倒轴留给死亡/复苏剧本。 */
   clearMotion() {
+    this.rest?.reset();
     this.motion.clear();
+    this._placeApproach();
     this._skin?.reset();
     this._stoop = this._stoopTarget = 0;
     this._standee.position.set(0, 0, 0);
@@ -804,6 +841,8 @@ export class UnitObject extends THREE.Group {
   dispose() {
     this.clearMotion();
     this._skin = null;
+    this.rest?.dispose();
+    this.rest = null;
     this._sockets.clear();
     this._fxLayer.dispose(); // fx 宿主先收：overlay 件摘钩销材质，L0 随本体材质消亡
     // 部件自检：部件把收尾挂在 userData.dispose（orbs 等）——

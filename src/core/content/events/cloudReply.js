@@ -7,9 +7,9 @@ registerEvent({
   pages: run => [
     { speaker: '旁白', text: '整排书架只摆着一本书。翻到“云”，纸上写着“气象的一种。详见气象。”' },
     { speaker: '气象', text: '详见云。' },
-    ...(hasFlag(run, 'cloudLetter') ? [{ speaker: '旁白', text: '纸页的背面，刚好放得下铁卫那张皱巴巴的信纸。' }] : []),
+    ...(hasFlag(run, 'cloudLetter') ? [{ speaker: '旁白', text: '你展开铁卫的信。雨水晕开了半行字，末尾那个问号还在。' }] : []),
   ],
-  prompt: '窗户开着。你能听见下头淅淅沥沥的雨声。',
+  prompt: '窗台上晒着一支红铅笔。云底下还在下雨。',
   choices(run) {
     const choices = [];
     const available = relicPool(run, { sources: ['event'] });
@@ -30,17 +30,17 @@ registerEvent({
     let text;
     if (choice === 'letter') {
       gainRelic(ctx, 'rainStamp', { source });
-      text = '纸飞机落进云底。过了一会儿，雨声里传来铁手套拍在一块儿的声音。';
+      text = '你照着原来的折痕把信折成一架飞机。机头有点歪，你又掰了掰。';
     } else if (choice === 'sample') {
       gainRelic(ctx, 'cloudBottle', { source });
-      text = hasLetter ? '你把瓶口对准信纸，照出一小块蓝天，趁它还没干，连忙把信投下去。'
-        : '瓶里攒住了一小块蓝天。往哪儿揣，哪儿就暖和。';
+      text = hasLetter ? '你在信纸上晒出一块瓶底那么大的蓝斑，折飞机时特意让它露在外头。'
+        : '你把瓶子揣进怀里。隔着胸甲，能摸到一小块晒热的地方。';
     } else if (choice === 'write') {
       grantManaBonus(ctx, 2, { source });
-      text = '笔尖抬起来，又落下去。你在下面补了一句，“最好戴手套。”';
+      text = '红铅笔上也结了霜。你添了一句，“最好戴手套。”';
     } else {
       gainMoney(ctx, 35, { source });
-      text = '钱从书脊里滚了出来。好像有谁盼这两行消失很久了。';
+      text = '你签了名。合上书，书脊里滚出一摞薄薄的金币。';
     }
     // 原信才有收件人。独自带瓶子上来，只得到瓶中晴天。
     const sent = hasLetter && (choice === 'letter' || choice === 'sample');

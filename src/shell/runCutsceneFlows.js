@@ -49,7 +49,7 @@ export function createRunCutsceneFlows(ctx) {
       steps: [
         { type: 'wipe' },                     // 幕间切幕：黑幕盖住 → 事件画面在幕后就位 → 揭开
         {
-          type: 'dialogue', bg,
+          type: 'dialogue', bg, keepBackdrop: true,
           pages: [
             ...view.pages,
             { speaker: view.name, text: view.prompt ?? '你要怎么做？', choices: view.choices },
@@ -61,8 +61,8 @@ export function createRunCutsceneFlows(ctx) {
       ],
     });
     ctx.notify();                             // 金币/生命变化先反映到塔楼状态栏
-    if (!res) return false;                   // 没选就退出（异常路径：不结算也不离房）
-    if (res.pages.length) await cutscene.play({ steps: [{ type: 'dialogue', bg, pages: res.pages }] });
+    if (!res) { cutscene.dropBackdrop(); return false; }                   // 没选就退出（异常路径：不结算也不离房）
+    if (res.pages.length) await cutscene.play({ steps: [{ type: 'dialogue', bg, keepBackdrop: true, pages: res.pages }] });
     return true;
   }
   async function playEventSceneChain(done) {
@@ -105,13 +105,14 @@ export function createRunCutsceneFlows(ctx) {
       return true;
     } catch (err) {
       // 兜底：幕间出问题也不能把玩家卡在事件房里（用默认选项结算后离房）
+      cutscene.dropBackdrop();
       console.warn('[event]', err?.message ?? err);
       try {
         if (!run.roomData?.eventResolved) resolveEvent(run, defaultEventChoice(run), runCtx);
         if (run.gameStage === 'room') lifecycle.completeRoom();
         // 结局出口的兜底同口径：切战斗 / 换商店房（completeRoom 已把阶段翻过去）
         if (run.gameStage === 'battle') lifecycle.enterOutcomeBattle();
-        else if (run.gameStage === 'room' && run.currentRoom === 'shop') lifecycle.enterOutcomeRoom();
+        else if (run.gameStage === 'room' && ['shop', 'campRest'].includes(run.currentRoom)) lifecycle.enterOutcomeRoom();
         lifecycle.arriveMapFloor();   // 兜底离房若推进了楼层，同样补爬升（幂等）
       } catch { /* 已经结算过/已离房：忽略 */ }
       runPresenter.clear();                     // 异常路径不补演出
@@ -186,7 +187,7 @@ export function createRunCutsceneFlows(ctx) {
     options.push({ id: 'skip', label: '不是现在', hint: '跳过能力获取' });
     await cutscene.play({
       steps: [{
-        type: 'dialogue', bg,
+        type: 'dialogue', bg, keepBackdrop: true,
         pages: [
           { speaker: '旁白', text: '选择一项能力', choices: options },
         ],
@@ -199,7 +200,7 @@ export function createRunCutsceneFlows(ctx) {
       const def = getAbilityDefinition(picked);
       await cutscene.play({
         steps: [{
-          type: 'dialogue', bg,
+          type: 'dialogue', bg, keepBackdrop: true,
           pages: [{ speaker: '旁白', text: `（你掌控了 ${def.name}）` }],
         }],
       });
@@ -212,7 +213,7 @@ export function createRunCutsceneFlows(ctx) {
    * @param fromRoom true = 从营地房直接接棒（黑幕中点做 completeRoom + 换台）；
    *                 false = 已在 ascension 阶段（调试/兜底）只做转场。
    */
-  function playAscensionScene({ fromRoom = false } = {}) {
+  function playAscensionScene({ fromRoom = false, strike } = {}) {
     // fromRoom：调用时阶段仍是 'room'（迁移在黑幕中点做）——所以守卫按来源分流
     const entryOk = fromRoom
       ? () => run.gameStage === 'room'
@@ -220,7 +221,11 @@ export function createRunCutsceneFlows(ctx) {
     return enqueueFlowInstruction(dedicatedSequencer, {
       tag: 'ascension-flow', meta: { event: 'room:ascension-flow' },
       entryOk,
-      play: (done) => playAscensionSceneChain(done, { fromRoom }),
+      play: async (done) => {
+        if (strike) await strike;
+        if (!entryOk()) { done(); return; }
+        return playAscensionSceneChain(done, { fromRoom });
+      },
     });
   }
   async function playAscensionSceneChain(done, { fromRoom = false } = {}) {
@@ -239,7 +244,7 @@ export function createRunCutsceneFlows(ctx) {
             atCover: fromRoom ? () => { ctx.dismissModals?.(); lifecycle.completeRoomSwapToMap(); } : undefined,
           },
           {
-            type: 'dialogue', bg,
+            type: 'dialogue', bg, keepBackdrop: true,
             pages: [
               { speaker: '旁白', text: '塔层的灵力在此汇聚，你灵脉内的火种轻轻跳动。' },
               { speaker: '旁白', text: '选择一个灵脉进行突破，或者把时间留给体能训练。', choices: ascensionChoices() },
@@ -252,7 +257,7 @@ export function createRunCutsceneFlows(ctx) {
           },
         ],
       });
-      if (!picked) return false;                      // 未选择（异常路径）：留在 ascension 阶段
+      if (!picked) { cutscene.dropBackdrop(); return false; }                      // 未选择（异常路径）：留在 ascension 阶段
       await ascensionTail(picked);
       return true;
     } finally {
@@ -267,7 +272,7 @@ export function createRunCutsceneFlows(ctx) {
    */
   async function ascensionTail(picked) {
     const bg = eventArtUrlNamed('ascension', '进阶');
-    await cutscene.play({ steps: [{ type: 'dialogue', bg, pages: [ascensionResultPage(picked)] }] });
+    await cutscene.play({ steps: [{ type: 'dialogue', bg, keepBackdrop: true, pages: [ascensionResultPage(picked)] }] });
     if (run.ascensionOffer?.length) await playAbilityOfferScene(bg); // 精英/大师能力授予
     // 进阶选择（onChoice）里 advanceFloor 已把楼层推上——退出揭幕即排相机爬升
     await lifecycle.exitSceneAfterCutscene(() => lifecycle.arriveMapFloor());   // 进阶结束 → 切幕回塔楼

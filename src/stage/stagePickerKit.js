@@ -32,6 +32,7 @@ import { CARD_WIDTH, CARD_HEIGHT } from './objects/cardMetrics.js';
 import { renderRichTextBlock } from './richtext/texture.js';
 import { grantCardFlight } from './cardGrantFlight.js';
 import { playCardUpgradeFlight } from './cardUpgradeFlight.js';
+import { cardFirePool } from './fx/gpu/cardCinders.js';
 import { playCardBurnFlight } from './cardBurnFlight.js';
 import { nextCardSpot } from './cardSpot.js';
 import { getSkillDefinition } from '../core/skills/registry.js';
@@ -101,7 +102,7 @@ const toCardEntry = (c) => ({
 });
 
 export function createStagePickerKit({
-  uiScene, getPicker, bakeFace, bus, onIntent, getSequencer, getAnchor,
+  uiScene, getPicker, bakeFace, bus, onIntent, getSequencer, getAnchor, particleContext, sound,
 } = {}) {
   // ---- 惰性实例 ----
   let cardPicker = null;   // 全屏选卡（升级/删除/焚毁/粉碎/卡包三选一共用）
@@ -115,17 +116,14 @@ export function createStagePickerKit({
   // 当前界面的「确认 / 取消」出口（按入口切换：同一份界面服务多个入口）
   let confirmFn = null;
   let cancelFn = null;
-  // 「择卡得卡」演出进行中（商店卡包）：routeClick/routeHover 据此吞掉一切指针
-  // （演出期间选卡界面已关、意图尚未上行，放任点击会绕过确认流直接戳到下面的面板）
-  let grantBusy = false;
-  // 「卡牌升级」变身演出进行中（升级选卡确认 / 事件升级排水）：同上吞指针
-  let upgradeBusy = false;
-  // 「卡牌焚毁」演出进行中（银行自选焚毁确认 / 恶魔词条随机焚毁拍）：同上吞指针
-  let burnBusy = false;
+  // 每张在途牌持有自己的一次撤销权。多张排队时，末张交回前不接受下一次点击。
+  const flights = new Set();
+  const reserved = new Set(); // 多选晋升时已取出、还没轮到的牌
 
   const pickerNow = () => pickerRef ?? getPicker();
   const busNow = () => bus() ?? null;   // 宿主的总线可能尚未注入（MapStage 后置 attachInput）→ null
   const scene = () => uiScene;
+  const embers = cardFirePool(scene, particleContext);
 
   /**
    * 选择界面（选卡/选遗物）用的文本烘焙：**honors fontPx / tint / maxWidth**。
@@ -260,14 +258,13 @@ export function createStagePickerKit({
     }
     scene().add(obj);   // takeEntry 摘出的卡已不在场景；新建的同样要挂
     const toCard = toView ?? viewOfDef(toDefId) ?? toDefId;
-    upgradeBusy = true;
     return playCardUpgradeFlight({
-      card: obj,
+      card: obj, flights, sound, bakeFace,
       toCard,
       target: getAnchor(),
       center: at ?? null,
       sequencer: getSequencer(),
-      onDone: () => { upgradeBusy = false; onDone?.(); },
+      onDone,
     });
   }
 
@@ -278,7 +275,7 @@ export function createStagePickerKit({
    *                随机焚毁走这条（被烧的卡不在任何场景里）
    *   at / onDone: 亮相位覆盖 / 结束回调（恰好一次；受理失败也同步调）
    */
-  function playCardBurn({ card = null, defId = null, view = null, at = null, onDone = null } = {}) {
+  function playCardBurn({ card = null, defId = null, view = null, at = null, onDone = null, onCancel = null } = {}) {
     let obj = card;
     if (!obj) {
       const viewOfDef = (id) => {
@@ -299,12 +296,11 @@ export function createStagePickerKit({
       obj.scale.set(0.95, 0.95, 1);
     }
     scene().add(obj);
-    burnBusy = true;
     return playCardBurnFlight({
-      card: obj,
+      card: obj, getPool: embers.get, flights, sound,
       center: at ?? null,
       sequencer: getSequencer(),
-      onDone: () => { burnBusy = false; onDone?.(); },
+      onDone, onCancel,
     });
   }
 
@@ -312,9 +308,20 @@ export function createStagePickerKit({
     bakeText,
 
     // ---- 惰性实例（未创建时 null；宿主/测试据此读界面内部态）----
+    playCardGrant(options) {
+      return grantCardFlight({ ...options, flights, sound, target: getAnchor(), sequencer: getSequencer() });
+    },
     get cardPicker() { return cardPicker; },
     get relicPicker() { return relicPicker; },
-    /** 卡组 build 画廊是否开着（chip toggle 的读数源）。 */
+    // 供 Picker 在发出 tooltip 前过滤模态界面背后的货品、面板与卡面。
+    ownsHit(hit) {
+      if (promoteViewer?.opened) return promoteViewer.ownsHit(hit);
+      if (deckViewer?.opened) return deckViewer.ownsHit(hit);
+      if (flights.size > 0 || showcase?.busy) return false;
+      if (cardPicker?.opened) return cardPicker.ownsHit(hit);
+      if (relicPicker?.opened) return relicPicker.ownsHit(hit);
+      return false;
+    },
     get deckViewerOpen() { return !!deckViewer?.opened; },
     /** 卡组画廊实例（未创建时 null；harness/测试读条目数用）。 */
     get deckViewer() { return deckViewer; },
@@ -326,7 +333,7 @@ export function createStagePickerKit({
      */
     rebakeCards() { cardPicker?.rebakeCards?.(); deckViewer?.rebake(); promoteViewer?.rebake(); },
     /** 是否有套件级模态覆盖层在屏幕上（特写/升级演出在播或某个全屏界面开着）——宿主据此压暗常驻按钮。 */
-    get uiBusy() { return grantBusy || upgradeBusy || burnBusy || !!showcase?.busy || !!cardPicker?.opened || !!relicPicker?.opened || !!deckViewer?.opened; },
+    get uiBusy() { return flights.size > 0 || !!showcase?.busy || !!cardPicker?.opened || !!relicPicker?.opened || !!deckViewer?.opened; },
 
     /** 卡牌升级演出（通用入口）：薄暴露内部 playCardUpgrade（见其注释）。 */
     playCardUpgrade(payload) { return playCardUpgrade(payload); },
@@ -389,16 +396,21 @@ export function createStagePickerKit({
               entry: picker.takeEntry(k),
             }));
             picker.close();
+            for (const { entry } of taken) if (entry?.obj) reserved.add(entry.obj);
             const disposeRest = (from) => {
-              for (let j = from; j < taken.length; j++) taken[j].entry?.obj?.dispose?.();
+              for (let j = from; j < taken.length; j++) {
+                const card = taken[j].entry?.obj;
+                if (reserved.delete(card)) card.dispose();
+              }
             };
             const step = (i) => {
               if (i >= taken.length) return;
               const { c, entry } = taken[i];
-              if (!c) { step(i + 1); return; }
+              if (!c) { if (reserved.delete(entry?.obj)) entry.obj.dispose(); step(i + 1); return; }
               // viaBranch：分叉确认的演出卡在屏幕中央新建（同单选链的开场面貌），摘下件释放
               const doFly = (targetId, viaBranch = false) => {
                 let cardObj = entry?.obj ?? null;
+                reserved.delete(cardObj);
                 if (viaBranch && cardObj) { cardObj.dispose?.(); cardObj = null; }
                 playCardUpgrade({
                   card: cardObj,
@@ -504,13 +516,7 @@ export function createStagePickerKit({
       picker.confirmHook = (keys) => {
         const entry = picker.takeEntry(keys[0]);
         picker.close();
-        grantCardFlight({
-          entry, add: (c) => scene().add(c),
-          target: getAnchor(),
-          sequencer: getSequencer(),
-          onBusy: (b) => { grantBusy = b; },
-          onDone: () => confirmFn?.(keys),
-        });
+        this.playCardGrant({ entry, add: c => scene().add(c), onDone: () => confirmFn?.(keys) });
       };
       return true;
     },
@@ -540,13 +546,7 @@ export function createStagePickerKit({
       picker.confirmHook = (keys) => {
         const entry = picker.takeEntry(keys[0]);   // 摘下被选中的那张（不随 close 释放）
         picker.close();
-        grantCardFlight({
-          entry, add: (c) => scene().add(c),   // picker 组在原点：局部坐标即世界坐标
-          target: getAnchor(),
-          sequencer: getSequencer(),
-          onBusy: (b) => { grantBusy = b; },
-          onDone: () => confirmFn?.(keys),
-        });
+        this.playCardGrant({ entry, add: c => scene().add(c), onDone: () => confirmFn?.(keys) });
       };
       return true;
     },
@@ -646,13 +646,7 @@ export function createStagePickerKit({
         picker.confirmHook = (keys) => {
           const entry = picker.takeEntry(keys[0]);
           picker.close();
-          grantCardFlight({
-            entry, add: (c) => scene().add(c),
-            target: getAnchor(),
-            sequencer: getSequencer(),
-            onBusy: (b) => { grantBusy = b; },
-            onDone: () => confirmFn?.(keys),
-          });
+          this.playCardGrant({ entry, add: c => scene().add(c), onDone: () => confirmFn?.(keys) });
         };
         return true;
       }
@@ -796,7 +790,7 @@ export function createStagePickerKit({
         deckViewer.setHovered(deckViewer.ownsHit(hit) ? hit.id : null);
         return true;
       }
-      if (grantBusy || upgradeBusy || burnBusy) return true;
+      if (flights.size > 0) return true;
       if (showcase?.busy) return true;
       if (cardPicker?.opened) { cardPicker.onHover(hit, x, y); return true; }
       if (relicPicker?.opened) { relicPicker.onHover(hit, x, y); return true; }
@@ -808,6 +802,12 @@ export function createStagePickerKit({
      * 得卡/升级演出在播 → 吞掉；特写在播 → 点任意处退出；某界面开着 → 转它的 onClick。
      * @returns 是否已被 kit 消费（true = 宿主不要再做自己的点击逻辑）
      */
+    // 松手先释放滚动条，哪怕指针已离开滑块。卡面与其词条共享同一个拾取 id。
+    isClick(down, up) {
+      if (cardPicker?.endDrag() || relicPicker?.endDrag()) return false;
+      return !!down && !!up && down.id === up.id
+        && (down.kind === up.kind || down.kind === 'token' || up.kind === 'token');
+    },
     routeClick(hit) {
       if (promoteViewer?.opened) {
         if (!promoteViewer.ownsHit(hit)) closePromoteViewer();   // 点空白返回画廊（画廊还开着）
@@ -823,7 +823,7 @@ export function createStagePickerKit({
         }
         return true;
       }
-      if (grantBusy || upgradeBusy || burnBusy) return true;
+      if (flights.size > 0) return true;
       if (showcase?.busy) { showcase.onClick(hit); return true; }
       if (cardPicker?.opened) { cardPicker.onClick(hit); return true; }
       if (relicPicker?.opened) { relicPicker.onClick(hit); return true; }
@@ -837,7 +837,7 @@ export function createStagePickerKit({
      */
     routePointerDown(hit, x, y) {
       if (deckViewer?.opened) return true;   // 画廊与其子层都无按下语义，只吞
-      if (grantBusy || upgradeBusy || burnBusy) return true;
+      if (flights.size > 0) return true;
       if (cardPicker?.opened) return cardPicker.onPointerDown?.(hit, x, y) ?? false;
       if (relicPicker?.opened) return relicPicker.onPointerDown?.(hit, x, y) ?? false;
       return false;
@@ -871,6 +871,11 @@ export function createStagePickerKit({
 
     /** 释放已创建的实例（宿主 dispose 时调用；未创建的无事发生）。 */
     dispose() {
+      if (flights.size) getSequencer()?.cancelByOwner?.(flights);
+      for (const cancel of flights) cancel();
+      for (const card of reserved) card.dispose();
+      reserved.clear();
+      embers.dispose();
       for (const inst of [cardPicker, relicPicker, showcase]) {
         if (!inst) continue;
         scene().remove(inst);
@@ -886,9 +891,6 @@ export function createStagePickerKit({
       confirmFn = null;
       cancelFn = null;
       pickerRef = null;
-      grantBusy = false;
-      upgradeBusy = false;
-      burnBusy = false;
     },
   };
 }

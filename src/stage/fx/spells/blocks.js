@@ -70,7 +70,8 @@ export async function cardFlare(ctx, deps, {
   if (!view?.fx?.pulse) return;
   // 闪烁时长砍半：ms 仍是模板档位语义，实际 pulse = ms×0.5
   // intensity 1.2：施术起手的环锋乘算过 bloom 阈（辉光一吻），区别于冷却 tick 的阈下指示
-  view.fx.pulse({ color, durationMs: ms * 0.5, scale, intensity: 1.2 });
+  // 有原画时出牌反馈在纸面本身，保留积蓄节奏，给文字和手甲留出空间。
+  if (!view.fx.body?.uInk?.value.w) view.fx.pulse({ color, durationMs: ms * 0.5, scale, intensity: 1.2 });
   await ctx.wait(Math.max(40, Math.round(ms * 0.25)));   // 亮起来就够——不等收尾
 }
 
@@ -442,12 +443,12 @@ export async function slashSweep(ctx, deps, {
   ctx.spawn(async (c) => {
     await lampPulse(c, deps, {
       at: { x: at.x, y: at.y + yOff, z: (at.z ?? 0) + 3 }, color: [0.75, 0.85, 1.0],
-      peak: 520, attackMs: Math.round(ms * 0.5), decayMs: Math.round(ms * 0.9),
+      peak: 520, attackMs: Math.round(ms * 0.14), decayMs: Math.round(ms * 0.9),
     });
   });
   const st = { t: 0 };
   await ctx.tweenRaw(st, { t: 1 }, {
-    durationMs: ms, ease: 'power2.in',   // 加速扫掠（挥刀发力感）
+    durationMs: ms, ease: 'none',        // 刃尖由 shader 分段推进，首帧就是命中
     onUpdate: () => {
       uProg.value = st.t;
       if (dProg) dProg.value = st.t;
@@ -503,10 +504,10 @@ export async function punchImpact(ctx, deps, {
   });
   const st = { t: 0 };
   await ctx.tweenRaw(st, { t: 1 }, {
-    durationMs: ms, ease: 'power2.out',
+    durationMs: ms, ease: 'power1.out',
     onUpdate: () => {
       uProg.value = st.t;
-      const s = 0.55 + 0.5 * st.t;   // 几何辅助：整体外扩（环扩张主体在 shader 里）
+      const s = 0.86 + 0.27 * st.t;   // 几何辅助：整体外扩（环扩张主体在 shader 里）
       quad.scale.set(s, s, 1);
     },
     onComplete: () => { release(); },
@@ -519,7 +520,7 @@ export async function punchImpact(ctx, deps, {
  * 粒子火花 + 慢速余烬（无主资产，ttl 后台散尽）；灯 punch 借 fx1 池。
  */
 export async function fireBurst(ctx, deps, {
-  at, scale = 1.0,
+  at, scale = 1.0, centered = false,
   color = [1.0, 0.42, 0.14], hot = [1.0, 0.86, 0.62], ember = [1.0, 0.18, 0.04],
   ms = 420,
   sparkColor = 0xff8c3a, sparkCount = 22, sparkSpeed = 24,
@@ -537,7 +538,7 @@ export async function fireBurst(ctx, deps, {
     shade: fireBurstShade(uv(), uProg, linearColor(color), linearColor(hot), linearColor(ember), uSeed),
     width, height, name: 'spellFx:fireBurst',
   });
-  quad.position.set(at.x, at.y + height * 0.34, (at.z ?? 0) + 2);   // 底部坐在落点上
+  quad.position.set(at.x, at.y + (centered ? 0 : height * 0.34), (at.z ?? 0) + 2);
   deps.scene.add(quad);
   ctx.onKill(() => { release(); });
   const dbgV = SPELL_DEBUG;

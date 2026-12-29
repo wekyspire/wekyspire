@@ -9,7 +9,10 @@
 // 入场 = 逐张上浮淡入（交错）；hover = 立牌抬升 + 名称提亮（拾取走 Picker
 // world 空间，kind 'row'；房间类符号不拾取）；宿主整体淡出经 setFade 乘进。
 import * as THREE from 'three';
-import { isBattleKind } from '../../core/run/towerLayout.js';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
+import { materialColor, vec4 } from 'three/tsl';
+import { chapterOf, isBattleKind } from '../../core/run/towerLayout.js';
+import { palaceInk } from '../art/palaceInk.js';
 import { TextBlockObject } from './TextBlockObject.js';
 import { KIND_SEMANTICS, kindGlyphTexture } from './kindGlyphs.js';
 import { GpuResourceScope, pinGpuResource } from '../gpuResources.js';
@@ -46,10 +49,11 @@ export function previewShadowTexture() {
 const tintCss = (c) => `#${(c & 0xffffff).toString(16).padStart(6, '0')}`;
 
 export class FloorPreviewObject extends THREE.Group {
-  constructor({ unitArt }) {
+  constructor({ unitArt, floor }) {
     super();
     this.name = 'floorPreview';
     this._unitArt = unitArt;
+    this._palace = chapterOf(floor) === 1;
     this._picker = null;
     this._pickIds = [];
     this._entries = [];   // { defId, name, standee, mesh, mat, shadow, label, lift, liftT, index }
@@ -97,7 +101,9 @@ export class FloorPreviewObject extends THREE.Group {
       );
       shadow.position.set(0, -h / 2 + h * 0.06, -0.05);
       g.add(shadow);
-      const mat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, fog: false });
+      const BodyMaterial = this._palace ? MeshBasicNodeMaterial : THREE.MeshBasicMaterial;
+      const mat = new BodyMaterial({ transparent: true, opacity: 0, fog: false });
+      if (this._palace) mat.colorNode = vec4(palaceInk(materialColor.rgb), materialColor.a);
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(h, h), mat);
       g.add(mesh);
       const label = new TextBlockObject({

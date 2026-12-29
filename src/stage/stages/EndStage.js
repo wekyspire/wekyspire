@@ -13,7 +13,8 @@ import { TextBlockObject } from '../objects/TextBlockObject.js';
 import { ButtonObject } from '../objects/ButtonObject.js';
 import { Picker } from '../picker/Picker.js';
 import { sharedRelicArtCache } from '../art/relicArt.js';
-import { releaseGpuResource } from '../gpuResources.js';
+import { createArtTexture } from '../art/propArt.js';
+import { GpuResourceScope, releaseGpuResource } from '../gpuResources.js';
 import { buildEndVista } from '../scenes/endVista.js';
 
 const KILLS_SHOW_MAX = 8;   // 讨伐清单至多逐条列 8 种，余者并入「另 K 种」
@@ -38,6 +39,7 @@ export class EndStage {
     this._unsubTick = null;
     this._beats = [];        // 逐条结算的登场节拍 [{targets:[{mat,pos?}], delay}]
     this._tallied = false;
+    this._relicArt = new GpuResourceScope('end:relics');
     this._relicIcons = [];   // 待惰性贴图的遗物图标 [{mesh, name}]
     this._disposables = [];
     this._content = new THREE.Group(); // 结算内容组：建完后按实际高度整体居中
@@ -226,10 +228,10 @@ export class EndStage {
       if (this._vista) this._onWeather?.(this._vista.weather);
       for (const it of this._relicIcons) {
         if (it.done) continue;
-        const tex = sharedRelicArtCache.getTexture(it.name);
+        const tex = createArtTexture(sharedRelicArtCache.get(it.name), 160);
         if (!tex) continue;
         it.done = true;
-        it.mesh.material.map = tex;
+        it.mesh.material.map = this._relicArt.own(tex);
         it.mesh.material.color.set('#ffffff');
         it.mesh.material.needsUpdate = true;
       }
@@ -253,11 +255,12 @@ export class EndStage {
         m.dispose(); // 文字和按钮自行释放资源域
       } else {
         releaseGpuResource(m.geometry);
-        // 其余仅有分隔线与图标。遗物图标纹理归进程缓存持有。
+        // 其余仅有分隔线与图标。
         releaseGpuResource(m.material);
       }
     }
     this._disposables.length = 0;
+    this._relicArt.dispose();
     this._relicIcons.length = 0;
     this._beats.length = 0;
   }

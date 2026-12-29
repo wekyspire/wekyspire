@@ -114,15 +114,16 @@ function modModel({ modId }) {
   return { title: `${def.icon ?? ''}${def.name}`, body, markup: hasMarkup(body) };
 }
 
-function intentionModel({ intention, unitName }) {
+function intentionModel({ intention, unitName, side }) {
   const short = intentionSentence(intention);
-  const note = intention?.note;
+  // 只有同行者可补充索敌规则。敌人的行动注释留给结算和调试。
+  const note = side === 'ally' ? intention?.note : null;
   return { title: unitName ? `${unitName}的意图` : '意图',
     body: note && note !== short ? `${short}\n${note}` : short, markup: hasMarkup(note ?? '') };
 }
 
 // 意图释义：设计稿（ENEMIES_1.md「意图预告」列）的简略口径——词元碎片逗号相接，
-// 详情在悬停时另起一行。与 UnitObject 意图条图标一一对应
+// 不显示招式注释。与 UnitObject 意图条图标一一对应
 // （剑/阔剑/斧/钉剑/盾/升降箭头/星光/?）。
 const INTENTION_ACTS = Object.freeze({
   defend: '防御',
@@ -131,7 +132,7 @@ const INTENTION_ACTS = Object.freeze({
   debuff: '削弱',
   strongDebuff: '强大削弱',
   summon: '召唤',
-  stun: '晕眩',
+  stun: '眩晕',
   idle: '停手',
 });
 

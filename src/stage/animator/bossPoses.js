@@ -1,5 +1,15 @@
 import { poseClip } from './PoseMixer.js';
 
+// 与首领的落点相差一小拍。头盔先抬起，护臂迎风，再在闸门落定后踏回原位。
+export const FACE_GATE = poseClip('迎风架臂', [
+  [0],
+  [145, { twist: 0.071, arm: 0.047, nod: -0.135, step: 0.016 }],
+  [246, { crouch: 0.105, bend: 0.127, twist: -0.293, arm: 0.138, step: -0.045, nod: 0.088 }, 'out'],
+  [407, { crouch: 0.065, bend: 0.084, twist: -0.221, arm: 0.119, nod: -0.025 }],
+  [505, { crouch: 0.089, twist: -0.17, arm: 0.092, step: -0.023, nod: 0.014 }],
+  [731],
+]);
+
 // 亮相的 impact 只是光、声势及环境反馈的落点，不发伤害指令。
 export const KARDAS = poseClip('卡达斯·引雷', [
   [0],

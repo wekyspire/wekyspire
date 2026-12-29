@@ -21,9 +21,9 @@ import { isBossFloor, roomOf } from './runFlow.js';
 import { currentQuestion } from './questions.js';
 import { PACKS } from './rewards.js';
 import {
-  LEINO_DIMENSIONS, ASCENSION_PLACEHOLDER,
+  LEINO_DIMENSIONS, ASCENSION_PLACEHOLDER, trainingsUntilAscension,
 } from './ascension.js';
-import { campOptions, campLocked } from './rooms/camp.js';
+import { campOptions, campHealAmount } from './rooms/camp.js';
 import { trainUpgradeModes } from './rooms/training.js';
 import { slotView, devourableRelics, devourableCards, slotGiftDue, SLOT_GIFTS } from './rooms/slotMachine.js';
 import { canBuy, shopItemTip } from './rooms/shop.js';
@@ -202,7 +202,8 @@ export function roomSnapshot(run, extra = {}) {
     const pending = run.roomData?.pendingUpgrade;   // {mode, remaining}
     const modes = trainUpgradeModes(run);
     snap.training = {
-      started: !!run.roomData?.trained,  // 训练已开始（升阶已记；合并房里篝火门看它）
+      untilAscension: trainingsUntilAscension(run),
+      started: !!run.roomData?.trained,  // 训练已开始（升阶已记）
       optionalDone: !!run.roomData?.optionalDone, // 可选段已收束（领过或放弃，不给抓牌入口）
       pendingUpgrade: !!pending,                    // 抓卡后的尾款升级 → 不给跳过出口
       upgradeMode: typeof pending === 'object' ? pending.mode : null,   // 已选模式（null = 待选模式）
@@ -225,8 +226,8 @@ export function roomSnapshot(run, extra = {}) {
   if (room === 'campTraining' || room === 'campRest') {
     snap.camp = {
       options: campOptions(run),
+      heal: campHealAmount(run),
       used: !!run.roomData?.campUsed,     // 本房营地动作已用过（合并房各自一次）
-      locked: campLocked(run),            // 训练未做/尾款未清 → 篝火不可用（先训练后篝火）
     };
     return snap;
   }

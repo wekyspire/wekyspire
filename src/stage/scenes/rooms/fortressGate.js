@@ -63,6 +63,8 @@ function lamellae({ block, put }, span, h) {
   }
 }
 
+export const grateCount = span => Math.round(span / 3.25);
+
 export function buildKeepGate(fixed, grid, span, h, guardian, rng) {
   const { block, pier, chain, hoop, beam } = fixed;
   const cx = span / 2;
@@ -79,7 +81,7 @@ export function buildKeepGate(fixed, grid, span, h, guardian, rng) {
     block(cx, y, 2.83, span + 1.48, 2.38, 1.51, fire ? shade(P.woodDark, -0.5) : P.woodDark, 'wood');
   }
   block(cx, h - 1.6, -2.87, span + 3.8, 4.89, 3.4, P.stone);
-  const n = Math.round(span / 3.25);
+  const n = grateCount(span);
   for (let i = 1; i < n; i++) {
     const x = span * i / n;
     const broken = fang && Math.abs(x - cx) < 5;

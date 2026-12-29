@@ -13,6 +13,7 @@
 //   │        美术图到位后换贴图即可）
 //   └─ num:  数字 plane（bakeFraction 白字烘焙 + tint，签名不变不重烘）
 
+import { statusTexture } from '../art/statusArt.js';
 import * as THREE from 'three';
 import { HighlightFX, ScalePop } from './highlightFX.js';
 import { bakeFraction } from './ManaCrystalObject.js';
@@ -45,7 +46,7 @@ export class ApCoinObject extends THREE.Group {
 
     this._coinMaterial = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false });
     // 方面片贴图：美术毛边透明alphas保留（CircleGeometry 会硬裁掉笔刷边缘）
-    this._coinMaterial.map = asTexture(faceImage || bakeCoinFace(radius * 10));
+    this._coinMaterial.map = faceImage?.width ? statusTexture(faceImage, 'ap') : bakeCoinFace(radius * 10);
     this._coinMaterial.color.set(0xffffff); // map 模式下 color 只作 tint（脉动增亮）
     this._coinMaterial.needsUpdate = true;
     this._coin = new THREE.Mesh(new THREE.PlaneGeometry(radius * 2, radius * 2), this._coinMaterial);
@@ -95,7 +96,9 @@ export class ApCoinObject extends THREE.Group {
   /** 晚到的币面美术图补挂（缓存 onLoad 回调路径）。 */
   setFace(image) {
     if (!image?.width) return;
-    replaceGpuResource(this._coinMaterial, 'map', asTexture(image));
+    const texture = statusTexture(image, 'ap');
+    if (this._coinMaterial.map === texture) return;
+    replaceGpuResource(this._coinMaterial, 'map', texture);
     this._coinMaterial.opacity = 1;
     this._coinMaterial.needsUpdate = true;
   }
@@ -136,16 +139,6 @@ export class ApCoinObject extends THREE.Group {
     releaseGpuResource(this._numMaterial.map);
     releaseGpuResource(this._numMaterial);
   }
-}
-
-// 图像 → sRGB 纹理（美术图/程序化画布共用）
-function asTexture(source) {
-  if (source instanceof THREE.Texture) return source;
-  const texture = new THREE.Texture(source);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
-  texture.needsUpdate = true;
-  return texture;
 }
 
 // 金币面烘焙：不规则毛边圆饼（半径低幅抖动多边形）+ 内暗环 + 左上高光弧。

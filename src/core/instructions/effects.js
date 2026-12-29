@@ -1,5 +1,13 @@
+import { initGuard } from '../state/guard.js';
 import BattleInstruction from '../kernel/BattleInstruction.js';
 import { getEffectDefinition } from '../effects/registry.js';
+
+// 开战、召唤、转段统一经效果指令上甲。常态值只在入场与恢复时读取。
+export function deployDefense(ctx, unit, parent) {
+  if (unit.side === 'enemy') initGuard(unit, ctx.runState.storyMode);
+  const stacks = unit.normalDefense - unit.getEffectStacks('defense');
+  if (stacks) ctx.kernel.submitInstruction(new AddEffectInstruction({ target: unit, effectId: 'defense', stacks }), parent);
+}
 
 // 效果的订阅 owner 标识：一个单位一个效果一份
 export function effectOwner(unit, effectId) {
@@ -23,6 +31,10 @@ export class AddEffectInstruction extends BattleInstruction {
   buildPayload() { this.payload.stacks = this.stacks; }
 
   execute(ctx) {
+    if (this.effectId === 'defense' && this.target.guard?.broken && this.payload.stacks > 0) {
+      this.result = { effectId: 'defense', stacks: 0 };
+      return true;
+    }
     const had = this.target.getEffect(this.effectId);
     this.target.addEffect(this.effectId, this.payload.stacks);
     const now = this.target.getEffect(this.effectId);

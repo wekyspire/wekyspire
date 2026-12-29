@@ -59,6 +59,11 @@ const TAG_THEMES = {
 
 // 体系主题（主级直伤的差异化：斩系银白斩痕）
 const SERIES_THEMES = {
+  fist: {
+    flash: 0xf77c4c,
+    sparks: [{ count: 8, color: 0xffbf82, speed: 21, size: 0.88 }],
+    number: { color: '#ff8671' },
+  },
   blade: {
     flash: 0xeaf2ff,
     sparks: [
@@ -96,8 +101,8 @@ export function resolveDamageRecipe(payload = {}) {
   const tagTheme = tagKey ? TAG_THEMES[tagKey] : null;
 
   // 体系主题（skillDefId 反查 series）
-  const series = payload.skillDefId ? getSkillDefinition(payload.skillDefId)?.series : null;
-  const seriesTheme = series ? SERIES_THEMES[series] : null;
+  const def = payload.skillDefId ? getSkillDefinition(payload.skillDefId) : null;
+  const seriesTheme = SERIES_THEMES[def?.series] ?? SERIES_THEMES[def?.subsystem];
 
   if (tagTheme) {
     r.number.color = tagTheme.number;

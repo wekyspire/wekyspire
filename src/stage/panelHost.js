@@ -6,7 +6,6 @@
 //
 // 装上后舞台须自带：_pickerKit / _snap / _panel / _grantBusy / _runSequencer / _onIntent /
 // uiScene / _deckAnchor() / _removePanel()（隐式契约，缺了即抛）。
-import { grantCardFlight } from './cardGrantFlight.js';
 
 /**
  * @param StageClass 舞台类（方法装在 prototype 上，描述符拷贝保 getter 惰性）
@@ -88,9 +87,8 @@ export function installPanelHost(StageClass, { localActions = {}, allowSource = 
       if (action.grantCard && info?.pickId && this._panel) {
         const entry = this._panel.takeCard(info.pickId);
         if (entry) {
-          grantCardFlight({
-            entry, add: (c) => { this.uiScene.add(c); this._removePanel(); },   // 面板组在原点：局部即世界
-            target: this._deckAnchor(), sequencer: this._runSequencer,
+          this._pickerKit.playCardGrant({
+            entry, add: (c) => { this.uiScene.add(c); this._removePanel(); },
             onBusy: (b) => { this._grantBusy = b; },
             onDone: () => this._onIntent?.(action),
           });

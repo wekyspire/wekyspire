@@ -5,13 +5,12 @@ import { getSkillDefinition } from '../../skills/registry.js';
 import { ascensionReady } from '../ascension.js';
 
 // 训练场（RUN_DESIGN §4.1）：进阶主途径，出现在楼层表的 rest 层（楼层表见 towerLayout.js）。
-// 训练 = **必做阶段**且先于篝火（篝火门见 camp.js）。访问节拍：
+// 训练和篝火的使用顺序自由。访问节拍：
 //   1) beginTraining（必做）——记一次训练（升阶）；此刻训练次数达标 → gameStage 当场切
 //      'ascension'，进阶事件**在房内先行播完**（ascension.completeAscension 见 currentRoom
 //      未清会切回 'room'）——保证随后的抓牌池看得到刚点亮的维度；
 //   2) 可选段（整段可放弃）：4 选 1 抓一张（trainDrawChoices/trainDraw）→ 抓了卡就欠
 //      一次升级（pendingUpgrade 尾款；抓时无任何可升级卡则免）；
-//   3) 训练收束（trained 且无尾款）后篝火才解锁：回 35% 最大生命。
 // 离房硬门（completeRoom）：未训练不许走；pendingUpgrade 未清不许走。
 // 计次：每次到访恰 +1 trainingCount（beginTraining 统一记，与段内收益结构解耦）。
 //

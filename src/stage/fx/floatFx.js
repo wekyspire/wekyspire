@@ -49,6 +49,7 @@ export function createFloatFx({ maxSprites = 64, pixelsPerWorld = 10 } = {}) {
   let spriteFree = sprites.userData.free;
   const spritesUI = buildSpriteGroup(maxSprites);      // UI 池：挂 uiScene（读数文本）
   let spriteUIFree = spritesUI.userData.free;
+  const stackTops = new Map(); // 每帧从最新的跳字往上叠，独立单位和盾/血互不干扰
   const spritePool = [];           // 活精灵 { sprite, space, vx, vy, gravity, drag, life, ttl, fadeIn, scalePop, w, h, disposeTexture }
 
   /**
@@ -68,7 +69,7 @@ export function createFloatFx({ maxSprites = 64, pixelsPerWorld = 10 } = {}) {
     sprite.material.needsUpdate = true;
     sprite.visible = true;
     const rec = {
-      sprite, space: o.space, x, y,
+      sprite, space: o.space, x, y, stack: o.stack, rise: 0,
       vx: o.vx, vy: o.vy,
       gravity: o.gravity, drag: o.drag,
       life: 0, ttl: o.ttl,
@@ -76,7 +77,7 @@ export function createFloatFx({ maxSprites = 64, pixelsPerWorld = 10 } = {}) {
       w: width, h: height,
       disposeTexture: o.disposeTexture, z: o.z,
     };
-    writeSpriteTransform(rec);
+    writeSpriteTransform(rec, 0);
     spritePool.push(rec);
     return rec;
   }
@@ -103,6 +104,7 @@ export function createFloatFx({ maxSprites = 64, pixelsPerWorld = 10 } = {}) {
   }
 
   function update(dt) {
+    stackTops.clear();
     for (let k = spritePool.length - 1; k >= 0; k--) {
       const p = spritePool[k];
       p.life += dt;
@@ -124,19 +126,30 @@ export function createFloatFx({ maxSprites = 64, pixelsPerWorld = 10 } = {}) {
       p.y += p.vy * dt;
       const t = p.life / p.ttl;
       p.sprite.material.opacity = p.fadeIn ? Math.min(t, 1 - t) * 2 : 1 - t;
-      writeSpriteTransform(p);
+      writeSpriteTransform(p, dt);
     }
   }
 
-  function writeSpriteTransform(p) {
-    p.sprite.position.set(p.x, p.y, p.z);
+  function writeSpriteTransform(p, dt) {
     const s = p.scalePop > 0 ? 1 + p.scalePop * Math.max(0, 1 - p.life / 0.25) : 1;
+    if (p.stack && dt > 0) {
+      // 只给仍有交叠的旧字一个短暂的向上冲量。较新的字退场也不让它再弹回来。
+      const half = p.h * s * 0.391;
+      const top = stackTops.get(p.stack);
+      if (top != null) {
+        const overlap = top + half - p.y - p.rise;
+        if (overlap > 0) p.rise += overlap * (1 - Math.exp(-41 * dt));
+      }
+      stackTops.set(p.stack, p.y + p.rise + half);
+    }
+    p.sprite.position.set(p.x, p.y + p.rise, p.z);
     p.sprite.scale.set(p.w * s, p.h * s, 1);
   }
 
   /** 舞台拆除：在场文本纹理、全部 SpriteMaterial、两组容器一并回收。 */
   function dispose() {
     spritePool.length = 0;
+    stackTops.clear();
     gpu.dispose();
     sprites.removeFromParent();
     spritesUI.removeFromParent();
@@ -151,6 +164,7 @@ export function createFloatFx({ maxSprites = 64, pixelsPerWorld = 10 } = {}) {
 // 文本烘焙：RichTextEngine
 function bakeText(text, { fontSize, color, fontWeight }) {
   return renderRichTextBlock(text, {
+    textStroke: { width: Math.max(2.2, fontSize * 0.076), color: 'rgba(13,10,19,0.88)' },
     style: { fontSize, color, fontWeight, lineHeight: Math.ceil(fontSize * 1.3), fontFamily: UI_FONT }, // 行高随字号，防大字号裁剪
     scale: 2,
   });

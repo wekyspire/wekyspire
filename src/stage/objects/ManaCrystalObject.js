@@ -16,6 +16,7 @@
 
 import * as THREE from 'three';
 import { HighlightFX, ScalePop } from './highlightFX.js';
+import { statusTexture } from '../art/statusArt.js';
 import { UI_FONT } from '../richtext/uiFont.js';
 import { releaseGpuResource, replaceGpuResource } from '../gpuResources.js';
 
@@ -23,7 +24,7 @@ const NUM_TINT = '#8ecdf5';    // 概念图浅蓝数字（常态/高亮主题色
 const INSUFFICIENT_TINT = '#b8383f'; // 不足态暗红（覆盖高亮）
 
 // 水晶贴图的字形包围盒（alpha 通道两态完全一致，画布四周有大量透明边距）
-const GLYPH_BOX = Object.freeze({ x0: 0.249, y0: 0.091, w: 0.489, h: 0.791 });
+const GLYPH_BOX = Object.freeze({ x: 0.249, y: 0.091, w: 0.489, h: 0.791 });
 const GLYPH_ASPECT = GLYPH_BOX.w / GLYPH_BOX.h;
 
 // 魏启高亮配色（概念图灵御能量）：glow = 淡蓝与洋红的中间调，粒子双色交替升腾
@@ -56,12 +57,11 @@ export class ManaCrystalObject extends THREE.Group {
     this.add(this._fxCrystal.group, this._fxNum.group);
 
     this._crystalMaterial = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false });
-    this._crystal = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this._crystalMaterial);
+    this._crystal = new THREE.Mesh(new THREE.PlaneGeometry(crystalHeight * GLYPH_ASPECT, crystalHeight), this._crystalMaterial);
     this._crystal.name = 'crystal';
     this._crystal.position.z = 0.1;
     this.add(this._crystal);
-    // 纵横比：初值 0.62，_applyCrystalTexture 统一改写成字形包围盒比例
-    this._aspect = 0.62;
+    this._current = 0;
 
     this._numMaterial = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false });
     this._num = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this._numMaterial);
@@ -77,7 +77,6 @@ export class ManaCrystalObject extends THREE.Group {
     this._applyCrystalTexture();
     this._layout();
 
-    this._current = 0;
     this._max = 0;
     this._sig = null;
     this._mode = 'normal'; // 'normal' | 'highlight' | 'insufficient'
@@ -92,34 +91,22 @@ export class ManaCrystalObject extends THREE.Group {
     this._applyCrystalTexture();
   }
 
-  // 水晶贴图：current>0 用满晶，否则空晶。美术图按字形包围盒裁切（repeat/offset），
-  // 图标 plane 的纵横比 = 字形真实比例（透明边距不占排版空间）；无美术图时程序化占位
+  // 空满切换与异步补图才换图标。数值变动、其它素材加载都不重建水晶。
   _applyCrystalTexture() {
-    const img = this._current > 0 ? this._images.full : this._images.empty;
-    if (img?.width) {
-      replaceGpuResource(this._crystalMaterial, 'map', asTexture(img));
-      this._crystalMaterial.color.set(0xffffff);
-      // 裁到字形包围盒：repeat/offset 只取 alpha 密集区
-      this._crystalMaterial.map.repeat.set(GLYPH_BOX.w, GLYPH_BOX.h);
-      this._crystalMaterial.map.offset.set(GLYPH_BOX.x0, 1 - GLYPH_BOX.y0 - GLYPH_BOX.h); // flipY 下顶对齐换算
-      this._crystalMaterial.map.needsUpdate = true;
-      this._aspect = GLYPH_ASPECT;
-    } else {
-      replaceGpuResource(this._crystalMaterial, 'map', bakeCrystalPlaceholder(this._current > 0));
-      this._crystalMaterial.color.set(0xffffff);
-      this._aspect = GLYPH_ASPECT; // 占位绘制即风筝形全幅，比例一致
-    }
+    const full = this._current > 0;
+    const img = full ? this._images.full : this._images.empty;
+    const source = img?.width ? img : full;
+    if (source === this._displayed) return;
+    this._displayed = source;
+    const texture = img?.width ? statusTexture(img, 'mana', GLYPH_BOX) : bakeCrystalPlaceholder(full);
+    replaceGpuResource(this._crystalMaterial, 'map', texture);
     this._crystalMaterial.needsUpdate = true;
-    this._layout();
   }
 
   // 图标/数字排布：水晶左、数字紧贴其右（概念图紧凑排版），整体左缘锚定 Group 原点；
   // 特效组分别锚到图标/数字中心，glow 与升腾粒子随排布跟手
   _layout() {
-    const cw = this._crystalHeight * this._aspect;
-    this._crystal.scale.set(1, 1, 1);
-    // 构造/换图期的旧几何不会再被渲染：立即释放（不占延迟队列）
-    replaceGpuResource(this._crystal, 'geometry', new THREE.PlaneGeometry(cw, this._crystalHeight));
+    const cw = this._crystalHeight * GLYPH_ASPECT;
     this._crystal.position.set(cw / 2, 0, 0.1);
     const numW = this._num.geometry.parameters.width;
     const numX = cw + 0.55 + numW / 2;
@@ -188,16 +175,6 @@ export class ManaCrystalObject extends THREE.Group {
   }
 }
 
-function asTexture(source) {
-  if (source instanceof THREE.Texture) return source;
-  const texture = new THREE.Texture(source);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
-  texture.needsUpdate = true;
-  return texture;
-}
-
-// 程序化占位水晶（美术图未就绪时）：风筝形，满=填充+高光，空=描边空心
 function bakeCrystalPlaceholder(full) {
   const S = 2;
   const size = 128 * S;

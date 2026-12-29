@@ -29,7 +29,7 @@ import { getScript } from '../../stage/fx/scripts/index.js';
 //                                      跟的内容会被"揭开"而不是"事后蹦出"
 //   { type:'image', src, fadeInMs?,
 //     holdMs?, fadeOutMs? }            CG/插图：淡入 → 停留 → 淡出——定时指令
-//   { type:'dialogue', pages }         对话：人工闸门指令（点击翻页，末页回执开闸）
+//   { type:'dialogue', pages, keepBackdrop? }         对话：人工闸门指令（点击翻页，末页回执开闸）
 //                                      page 可带 `choices: [{ id, label, hint?, disabled? }]`
 //                                      ——该页不靠点击推进，必须 `choose(id)`（见下）
 //   { type:'call', fn }                瞬时回调（换舞台/改流程状态等副作用）——自完结指令
@@ -92,21 +92,24 @@ export function createCutscenePlayer({ sleep = null, sequencer = null, wipe = nu
                            // 其他层指令无关——共享队列后按 pendingCount 判断会被战斗
                            // 指令卡住，mode 永不回 idle 导致 overlay 常驻阻塞交互）
 
-  // 最近一次"有画面"的 step（fade/image/dialogue）——**退出切幕**要带着它一起盖：
-  // 黑幕没盖满之前，屏幕上必须留着上一拍的画面（否则事件结果页播完会先露出背后
-  // 的塔楼、然后才起幕）。由 `sceneTransition` 一次性取走（见 takeLastContent）。
-  // 保鲜期只到所属剧本落幕的那个任务结束（尾闸里 setTimeout(0) 失效化）：紧随的转场
-  // 在同一微任务链里取走它；玩家中途操作过别的界面后，旧内容不许再被当 hold 摆回屏上。
-  // `play()` 开头也会清掉，保证一部新剧本不会继承上一部的残留。
-  let lastContent = null;   // { script, step }——script 引用必须随行：转场 hold 接手时
-  // 原样恢复 state.script，否则 .box 的 key（state.script）变 null → 对话框整体重挂，
-  // 入场动画重放 = 事件末页"第二次出现"
   const beginStep = (script, step) => {
-    state.script = script; state.step = step; state.phase = null;
-    if (step?.type !== 'wipe') lastContent = { script, step };
+    state.script = script;
+    state.step = step;
+    state.phase = null;
   };
-  /** 取走"刚播完、还没被转场接走"的那一拍内容（取走即清）。 */
-  const takeLastContent = () => { const s = lastContent; lastContent = null; return s; };
+
+  // 事件的末页只把底图交给后继剧本。关闸后对白、选项和 onChoice 一起撤掉，
+  // 即使后续切幕排在其他指令后面，也没有可以重新挂载的旧对白。
+  function closeDialogue(g) {
+    if (state.step?.keepBackdrop) {
+      beginStep(null, { type: 'backdrop', bg: state.step.bg });
+    }
+    g.emit(FINISH_EVENT, { id: g.id });
+  }
+
+  function dropBackdrop() {
+    if (state.step?.type === 'backdrop') clearStep();
+  }
 
   function clearStep() {
     state.mode = 'idle';
@@ -121,7 +124,7 @@ export function createCutscenePlayer({ sleep = null, sequencer = null, wipe = nu
   function resetAfterCancel() {
     generation++;
     activeScripts = 0;
-    gate = lastContent = null;
+    gate = null;
     wipeCtl.end();
     clearStep();
   }
@@ -155,16 +158,7 @@ export function createCutscenePlayer({ sleep = null, sequencer = null, wipe = nu
           // 保险丝覆盖预载等待（atCover Promise 最长约 6s 兜底）+ 揭幕
           durationMs: coverMs + revealMs + holdMs + 8000,
           async start({ id, emit }) {
-            // ★ 黑幕盖满之前**留着上一拍的画面**：`hold` 是本幕要一起盖住的内容
-            //   （`sceneTransition` 从刚播完的剧本里取来的）；没有就什么都不显示（面板路径、
-            //   战斗→塔楼）。撤内容/换内容的时机在**全黑中点**——玩家看不到这次切换。
-            //   一上来就 beginStep 会让内容先消失、露出背景，黑幕之后才盖上来（节拍错位）。
-            if (step.hold) {
-              // 接手即原样复辟（含 script 引用）：key 不变 = Vue 不重挂、入场动画不重放
-              state.script = step.hold.script ?? null;
-              state.step = step.hold.step;
-              state.phase = null;
-            }
+            // 底图一直留到全黑中点，切幕本身不负责恢复剧本。
             wipeCtl.begin({ coverMs, revealMs });   // 黑幕由独立切幕层渲染（不在本 overlay 里）
             await wait(16);         // 让屏外初始 transform 渲染一帧，再起过渡
             if (cancelled()) return;
@@ -291,7 +285,6 @@ export function createCutscenePlayer({ sleep = null, sequencer = null, wipe = nu
     const script = id ? scripts.get(scriptOrId) : scriptOrId;
     if (!script) return Promise.resolve(); // 未知剧本 id：静默 resolve
 
-    lastContent = null;   // 新剧本不继承上一部的内容残留（转场已在 sceneTransition 里取走）
     if (state.mode === 'idle') state.mode = 'playing';
     activeScripts += 1;
     return new Promise(resolve => {
@@ -309,17 +302,9 @@ export function createCutscenePlayer({ sleep = null, sequencer = null, wipe = nu
         start: ({ id: tailId }) => {
           seq.finish(tailId); // 自完结：同步泵起后续剧本指令（若有）
           activeScripts -= 1;
-          // 回 idle 的清理推迟到微任务：advance() 调用栈内 state.step 仍可同步读
-          // （翻页循环的读取契约）；期间又有新剧本 play() 则不清（activeScripts > 0）
-          Promise.resolve().then(() => {
-            if (activeScripts === 0 && state.mode !== 'idle') clearStep();
-            // lastContent 保鲜期只到本任务结束：紧随其后的转场在同一微任务链里就把它
-            // 取走；留到以后的皆是历史——玩家若先操作过别的界面（选卡/特写/面板），
-            // 离房切幕会把早已收掉的旧对话当 hold 摆回屏上。
-            if (activeScripts === 0 && lastContent) {
-              const stale = lastContent;
-              setTimeout(() => { if (lastContent === stale) lastContent = null; }, 0);
-            }
+          // 普通剧本沿用翻页后可同步读取的约定。底图由下一幕在全黑处接走。
+          queueMicrotask(() => {
+            if (activeScripts === 0 && state.step?.type !== 'backdrop') clearStep();
           });
           resolve();
         },
@@ -335,7 +320,7 @@ export function createCutscenePlayer({ sleep = null, sequencer = null, wipe = nu
     if (state.pageIndex < state.step.pages.length - 1) { state.pageIndex += 1; return; }
     const g = gate;
     gate = null;
-    g.emit(FINISH_EVENT, { id: g.id });
+    closeDialogue(g);
   }
 
   /** 选中当前页的某个选项（带 choices 的对话页专用）：回执开闸 + 记下选择。
@@ -348,8 +333,9 @@ export function createCutscenePlayer({ sleep = null, sequencer = null, wipe = nu
     const g = gate;
     gate = null;
     state.lastChoice = id;
-    state.step.onChoice?.(id);
-    g.emit(FINISH_EVENT, { id: g.id });
+    // 回调抛错时也要释放无限时的手动闸门，交给场景流程处理失败。
+    try { state.step.onChoice?.(id); }
+    finally { closeDialogue(g); }
     return true;
   }
 
@@ -357,14 +343,11 @@ export function createCutscenePlayer({ sleep = null, sequencer = null, wipe = nu
    * 便捷入口：标准幕间转场（wipe step），swap 在全黑中点执行。返回 Promise，reveal 结束 resolve。
    * **唯一调用方是 transitionStage**（runController）：转场串行由队列 'transition' 家族
    * 标签互等担保，本函数不自带单飞——并发直调即两段 wipe 交错，属调用方违约。
-   * `hold` = 刚播完的那一拍内容（若本转场是"某段 cutscene 的退出"）：黑幕会**带着它一起盖下来**，
-   * 盖满后才撤——否则会先露出背景（塔楼/战场）再起幕（节拍错位）。
    */
   function sceneTransition(swap = null, { coverMs, revealMs, holdMs } = {}) {
-    const hold = takeLastContent();
     return play({
       id: '__transition__', // 内联剧本，不入触发规则；played flag 不拦匿名转场
-      steps: [{ type: 'wipe', hold, atCover: swap ?? undefined, ...(coverMs != null ? { coverMs } : {}), ...(revealMs != null ? { revealMs } : {}), ...(holdMs != null ? { holdMs } : {}) }],
+      steps: [{ type: 'wipe', atCover: swap ?? undefined, ...(coverMs != null ? { coverMs } : {}), ...(revealMs != null ? { revealMs } : {}), ...(holdMs != null ? { holdMs } : {}) }],
     });
   }
 
@@ -376,5 +359,5 @@ export function createCutscenePlayer({ sleep = null, sequencer = null, wipe = nu
   }
 
   // wipe：切幕器状态机（宿主把它交给 SceneWipeOverlay 渲染；独立使用时也在这里读到）
-  return { state, play, advance, choose, sceneTransition, pendingTriggers, resetAfterCancel, wipe: wipeCtl };
+  return { state, play, advance, choose, dropBackdrop, sceneTransition, pendingTriggers, resetAfterCancel, wipe: wipeCtl };
 }

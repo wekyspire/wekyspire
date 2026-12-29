@@ -2,12 +2,15 @@
 // 房间树回收全部网格、材质与贴图，单独收尾的只有借来的粒子发射器。
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
-import { uniform, mx_noise_float, smoothstep, uv, vec3, vec4, length, abs, float } from 'three/tsl';
+import { uniform, mx_noise_float, smoothstep, uv, vec3, vec4, abs, float } from 'three/tsl';
 import { chapterOf, kindStaticOf } from '../../../core/run/towerLayout.js';
+import { halo } from '../../fx/air.js';
 import { inkStrokes } from '../../fx/inkGeometry.js';
 import { sharedTowerArtCache } from '../../art/towerArt.js';
 import { createRng } from '../kit/scatter.js';
 import { FLOOR_Y, FLOOR_X0 } from './walls.js';
+import { gateLight } from './gateLight.js';
+import { createPalaceMotion } from './palaceMotion.js';
 
 const TAU = Math.PI * 2;
 const PALETTE = [
@@ -24,18 +27,6 @@ function mount(group, o, x, y, z) {
 }
 
 // 同一个点的星芒与漫反射分开画，亮心藏在灯笼里面。
-function halo(diameter, color, strength) {
-  const r = length(uv().sub(0.5)).mul(2);
-  const mat = new MeshBasicNodeMaterial({
-    fog: false, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-  });
-  const falloff = float(1).sub(smoothstep(0, 1, r));
-  mat.colorNode = vec3(new THREE.Color(color));
-  mat.opacityNode = falloff.pow(3).mul(strength);
-  const o = new THREE.Mesh(new THREE.PlaneGeometry(diameter, diameter), mat);
-  o.renderOrder = 3;
-  return o;
-}
 
 // 雾只在中后景穿行。纵向两条噪声带随横风错开，明暗从脚下堆起，不是盖屏滤镜。
 function fogBank(group, clock, z, height, strength, color = vec3(0.24, 0.38, 0.39)) {
@@ -186,13 +177,14 @@ function hanging(group, tick, rng, name, x, y, z, height, swing, light, bracket 
   });
 }
 
-function rainPools(group, tick, rng) {
+function rainPools(group, tick, rng, leaks) {
   // 水沿着窗框淌进来。水圈是落在地表的几何，不随视角转动。
   for (let i = 0; i < 5; i++) {
     const strokes = inkStrokes();
     strokes.arc(2.1, 0.17, 0x909ac8, 1.4, 4.4, 0.2);
     strokes.arc(1.4, 0.09, 0xb8c3e6, 4.1, 5.2, 0.38);
-    const ring = mount(group, strokes.mesh({ glow: true }), -56 + rng() * 48, 0.43, -26 + rng() * 31);
+    const ring = leaks ? mount(group, strokes.mesh({ glow: true }), leaks[i].x, 0.16, leaks[i].z)
+      : mount(group, strokes.mesh({ glow: true }), -56 + rng() * 48, 0.43, -26 + rng() * 31);
     ring.rotation.x = -Math.PI / 2;
     ring.rotation.z = rng() * TAU;
     const offset = rng(), pace = 0.53 + rng() * 0.44;
@@ -204,12 +196,14 @@ function rainPools(group, tick, rng) {
   }
 }
 
-export function createChapterInterior({ recipe, lighting, seed, marks, gate }) {
+export function createChapterInterior({ recipe, lighting, seed, marks, frost, gate, parts }) {
   const floor = recipe.towerFloor;
   const chapter = chapterOf(floor);
   const boss = recipe.fortress ? recipe.fortress.kind === 'keep' : kindStaticOf(floor) === 'boss';
   const rng = createRng(seed + ':indoor:' + floor);
-  const palette = PALETTE[chapter];
+  const palace = recipe.palace;
+  const works = palace && createPalaceMotion(palace, parts);
+  const palette = palace ? { fog: 0x333a44, sky: 0x687480, pool: 0xb3bec9 } : PALETTE[chapter];
   const group = new THREE.Group();
   group.name = 'chapterInterior';
   group.position.y = FLOOR_Y;
@@ -221,17 +215,28 @@ export function createChapterInterior({ recipe, lighting, seed, marks, gate }) {
   centerFill.color.lerp(new THREE.Color(palette.pool), 0.55);
   if (recipe.fog) recipe.fog = { ...recipe.fog, color: palette.fog, near: Math.min(recipe.fog.near, 154) };
   const cool = chapter === 3 || (chapter === 2 && floor % 2);
+  const shelter = recipe.shelter;
   const shell = recipe.layout?.shell;
-  const lamp = shell ? 0xffdab0 : cool ? 0x76d6ff : 0xffaa55;
-  const hook = shell?.lamp ?? { x: -66, y: 32 + rng() * 5, z: -34, height: 16 };
+  const lamp = shelter ? 0xf9c68c : shell ? 0xffdab0 : cool ? 0x76d6ff : 0xffaa55;
+  const hook = shelter?.lamp ?? shell?.lamp ?? { x: -66, y: 32 + rng() * 5, z: -34, height: 16 };
   bounceA.color.setHex(lamp);
   bounceA.position.set(hook.x, FLOOR_Y + hook.y - 0.75 * hook.height, hook.z + 2);
   hanging(group, tick, rng, cool ? '冷灯' : '暖灯', hook.x, hook.y, hook.z, hook.height, shell ? 0.047 : 0.086,
-    { color: lamp, pool: bounceA, ...(shell ? { gain: 0.44, halo: 0.22, power: 7.6, floor: 0.52, offset: 7.4 } : {}) }, !!shell);
+    { color: lamp, pool: bounceA, ...(shell || shelter ? { gain: 0.44, halo: 0.22, power: shelter ? 2.45 : 7.6, floor: 0.52, offset: shelter ? 0 : 7.4 } : {}) }, !!(shell || shelter));
   let flash = 0, next = 3 + rng() * 5;
   const hall = recipe.fortress;
+  const backlight = gate && hall && gateLight(group, shell, hall.guardian);
+  frost?.mount(group, backlight);
   const haze = hall && uniform(0.09 * hall.wind);
-  if (shell) {
+  if (palace) {
+    const { deck } = recipe.layout;
+    // 反弹光随台面法线转动。照在秤杆和文书上，触发机关时才稍微抬亮。
+    bounceB.position.set(deck.x + 14 * Math.sin(deck.ry), FLOOR_Y + 21, deck.z + 14 * Math.cos(deck.ry));
+    bounceB.color.setHex(palace.wing === 1 || parts.scale ? 0xb0c4d4 : 0xe3c59f);
+    hanging(group, tick, rng, '风铃', -75.6, 26.9, 4, 9.3, 0.11 * palace.wind, null, true);
+    rainPools(group, tick, rng, recipe.layout.leaks);
+    fogBank(group, clock, -62, 23, 0.117, vec3(0.16, 0.19, 0.24));
+  } else if (shell) {
     // 门内只留一灯。将原有的反弹光移到横梁下方，灯灭时仍能看清空位与台阶。
     const { east, z, banner } = shell;
     if (banner) hanging(group, tick, rng, hall.banner, banner.x, banner.y, banner.z,
@@ -254,6 +259,12 @@ export function createChapterInterior({ recipe, lighting, seed, marks, gate }) {
     }
     if (recipe.fog) recipe.fog = { ...recipe.fog, near: 141, far: 448, color: 0x323841 };
     fogBank(group, clock, -51, 17, haze, rot ? vec3(0.19, 0.26, 0.14) : vec3(0.17, 0.20, 0.23));
+  } else if (shelter) {
+    bounceB.color.setHex(0x89a3c5);
+    bounceB.position.set(29, FLOOR_Y + 4, -73);
+    tick.push(() => { bounceB.intensity *= 4.4; });
+    hanging(group, tick, rng, '旧旗', -47, 31, -69, 21, 0.043);
+    fogBank(group, clock, -71, 8, 0.15, vec3(0.19, 0.24, 0.3));
   } else if (chapter === 0) {
     hanging(group, tick, rng, floor % 2 ? '旧旗' : '藤架', -48, 31, -69, 20, 0.027);
     hanging(group, tick, rng, '暖灯', -28, boss ? 35 : 28, -67, 11, 0.048, { color: 0xff9f5d });
@@ -280,7 +291,7 @@ export function createChapterInterior({ recipe, lighting, seed, marks, gate }) {
   const opening = hall && recipe.wall.windows[0];
   const draft = opening && lighting.moonlight.target.position.clone().sub(lighting.moonlight.position);
   const dustX = opening ? FLOOR_X0 + 42 : -66;
-  const dustZ = opening ? (opening.z0 + opening.z1) / 2 + (dustX - FLOOR_X0) * draft.z / draft.x : -21;
+  const dustZ = palace ? 14 : opening ? (opening.z0 + opening.z1) / 2 + (dustX - FLOOR_X0) * draft.z / draft.x : -21;
   // 破防的冲击有两种余波。光源与钟针先退后归，灯绳和摆锤继续来回晃。
   // 用舞台模拟时间，同一轮群攻只激发一次，转场时不留计时器。
   let since = Infinity, force = 0, sporeMist = 0;
@@ -297,47 +308,75 @@ export function createChapterInterior({ recipe, lighting, seed, marks, gate }) {
     since = 0;
     force = strength;
     if (chapter === 1) {
-      flash = Math.max(flash, 0.86 * force);
+      flash = Math.max(flash, (palace ? 0.47 : 0.86) * force);
       next = Math.max(next, 5);
     }
   }
   const interactions = {
-    ...(hall ? { impact: { respond: (_, { at, severity = 4, guardBreak } = {}) => {
+    ...(frost ? {
+      footfall: { respond: (_, { at, force = 1 }) => frost.sweep(at, force * 11) },
+      heat: { respond: (_, { at, temp = 1 }) => frost.sweep(at, 9 + temp * 6, true) },
+    } : {}),
+    ...(palace ? {
+      palaceAct: { respond: (_, { force } = {}) => works.impulse(force) },
+    } : {}),
+    ...(hall || palace ? { impact: { respond: (_, { at, severity = 4, guardBreak } = {}) => {
       jolt(0.35);
+      if (!guardBreak) frost?.sweep(at, 11 + severity * 1.45);
       if (!guardBreak) marks?.strike(at, Math.min(1.45, 0.65 + severity * 0.09));
     } } } : {}),
     guardBreak: { respond: (_, { at } = {}) => {
       jolt(1);
+      frost?.sweep(at, 24);
       marks?.strike(at, 1.44);
     } },
-    bossReveal: { respond: () => {
+    bossReveal: { respond: (_, { at } = {}) => {
       jolt(0.77);
+      works?.reveal();
       lowerGate(3.8);
-      if (boss) marks?.strike(recipe.layout?.trails[0], 1.82);
+      frost?.sweep(at, 29, hall?.guardian === 'pyro');
+      if (boss) marks?.strike(recipe.layout?.trails?.[0] ?? at, 1.82);
     } },
     phaseChange: { respond: (_, { id } = {}) => {
       jolt(1);
       lowerGate(8.4);
+      if (hall) frost?.sweep(recipe.layout.trails[0], 33, id === 'pyro');
+      works?.impulse();
       if (hall && id === 'corruptSource') sporeMist = 0.17;
     } },
     thunder: { respond: () => jolt(0.68) },
   };
-  function update(dt, particles) {
+  function update(dt, particles, sound) {
     clock.value += dt;
+    frost?.update(dt);
     since += dt;
-    if (gate && gateTime < 0.68) {
-      gateTime += dt;
+    if (gate && gateTime < 0.24 && gateTime + dt >= 0.24) {
+      // 齿栅落到底才震下横木的积雪。两束从两根固定门柱的内侧滑落。
+      // 覆甲重闸压低共鸣，机匣上的绞盘声较紧。第二次落闸比亮相再沉一点。
+      const pitch = hall?.guardian === 'pangolinKing' ? 0.86 : hall?.guardian === 'mefm1' ? 1.12 : 1;
+      sound?.('gate', { pan: -0.29, rate: gateTo < 5 ? pitch : pitch * 0.89 });
+      for (const x of [shell.west + 4.6, shell.east - 4.6]) {
+        particles?.spawn?.(x, FLOOR_Y + shell.height - 11, {
+          z: shell.z + 4.3, count: 16, speed: 6.5, vy: -9, gravity: -24,
+          size: 0.95, color: 0xb0c3d3, ttl: 1.12,
+        });
+      }
+    }
+    const falling = gateTime < 0.68;
+    gateTime += dt;
+    if (gate && falling) {
       const t = gateTime / 0.24;
       const k = t < 1 ? t * t : 1 - Math.abs(Math.sin((t - 1) * 8)) * 0.17 * Math.exp((1 - t) * 3.7);
       gate.position.y = FLOOR_Y - (gateTime >= 0.68 ? gateTo : THREE.MathUtils.lerp(gateFrom, gateTo, k));
     }
+    if (backlight) backlight.update(gateTime, FLOOR_Y - gate.position.y);
     const shock = since < 1.25 ? force * THREE.MathUtils.smoothstep(since, 0, 0.14)
       * (1 - THREE.MathUtils.smoothstep(since, 0.14, 1.25)) ** 2 : 0;
     const sway = since < 4 ? force * Math.sin(since * 6.7) * Math.exp(-since * 1.43) : 0;
     if (chapter === 1) {
       next -= dt;
       if (next < 0) {
-        flash = 1;
+        flash = palace ? 0.46 : 1;
         next = 8 + rng() * 14;
       }
       flash *= Math.exp(-dt * 7);
@@ -355,6 +394,11 @@ export function createChapterInterior({ recipe, lighting, seed, marks, gate }) {
         speed: 1.7, vbx: 4, vby: snow ? -5.6 : -19.7, gravity: 0, ttl: snow ? 5 : 1.4,
       });
     }
+    if (works) {
+      const spark = works.update(dt, clock.value, shock, sway, flash);
+      bounceB.intensity *= (parts.scale ? 12 : 8.6) * (1 + 0.61 * spark);
+      if (emitter) emitter.rate = (19 + 7 * Math.sin(clock.value * 0.57)) * palace.wind;
+    }
     if (hall) {
       // 沿左侧原有的光路扬尘。复用同一个发射器，连击也只更改瞬时流量。
       const breeze = hall.wind * (1 + 0.14 * Math.sin(clock.value * 0.91));
@@ -366,7 +410,7 @@ export function createChapterInterior({ recipe, lighting, seed, marks, gate }) {
     }
   }
   return {
-    group, update, interactions,
+    group, update, interactions, works,
     dispose() { emitter?.stop?.(); emitter = null; },
   };
 }

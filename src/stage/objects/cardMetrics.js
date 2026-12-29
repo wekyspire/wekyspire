@@ -5,3 +5,5 @@
 
 export const CARD_WIDTH = 26;
 export const CARD_HEIGHT = 35.1;
+// 面板上的卡从中央向两边倾斜。给纸角在背板和选中标记之间留出纵深。
+export const CARD_TILT_DEPTH = 3.5;

@@ -12,21 +12,21 @@ registerEvent({
   art: 'restEvent',
   fixed: true,
   pages: [
-    { speaker: '旁白', text: '楼梯拐角有一处用石块圈起的火塘，灰烬还是温的。' },
-    { speaker: '旁白', text: '旁边的木箱上放着几张毛毯，还有一小袋没人带走的零钱。' },
+    { speaker: '旁白', text: '木箱上铺着半条毯子。你一掀毯角，几枚金币掉进了火灰里。' },
   ],
+  prompt: '拨开灰，底下还有几块红炭。',
   choices: () => [
-    { id: 'rest', label: '在火塘边休息', hint: '进入休息房，篝火休整（不能训练）' },
+    { id: 'rest', label: '给火塘添柴', hint: '进入篝火房，只能休整' },
     { id: 'supply', label: '拿了零钱就走', hint: `获得 ${SUPPLY_GOLD} 金币` },
   ],
   resolve(run, choiceId, ctx) {
     if (choiceId === 'rest') {
       return {
-        pages: [{ speaker: '旁白', text: '（你添了几根柴，火光慢慢亮起来。）' }],
+        pages: [{ speaker: '旁白', text: '你把毯子搭在火边。靠近火的那一头开始往下滴水。' }],
         outcome: { room: 'campRest' },
       };
     }
     gainMoney(ctx, SUPPLY_GOLD, { source: '避风的营地 · 零钱' });
-    return { pages: [{ speaker: '旁白', text: `（袋子里正好 ${SUPPLY_GOLD} 枚金币。你继续向上。）` }] };
+    return { pages: [{ speaker: '旁白', text: `你从灰里摸出 ${SUPPLY_GOLD} 枚金币。有几枚还烫手。` }] };
   },
 });

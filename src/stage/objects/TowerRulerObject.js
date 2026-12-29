@@ -294,12 +294,12 @@ export class TowerRulerObject extends THREE.Group {
     return m ? Number(m[1]) : null;
   }
 
-  /** 该层身份的冒泡描述（KIND_SEMANTICS 单一事实源；hint 可空 = 不加第三行）。 */
+  /** 该层身份的冒泡描述（KIND_SEMANTICS 单一事实源）。 */
   _descOf(f) {
     const sem = KIND_SEMANTICS[this._kindOf(f)];
     return sem
-      ? { text: sem.label, hint: sem.hint, tint: `#${(sem.color & 0xffffff).toString(16).padStart(6, '0')}` }
-      : { text: '未知楼层', hint: null, tint: '#8f9bb0' };
+      ? { text: sem.label, tint: `#${(sem.color & 0xffffff).toString(16).padStart(6, '0')}` }
+      : { text: '未知楼层', tint: '#8f9bb0' };
   }
 
   /** 冒泡框烘焙：深底扁平框 + 右侧小尾巴 + 两行（层号 / 身份）+ 可选第三行提示。整框一张纹理。 */
@@ -309,15 +309,14 @@ export class TowerRulerObject extends THREE.Group {
     this._bubbleKey = key;
     const S = 3, pad = 9, gap = 4, tailW = 7, tailH = 11;
     const l1 = `第 ${f} 层`;
-    const { text: l2, hint: l3, tint } = this._descOf(f);
+    const { text: l2, tint } = this._descOf(f);
     const c = document.createElement('canvas');
     const g = c.getContext('2d');
-    const f1 = `${14}px ${UI_FONT}`, f2 = `${11.5}px ${UI_FONT_BODY}`, f3 = `${10.5}px ${UI_FONT_BODY}`;
+    const f1 = `${14}px ${UI_FONT}`, f2 = `${11.5}px ${UI_FONT_BODY}`;
     g.font = f1; const w1 = g.measureText(l1).width;
     g.font = f2; const w2 = g.measureText(l2).width;
-    g.font = f3; const w3 = l3 ? g.measureText(l3).width : 0;
-    const W = Math.ceil(Math.max(w1, w2, w3)) + pad * 2 + tailW;
-    const H = Math.ceil(pad * 2 + 14 + gap + 11.5 + (l3 ? gap + 10.5 : 0));
+    const W = Math.ceil(Math.max(w1, w2)) + pad * 2 + tailW;
+    const H = Math.ceil(pad * 2 + 14 + gap + 11.5);
     c.width = W * S; c.height = H * S;
     g.scale(S, S);
     const bw = W - tailW;
@@ -339,11 +338,6 @@ export class TowerRulerObject extends THREE.Group {
     g.font = f2;
     g.fillStyle = tint;
     g.fillText(l2, pad, pad + 14 + gap + 11.5 * 0.82);
-    if (l3) {
-      g.font = f3;
-      g.fillStyle = 'rgba(168,198,255,0.75)';
-      g.fillText(l3, pad, pad + 14 + gap + 11.5 + gap + 10.5 * 0.82);
-    }
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;

@@ -1,10 +1,7 @@
 <script setup>
-// 战斗 HUD：左上日志 + 回合计数。tooltip 渲染已上移 App.vue 的 TooltipOverlay
-// （两层共享）；本组件只把 3D Picker 的 tooltip:* 事件转发进 tooltipHub（DOM 源
-// 直调 hub，两类源汇入同一状态机与浮层）。
+// HUD 只在交战期间挂载，负责回合和日志。
 import { onMounted, onBeforeUnmount, ref } from 'vue';
 import { EventNames } from '../../bridge/index.js';
-import { tooltipShow, tooltipMove, tooltipHide } from '../tooltipHub.js';
 
 const props = defineProps({ ctrl: { type: Object, required: true } });
 const ctrl = props.ctrl;
@@ -16,25 +13,14 @@ const refresh = () => {
   if (p) turnText.value = `回合 ${p.turn.count}（${p.turn.side === 'player' ? '玩家' : '敌方'}）`;
 };
 
-const onTooltipShow = ({ kind, payload, x, y }) => tooltipShow(kind, payload, x, y);
-const onTooltipMove = ({ x, y }) => tooltipMove(x, y);
-const onTooltipHide = () => tooltipHide();
-
 onMounted(() => {
   bridge = ctrl.getBattleBridge();
   if (!bridge) return;
   bridge.backendBus.on(EventNames.STATE_DIRTY, refresh);
-  bridge.frontendBus.on(EventNames.TOOLTIP_SHOW, onTooltipShow);
-  bridge.frontendBus.on(EventNames.TOOLTIP_MOVE, onTooltipMove);
-  bridge.frontendBus.on(EventNames.TOOLTIP_HIDE, onTooltipHide);
   refresh();
 });
 onBeforeUnmount(() => {
   bridge?.backendBus.off(EventNames.STATE_DIRTY, refresh);
-  bridge?.frontendBus.off(EventNames.TOOLTIP_SHOW, onTooltipShow);
-  bridge?.frontendBus.off(EventNames.TOOLTIP_MOVE, onTooltipMove);
-  bridge?.frontendBus.off(EventNames.TOOLTIP_HIDE, onTooltipHide);
-  tooltipHide(); // 卸载兜底收起：浮层宿主常驻，别残留战斗层留下的显示态
 });
 </script>
 

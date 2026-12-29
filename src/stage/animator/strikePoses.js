@@ -37,7 +37,30 @@ const flight = poseClip('俯冲', [
   [383],
 ], { contact: 171 });
 
-export const STRIKES = { shell, beast, gel, flight };
+// 宫廷武备。向前方向由动作轨传入，手臂按立绘自身的持械侧运动。
+const guard = poseClip('宫卫·进步刺', [
+  [0], [86, { travel: -0.085, crouch: 0.063, twist: -0.27, arm: -0.041, bend: -0.06 }, 'out'],
+  [154, { travel: 0.74, twist: 0.11, bend: 0.107, arm: 0.043 }, 'in'],
+  [182, { travel: 1, crouch: 0.061, twist: 0.21, bend: 0.141, arm: 0.061, nod: -0.071 }],
+  [236, { travel: 0.88, bend: 0.112, arm: 0.049, crouch: 0.052 }],
+  [312, { travel: 0.32, twist: -0.19, arm: -0.016, crouch: 0.02 }, 'out'],
+  [401],
+], { contact: 182 });
+const rogue = poseClip('便衣·错身割', [
+  [0], [52, { travel: -0.11, twist: -0.3, crouch: 0.115, roll: -0.095 }, 'out'],
+  [128, { travel: 1, twist: 0.29, roll: 0.129, bend: 0.19, nod: -0.11, crouch: 0.071 }, 'in'],
+  [185, { travel: 0.89, twist: 0.47, lift: 0.055, bend: 0.11, roll: 0.036 }],
+  [246, { travel: 0.16, twist: -0.22, lift: 0.073, roll: -0.089 }, 'out'],
+  [296, { travel: -0.03, crouch: 0.047 }], [358],
+], { contact: 128 });
+const moth = poseClip('鳞翅·掠地', [
+  [0], [63, { flare: 0.91, lift: 0.17, travel: -0.08, roll: -0.15 }, 'out'],
+  [114, { flare: -0.12, lift: 0.11, travel: 0.47, roll: 0.095 }],
+  [165, { flare: -0.74, travel: 1, roll: 0.19, bend: 0.099 }, 'in'],
+  [241, { flare: 0.85, lift: 0.113, travel: 0.61, yaw: -0.18 }],
+  [326, { flare: -0.51, lift: 0.092, travel: -0.051, roll: -0.09 }], [418],
+], { contact: 165 });
+export const STRIKES = { shell, beast, gel, flight, guard, rogue, moth };
 
 export const RAKE = poseClip('罗刹·劈爪', [
   [0], [61, { travel: -0.07, twist: -0.36, lift: 0.065, bend: -0.08, arm: -0.08 }, 'out'],

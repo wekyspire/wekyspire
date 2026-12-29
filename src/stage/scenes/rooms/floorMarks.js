@@ -49,6 +49,27 @@ export function floorBrush(heightAt = null) {
   return pen;
 }
 
+function floorMesh(geo, name) {
+  const mat = new THREE.MeshBasicMaterial({
+    vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false, fog: false,
+  });
+  mat.forceSinglePass = true;
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = name;
+  mesh.position.y = FLOOR_Y;
+  mesh.renderOrder = -1;
+  mesh.frustumCulled = false;
+  mesh.raycast = () => {};
+  return mesh;
+}
+
+export function staticFloorMarks(pen, name) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pen.xyz, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(pen.rgba, 4));
+  return floorMesh(geo, name);
+}
+
 function fracture() {
   const pen = floorBrush(), rng = createRng('要塞·碎石');
   pen.dab(0, 0, 5.2, 3.5, P.night, 0.65);
@@ -79,16 +100,7 @@ export function finishFloorMarks(pen, seed, heightAt) {
   geo.setAttribute('position', pos);
   geo.setAttribute('color', tint);
   geo.setDrawRange(0, first);
-  const mat = new THREE.MeshBasicMaterial({
-    vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false, fog: false,
-  });
-  mat.forceSinglePass = true;
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.name = 'fortress:floorMarks';
-  mesh.position.y = FLOOR_Y;
-  mesh.renderOrder = -1;
-  mesh.frustumCulled = false;
-  mesh.raycast = () => {};
+  const mesh = floorMesh(geo, 'fortress:floorMarks');
   const rng = createRng(seed + ':impacts');
   let cursor = 0, size = 0;
   function strike(at, force = 1) {

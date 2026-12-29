@@ -39,7 +39,7 @@ import {
   ASCENSION_PLACEHOLDER, FIRST_ASCENSION_GRANT,
 } from '../../src/core/run/ascension.js';
 import { trainUpgrade, trainUpgradeStart, trainDrawChoices, trainDraw, beginTraining } from '../../src/core/run/rooms/training.js';
-import { campRest, campRecoverRemi, CAMP_PLACEHOLDER, campLocked } from '../../src/core/run/rooms/camp.js';
+import { campRest, campRecoverRemi, CAMP_PLACEHOLDER } from '../../src/core/run/rooms/camp.js';
 import { playEvent, eventView } from '../../src/core/run/rooms/event.js';
 import {
   spinSlot, takeSlotPrize, declineSlotPrize, slotUpgrade, devourSlot,
@@ -583,9 +583,9 @@ function execRoom(S, t) {
   if (goCamp) return execRoomCamp(S, t, campUsed);
   if (goTraining) return execRoomTraining(S, t);
   if (merged) {
-    throw new Error('合并房动作（训练，必做先行）：act train 开局'
+    throw new Error('合并房动作（训练）：act train 开局'
       + '｜（训练）：act draw | act take <#> <卡名> | act skipdraw | act upmode c|b → act up <构筑#> <卡名>'
-      + '｜（营地，训练收尾后）：act rest | act remi'
+      + '｜（营地）：act rest | act remi'
       + '｜离开：next');
   }
   if (room === 'gurpas') return execRoomGurpas(S, t);
@@ -704,7 +704,7 @@ function execRoomCamp(S, t, campUsed) {
 }
 
 // 训练场（非合并房的 training，或合并房的训练部分）
-// 训练必做且先于篝火——act train 开局（升阶，达标当场切进阶，
+// 训练和篝火顺序自由——act train 开局（升阶，达标当场切进阶，
 // 用 dim/ability 解完自动回房）→ 可选段 act draw / act take（四选一抓卡，
 // 抓了欠一次升级）→ act up 清尾款。开局后的动作合法性由 core 守卫兜（trained
 // 只表示"已开局"）。
@@ -1172,7 +1172,7 @@ function execNext(S) {
   }
   if (stage === 'reward') { completeRewards(run); S.roomDone = false; S.lastOutcome = '奖励领取完成，前往下一层'; return; }
   if (stage === 'room') {
-    // 训练必做且先于篝火：没开局 / 尾款未清不许离场（GUI 义务门同口径）
+    // 训练和篝火顺序自由：没开局 / 尾款未清不许离场（GUI 义务门同口径）
     if (run.currentRoom === 'campTraining') {
       if (!run.roomData?.trained) throw new Error('训练是必做阶段：act train 开始训练（达标当场进阶），完成后才能离开');
       if (run.roomData?.pendingUpgrade) throw new Error('抓到的卡还欠升级：act upmode c|b 选模式，再 act up <构筑#> <卡名>');
@@ -1189,7 +1189,7 @@ function execNext(S) {
     // 训练未收尾时篝火锁定，不提示——那是硬门不是软提示）
     // ⚠ 必须作为**成功动作**入档而非抛错：replay 全量重放只重演入档动作——抛错不入档，
     // 重放时「第二次 next」会退化成「第一次」被再拦一次（行为漂移）
-    if (run.currentRoom === 'campTraining' && !run.roomData?.campUsed && !campLocked(run) && !S.campNudged) {
+    if (run.currentRoom === 'campTraining' && !run.roomData?.campUsed && !S.campNudged) {
       S.campNudged = true;
       S.lastOutcome = '🔥 还没在火边歇过呢（营地休整未用：act rest 恢复约 35% 生命；再 next 一次直接离房）';
       return;

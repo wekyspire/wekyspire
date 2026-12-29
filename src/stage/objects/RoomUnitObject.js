@@ -1,196 +1,204 @@
-// RoomUnitObject：休息房场景里的**单位立牌**（骑士 / 瑞米 / 未来店主等 NPC）。
-//
-// 与战斗 UnitObject 的分工：那是带血条/意图/效果行的战斗件；这是纯场景演员——
-// 只有 billboard 本体，无任何状态 UI（房间单位不显示生命值）。
-//
-// 动效全走「billboard 线性变换」（真做动画太麻烦）：
-//   · 移动 = 一连串抛物线小跳（hop），起跳压缩/落地压扁的 squash & stretch；
-//   · 朝向 = 面板镜像翻转（scale.x 取负）；
-//   · 形态 = 换立牌贴图（pose 表：idle/sit/curious/…素材缺位自动回落 idle）。
-// 面向相机：与机器浮标同款逐帧水平转正。
-//
-// 指令化（后端驱动，直播友好）：本对象只认描述符化的 op（moveTo/pose/face/wander），
-// 由 RoomStage 的 roomUnits 导演（stages/roomUnits.js）翻译下发——描述符全部为
-// 可序列化纯数据，未来 wire 回放可直接重放同一条指令流。
-
+// 房间角色。动作、脚下接触点与战场共用。房间指令只控制走位、表情和朝向，无战斗 UI。
 import * as THREE from 'three';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
+import { oneMinus, smoothstep, uniform, uv } from 'three/tsl';
 import { GpuResourceScope } from '../gpuResources.js';
-
-const DEFAULT_HEIGHT = 10; // 立牌世界高度（骑士 12，瑞米 6——由导演按单位给）
-const HOP_HEIGHT = 1.6;    // 单跳抛物线峰高（世界单位）
-const HOP_DIST = 4.2;      // 单跳水平距离（超过则拆多跳）
+import { PoseMixer } from '../animator/PoseMixer.js';
+import { createStandeeSkin } from '../animator/standeeSkin.js';
+import { ROOM_POSES } from '../animator/roomPoses.js';
+import { contactShadow } from '../fx/contactShadow.js';
 
 export class RoomUnitObject extends THREE.Group {
-  /**
-   * @param {object} options
-   *   name: 单位名（'knight' | 'remi' | …，指令寻址用）
-   *   unitArt: UnitArtCache（缺省 null = 永远占位色块，node 单测用）
-   *   art: { idle: 'unit_player_front.png', sit: 'remi_pose_sit.webp', … }
-   *        pose 名 → 素材文件名（经缓存 getFile 解析；idle 必给）。
-   *        值也可以是 { file, facing }：facing = 该素材**固有的成脸朝向**（+1 面右 / -1 面左，
-   *        缺省 +1）——同一个单位的不同立绘可能朝不同方向（瑞米 front 面左 / back 面右），
-   *        镜像翻面按 pose 各自的固有朝向折算，否则移动时会「屁股朝前走」。
-   *   standeeHeight: 立牌世界高度
-   */
-  constructor({ name, unitArt = null, art = {}, standeeHeight = DEFAULT_HEIGHT } = {}) {
+  constructor({ name, unitArt = null, art = {}, standeeHeight = 10, onStep = null } = {}) {
     super();
-    this.name = `room-unit:${name}`;
+    this.name = 'room-unit:' + name;
     this.unitName = name;
     this._unitArt = unitArt;
-    this._art = {};        // pose → file
-    this._artFacing = {};  // pose → ±1（素材固有成脸朝向，缺省 +1 面右）
-    for (const [k, v] of Object.entries(art)) {
-      if (typeof v === 'string') this._art[k] = v;
-      else if (v?.file) { this._art[k] = v.file; this._artFacing[k] = v.facing >= 0 ? 1 : -1; }
-    }
+    this._art = art;
+    this._fox = name === 'remi';
+    this._onStep = onStep;
     this._standeeHeight = standeeHeight;
     this._pose = 'idle';
-    this._facing = 1;            // +1 右 / -1 左（镜像系数）
-    this._artAttached = false;
-    this._hop = null;            // 在途跳：{from, to, t, dur, resolve}
-    this._hopQueue = [];         // 后续跳段
-    this._bobT = Math.random() * 10; // 待机呼吸相位（去同步）
-
+    this._facing = 1;
+    this._artDir = 1;
+    this._time = this._fox ? 1.74 : 0;
+    this.motion = new PoseMixer();
+    this._gpu = new GpuResourceScope(this.name);
     this._billboard = new THREE.Group();
-    this._billboard.name = 'billboard';
-    this.add(this._billboard);
-    this._gpu = new GpuResourceScope(`roomUnit:${name}`);
+    this._shadow = this._gpu.create(() => contactShadow(0.82));
     this._body = this._gpu.create(() => new THREE.Mesh(
-      new THREE.PlaneGeometry(standeeHeight, standeeHeight),
-      new THREE.MeshBasicMaterial({ color: 0x2a2f3a, transparent: true }),
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ vertexColors: true, alphaTest: 0.37, fog: false }),
     ));
     this._body.position.y = standeeHeight / 2;
+    // 用当前蒙皮做火盆投影。复用同一张画与顶点缓冲，只有近火时提交，影梢随距离散开。
+    this._shade = uniform(0);
+    const shadowMat = this._gpu.own(new MeshBasicNodeMaterial({
+      color: 0x090816, side: THREE.DoubleSide, transparent: true, depthWrite: false, fog: false,
+    }));
+    shadowMat.forceSinglePass = true;
+    shadowMat.opacityNode = oneMinus(smoothstep(0.03, 0.91, uv().y)).mul(this._shade);
+    this._cast = new THREE.Mesh(this._body.geometry, shadowMat);
+    this._cast.visible = false;
+    this._cast.matrixAutoUpdate = false;
+    this._cast.raycast = () => {};
+    this.add(this._cast);
+    this._body.visible = false;
     this._billboard.add(this._body);
-    this._applyPoseArt();
+    this.add(this._billboard, this._shadow);
+    this.refreshArt();
   }
 
-  /** 贴图晚到补挂：宿主（导演）在 unitArt.addOnLoad 里调一次即可。 */
+  // 有新图到达只替换真正换画的演员。姿势没有专属画时，仍由同一套身体关节完成。
   refreshArt() {
-    this._artAttached = false;
-    this._applyPoseArt();
-  }
-
-  _applyPoseArt() {
-    const file = this._art[this._pose] ?? this._art.idle;
-    const img = file ? this._unitArt?.getFile?.(file) : null;
-    if (!img) return;                       // 未就绪/无素材：保占位，等 refreshArt
-    const aspect = img.naturalWidth / img.naturalHeight;
-    const tex = this._gpu.create(() => {
-      const t = new THREE.Texture(img);
-      t.needsUpdate = true;
-      t.colorSpace = THREE.SRGBColorSpace;
-      return t;
-    }, 'art');
-    this._gpu.replace(this._body.material, 'map', tex);
-    this._body.material.color.set(0xffffff);
+    const want = this._art[this._pose] ?? this._art.idle;
+    const file = a => typeof a === 'string' ? a : a?.file;
+    let art = want, img = this._unitArt?.getFile(file(want));
+    if (!img && want !== this._art.idle) {
+      art = this._art.idle;
+      img = this._unitArt?.getFile(file(art));
+    }
+    if (!img || img === this._img) return;
+    this._img = img;
+    this._artDir = art?.facing ?? 1;
+    const tex = new THREE.Texture(img);
+    tex.needsUpdate = true;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const h = this._standeeHeight;
+    this._skin = createStandeeSkin(h * img.naturalWidth / img.naturalHeight, h, this._fox ? 'companion' : 'knight',
+      this._fox && this._artDir < 0 ? 'remi_front' : this.unitName);
+    const geo = this._skin.geometry;
+    const rgb = new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 3), 3);
+    geo.setAttribute('color', rgb.setUsage(THREE.DynamicDrawUsage));
+    this._gpu.replace(this._body.material, 'map', tex, 'art');
     this._body.material.needsUpdate = true;
-    this._gpu.replace(this._body, 'geometry', new THREE.PlaneGeometry(this._standeeHeight * aspect, this._standeeHeight), 'bodyGeo');
-    this._body.position.y = this._standeeHeight / 2;
-    this._artAttached = true;
+    this._gpu.replace(this._body, 'geometry', geo, 'bodyGeo');
+    this._cast.geometry = geo;
+    this._cast.material.map = tex;
+    this._cast.material.needsUpdate = true;
+    this._body.visible = true;
+    this._lit = null;
+    this._light(null);
   }
 
   get pose() { return this._pose; }
-  get moving() { return !!this._hop || this._hopQueue.length > 0; }
+  get moving() { return !!this._move; }
 
-  /** 形态切换（素材缺位静默回落 idle——描述符安全）。返回是否真的换了。 */
-  setPose(pose) {
-    if (!pose || pose === this._pose) return false;
-    this._pose = (pose in this._art) ? pose : 'idle';
-    this._applyPoseArt();
-    this._billboard.scale.x = this._faceScale(); // 不同 pose 素材朝向可能相反，立即重折算
-    return true;
+  setPose(name, { hold = false, onCue = null, blendMs = 155 } = {}) {
+    this._pose = this._art[name] || ROOM_POSES[name] ? name : 'idle';
+    this.refreshArt();
+    return this.motion.play(ROOM_POSES[this._pose] ?? ROOM_POSES.idle, { hold, onCue, blendMs });
   }
 
-  /** 当前 pose 的镜像系数：逻辑朝向 × 素材固有朝向（缺省 +1 = 素材本身就面右）。 */
-  _faceScale() { return this._facing * (this._artFacing[this._pose] ?? 1); }
+  face(dir) { this._facing = dir >= 0 ? 1 : -1; }
 
-  /** 朝向：+1 面右 / -1 面左（镜像翻面，按当前 pose 的素材固有朝向折算）。 */
-  face(dir) {
-    const d = dir >= 0 ? 1 : -1;
-    if (d === this._facing) return;
-    this._facing = d;
-    this._billboard.scale.x = this._faceScale();
+  // 被替换的行程照常唤醒等待者，但无权在新行程末尾补放旧动作。
+  stop() {
+    this._move?.resolve(false);
+    this._move = null;
   }
 
-  /**
-   * 跳跳移动：把 (x,z) 直线拆成若干抛物线小跳排队播放。
-   * 返回 Promise（全部跳完 resolve；被新指令打断也 resolve——描述符幂等不悬挂）。
-   */
-  moveTo(x, z, { hopHeight = HOP_HEIGHT } = {}) {
-    for (const h of [this._hop, ...this._hopQueue]) h?.resolve?.();
-    this._hopQueue.length = 0;
-    this._hop = null;
-    const from = { x: this.position.x, z: this.position.z };
+  moveTo(x, z, { hopHeight, duration, face } = {}) {
+    this.stop();
+    const from = this.position;
     const dx = x - from.x, dz = z - from.z;
     const dist = Math.hypot(dx, dz);
-    if (dist < 0.01) return Promise.resolve();
-    this.face(dx !== 0 ? dx : this._facing);
-    const hops = Math.max(1, Math.ceil(dist / HOP_DIST));
-    const segs = [];
-    for (let i = 1; i <= hops; i++) {
-      segs.push({
-        from: { x: from.x + dx * ((i - 1) / hops), z: from.z + dz * ((i - 1) / hops) },
-        to: { x: from.x + dx * (i / hops), z: from.z + dz * (i / hops) },
-      });
-    }
-    const distPer = dist / hops;
-    return new Promise((resolve) => {
-      this._hopQueue = segs.map(s => ({ ...s, h: hopHeight, dur: Math.max(0.34, distPer * 0.12), resolve: null }));
-      // 链尾 resolve：全部跳完才算到
-      this._hopQueue[this._hopQueue.length - 1].resolve = resolve;
-      this._nextHop();
+    this.face(face ?? (Math.abs(dx) > 0.05 ? dx : this._facing));
+    if (dist < 0.01) return Promise.resolve(true);
+    const count = Math.ceil(dist / (this._fox ? 4.5 : 3.7));
+    const seconds = Math.max(0.001, duration ?? count * (this._fox ? 0.32 : 0.24));
+    // 跟随切镜时宁可加大步幅，也不要在半秒内换六七次脚。
+    const steps = Math.max(1, Math.min(count, Math.floor(seconds / (this._fox ? 0.16 : 0.145))));
+    return new Promise(resolve => {
+      this._move = {
+        fromX: from.x, fromZ: from.z, dx, dz, steps, height: hopHeight ?? (this._fox ? 0.88 : 0.12),
+        duration: seconds,
+        t: 0, resolve,
+      };
     });
   }
 
-  _nextHop() {
-    this._hop = this._hopQueue.shift() ?? null;
-    if (!this._hop) return;
-    this._hop.t = 0;
+  // 火光只沿迎火的一侧打上来。用骨网本来的顶点，人物走动、转面、余火衰退都能响应。
+  _light(key) {
+    if (!this._skin) return;
+    const dx = (key?.x ?? 0) - this.position.x, dz = (key?.z ?? 0) - this.position.z;
+    const distance = Math.hypot(dx, dz);
+    const power = Math.round((key?.power ?? 0) * THREE.MathUtils.smoothstep(26 - distance, 0, 18) * 40);
+    const side = Math.sign(dx) * this._facing * this._artDir;
+    const lit = power * 3 + side + 1;
+    if (this._lit === lit) return;
+    this._lit = lit;
+    this._intensity = power / 40;
+    const { uv, color } = this._body.geometry.attributes;
+    for (let j = 0; j < uv.count; j++) {
+      const u = uv.getX(j), v = uv.getY(j);
+      const edge = 0.5 + side * (u - 0.5);
+      const warmth = this._intensity * (0.12 + 1.66 * edge ** 2.6) * (1 - 0.52 * (v - 0.61) ** 2);
+      const sky = 0.54 + 0.46 * v;
+      color.setXYZ(j, sky * 0.63 + warmth * 1.38, sky * 0.73 + warmth * 0.51, sky * 0.92 + warmth * 0.095);
+    }
+    color.needsUpdate = true;
   }
 
-  /** 帧驱动：跳的抛物线 + squash&stretch + 待机呼吸 + 面向相机（水平转正）。 */
-  tick(dt, camera) {
-    if (this._hop) {
-      const h = this._hop;
-      h.t = Math.min(1, h.t + dt / h.dur);
-      const k = h.t;
-      this.position.x = h.from.x + (h.to.x - h.from.x) * k;
-      this.position.z = h.from.z + (h.to.z - h.from.z) * k;
-      const arc = Math.sin(k * Math.PI);          // 抛物线
-      this._billboard.position.y = arc * h.h;
-      // 压缩拉伸：起跳/落地压扁（y 压 x 拉伸），空中拉长
-      const squash = Math.sin(k * Math.PI * 2);   // -1..1..-1
-      this._billboard.scale.y = 1 + squash * 0.16;
-      this._billboard.scale.x = this._faceScale() * (1 - squash * 0.12);
-      if (k >= 1) {
-        this._billboard.position.y = 0;
-        this._billboard.scale.y = 1;
-        this._billboard.scale.x = this._faceScale();
-        const done = this._hop;
-        this._nextHop();
-        done.resolve?.();
-      }
-    } else {
-      // 待机呼吸：轻微上下 + 缩放（跳跳世界观的"活物感"）
-      this._bobT += dt;
-      const b = Math.sin(this._bobT * 2.1);
-      this._billboard.position.y = Math.max(0, b) * 0.14;
-      this._billboard.scale.y = 1 + b * 0.02;
-      this._billboard.scale.x = this._faceScale() * (1 - b * 0.02);
+  _project(key) {
+    const m = this._cast;
+    m.visible = !!key?.power && !!this._skin && this._intensity > 0;
+    if (!m.visible) return;
+    const dx = this.position.x - key.x, dz = this.position.z - key.z;
+    const c = Math.cos(this.rotation.y), s = Math.sin(this.rotation.y);
+    this._shade.value = 0.48 * this._intensity;
+    this._billboard.updateMatrix();
+    this._body.updateMatrix();
+    m.matrix.set(
+      1, (c * dx - s * dz) * 0.17, 0, 0,
+      0, 0.001, 0, 0.125,
+      0, (s * dx + c * dz) * 0.17, 1, 0,
+      0, 0, 0, 1,
+    ).multiply(this._billboard.matrix).multiply(this._body.matrix);
+    m.matrixWorldNeedsUpdate = true;
+  }
+
+  tick(dt, camera, key) {
+    this._time += dt;
+    this.motion.update(dt);
+    const p = this.motion.read(), h = this._standeeHeight;
+    const breath = Math.sin(this._time * (this._fox ? 2.5 : 1.93));
+    const m = this._move;
+    let lift = 0;
+    if (m) {
+      const prev = Math.floor(m.t * m.steps);
+      m.t = Math.min(1, m.t + dt / m.duration);
+      const t = m.t * m.steps;
+      const step = Math.sin(t * Math.PI);
+      lift = Math.abs(step) * m.height;
+      p.stride = step;
+      p.twist += step * 0.11;
+      p.bend += this._artDir * Math.abs(step) * 0.045;
+      p.crouch += Math.sin(t * Math.PI * 2) * (this._fox ? 0.042 : 0.016);
+      this.position.x = m.fromX + m.dx * m.t;
+      this.position.z = m.fromZ + m.dz * m.t;
+      if (m.t === 1) { this._move = null; m.resolve(true); }
+      if (Math.floor(t) > prev) this._onStep?.(Math.floor(t), this.position);
     }
-    // 面向相机（只水平转正，不俯仰）
-    if (camera) {
-      const dx = camera.position.x - this.position.x;
-      const dz = camera.position.z - this.position.z;
-      this.rotation.y = Math.atan2(dx, dz);
-    }
+    if (this._fox) p.flare += 0.22 * Math.sin(this._time * 2.86) + 0.095 * breath;
+    p.nod += 0.024 * breath;
+    const b = this._billboard;
+    b.position.set(p.step * h * this._facing, p.lift * h + lift, 0);
+    b.rotation.set(p.pitch, p.yaw, -p.roll * this._facing, 'YXZ');
+    b.scale.set(this._facing * this._artDir * (1 + p.width), 1 + p.stretch + (this._fox ? 0.019 : 0.009) * breath, 1);
+    this._skin?.apply(p);
+    this._light(key);
+    const size = h * Math.max(0.6, 1 - b.position.y / h);
+    this._shadow.position.x = b.position.x;
+    this._shadow.scale.set(size * 0.52, size * 0.24, 1);
+    if (camera) this.rotation.y = Math.atan2(camera.position.x - this.position.x, camera.position.z - this.position.z);
+    this._project(key);
   }
 
   dispose() {
+    this.stop();
+    this.motion.clear();
     this.removeFromParent();
     this._gpu.dispose();
-    for (const h of [this._hop, ...this._hopQueue]) h?.resolve?.();
-    this._hop = null;
-    this._hopQueue.length = 0;
   }
 }

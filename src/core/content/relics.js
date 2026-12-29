@@ -84,8 +84,9 @@ registerRelic({
   id: 'springFlask', name: '山泉壶', rarity: 'C', nonSlot: true,
   description: '休息处休息时，额外恢复 8 点生命。',
   flavor: '这是一个壶，你可以用它装水喝。不一定非得是山泉水',
+  campHealBonus: 8,
   onCampRest(run, ctx) {
-    healPlayer(ctx, 8, { source: '山泉壶' });
+    healPlayer(ctx, this.campHealBonus, { source: this.name });
   },
 });
 
@@ -542,7 +543,7 @@ registerRelic({
       c.kernel.submitInstruction(
         new AddEffectInstruction({ target: c.player, effectId: 'strength', stacks: 3 }), instr);
       // 防御 3 = 防御效果层（battleRoot 起防御已效果化：战中增减一律 AddEffect，
-      // 直改/applyBattleModifier 写 p.defense 字段无人读 = 死写入）
+      // 战中增减防御需走效果指令）
       c.kernel.submitInstruction(
         new AddEffectInstruction({ target: c.player, effectId: 'defense', stacks: 3 }), instr);
       // 格挡 3 = block 效果层（非护盾池）

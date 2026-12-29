@@ -136,6 +136,7 @@ export function createRunShowcase(ctx) {
             const played = ctx.panelStage()?.playCardBurn({
               defId: beat.burn.defId, view: beat.burn.view ?? null,
               onDone: () => resolve(true),
+              onCancel: () => resolve(false),
             });
             if (!played) resolve(false);
           });
