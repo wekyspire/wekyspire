@@ -1509,6 +1509,11 @@ export function playEdgeSurge(unit, colorHex = 0xd8a860, { durMs = 560 } = {}) {
   const bodyMesh = unit._body;
   const map = bodyMesh.material.map;
   if (!map?.image) return false;   // 无立绘无从采边（早退不画整面）
+  const skin = unit._fxLayer?.body;
+  if (skin?.palace) {
+    skin.surge(colorHex, durMs);
+    return true;
+  }
   const texNode = texOf(map);
   const uPulse = uniform(-0.3);    // 波前从体外淡入
   const c = new THREE.Color(colorHex).multiplyScalar(1.5);

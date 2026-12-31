@@ -15,6 +15,12 @@ export const SPOTS = {
   heel:   [6591, 314,  0.10, 110],
   howl:   [6923, 1580, 0.105, 700],
   gate:   [8521, 1470, 0.22, 180],
+  toll:   [10009, 3650, 0.16, 960],
+  storm:  [13677, 3900, 0.10, 6000],
+  chime:  [17595, 1490, 0.081, 2600],
+  catch:  [19103, 712,  0.13, 120],
+  splash: [19833, 562,  0.18, 142],
+  drop:   [20413, 441,  0.10, 870],
 };
 
 // 一个舞台一个声部集合，音频时钟负责限流。卡顿时同批的抽牌/群伤合成一声，
@@ -30,7 +36,7 @@ export function foleyPlayer(ctx, master, ready, enabled) {
     if (!sample || volume <= 0) return;
     const [offset, length, level, gap] = sample;
     const now = ctx.currentTime;
-    if (now - (last.get(id) ?? -1) < gap / 1000) return;
+    if (now - (last.get(id) ?? -Infinity) < gap / 1000) return;
     last.set(id, now);
 
     const src = ctx.createBufferSource(), gain = ctx.createGain();

@@ -46,6 +46,8 @@ export function projectUnit(u) {
     shield: u.shield,
     guard: u.guard ? { ...u.guard } : null,
     isDead: u.isDead(),
+    // 已经完成的转段。场景跟随显示快照，不能从剩余血量倒推（回血也不会退段）。
+    ...(u._phase2 ? { secondPhase: true } : {}),
     // 假死中（将复苏：reviveKit 挂了复活倒计时）——前端死亡演出走「倒地留尸」分支，
     // 复活时由 ANIM_UNIT_SPAWN（复苏节拍）从倒地姿态重新立起；意图固定为未知
     // （尸体还在战场上，不能空意图让玩家误当彻底死亡）

@@ -144,8 +144,8 @@ const impulseCard = ({ id, tier, draw, stall, promotesTo = null }) => registerSk
     addEffect(sctx, 'stall', stall);
     return true;
   },
-  describe: () => `抽${draw}牌，/effect{滞气}${stall}`,
-  battleDescribe: (sctx) => `抽${draw}牌，/effect{滞气}${stall}${sctx.player.getEffectStacks('stall') > 0 ? '（已滞气中）' : ''}`,
+  describe: () => `抽${draw}，/effect{滞气}${stall}`,
+  battleDescribe: (sctx) => `抽${draw}，/effect{滞气}${stall}${sctx.player.getEffectStacks('stall') > 0 ? '（已滞气中）' : ''}`,
 });
 impulseCard({ id: 'impulseC', tier: 'C', draw: 3, stall: 2, promotesTo: 'impulseB' });
 impulseCard({ id: 'impulseB', tier: 'B', draw: 4, stall: 2, promotesTo: 'impulseA' });
@@ -332,8 +332,8 @@ registerSkill({
     drawCards(sctx, 1);
     return true;
   },
-  describe: () => '6伤害，抽1牌',
-  battleDescribe: (sctx) => `${resolvedDamageText(sctx, 6)}，抽1牌`,
+  describe: () => '6伤害，抽1',
+  battleDescribe: (sctx) => `${resolvedDamageText(sctx, 6)}，抽1`,
 });
 
 // ==== 6. 肘击系列（小体系：打击位成链 + 牢大乘区 + 坠机爆发）====
@@ -507,8 +507,8 @@ function registerPlayCountChant({ id, name, tier, every, ap = 1, weight = 1, pro
         },
       }],
     },
-    describe: () => `每打出${every}张牌，抽1牌`,
-    battleDescribe: (sctx) => `每打出${every}张牌，抽1牌（已打${sctx.self.chantCount ?? 0}）`,
+    describe: () => `每打出${every}张牌，抽1`,
+    battleDescribe: (sctx) => `每打出${every}张牌，抽1（已打${sctx.self.chantCount ?? 0}）`,
   });
 }
 
@@ -547,8 +547,8 @@ function registerDrawDamageChant({ id, name, tier, damage, ap = 1, weight = 1, p
         },
       }],
     },
-    describe: () => `每抽1牌，随机${damage}固定伤害`,
-    battleDescribe: () => `每抽1牌，随机${damage}固定伤害`,
+    describe: () => `每抽1，随机${damage}固定伤害`,
+    battleDescribe: () => `每抽1，随机${damage}固定伤害`,
   });
 }
 
@@ -614,7 +614,7 @@ const feintCard = ({ id, tier, draw, voids, exhaust = true, promotesTo = null })
     for (let i = 0; i < voids; i++) addCard(sctx, 'voidCardC', { index: 'random' });
     return true;
   },
-  describe: () => `抽${draw}牌，/named{洗入}${voids}/card{voidCardC}`,
+  describe: () => `抽${draw}，/named{洗入}${voids}/card{voidCardC}`,
 });
 feintCard({ id: 'feintC', tier: 'C', draw: 2, voids: 2, promotesTo: 'feintB' });
 feintCard({ id: 'feintB', tier: 'B', draw: 3, voids: 2, exhaust: false, promotesTo: 'feintA' });
@@ -792,8 +792,8 @@ function discardEngineChant({ id, name, tier, weight, every = 3, promotesTo = nu
         },
       }],
     },
-    describe: () => `每弃${every}张牌，抽1牌`,
-    battleDescribe: (sctx) => `每弃${every}张牌，抽1牌（已弃${sctx.self.discardCount ?? 0}）`,
+    describe: () => `每弃${every}张牌，抽1`,
+    battleDescribe: (sctx) => `每弃${every}张牌，抽1（已弃${sctx.self.discardCount ?? 0}）`,
   });
 }
 discardEngineChant({ id: 'hunYuanPlusB', name: '变招', tier: 'B', weight: 2, every: 3, promotesTo: 'hunYuanPlusA' });
@@ -818,7 +818,7 @@ function adrenalineCard({ id, tier, draw, promotesTo = null }) {
       drawCards(sctx, draw);
       return true;
     },
-    describe: () => `获得1行动点，抽${draw}牌`,
+    describe: () => `获得1行动点，抽${draw}`,
   });
 }
 adrenalineCard({ id: 'adrenalineB', tier: 'B', draw: 2, promotesTo: 'adrenalineA' });
@@ -846,8 +846,8 @@ registerSkill({
     drawCards(sctx, hand.length);
     return true;
   },
-  describe: () => '弃所有/named{自由}手牌，抽等量卡',
-  battleDescribe: () => '弃所有/named{自由}手牌，抽等量卡',
+  describe: () => '弃所有/named{自由}手牌，抽等量',
+  battleDescribe: () => '弃所有/named{自由}手牌，抽等量',
 });
 
 // ==== 体修通用散卡 ==============================================================

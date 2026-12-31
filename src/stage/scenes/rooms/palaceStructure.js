@@ -4,6 +4,7 @@ import { K, P, shade, createRng } from '../kit/index.js';
 import { FLOOR_Y, FLOOR_X0, BACK_WALL_Z } from './walls.js';
 import { palaceCraft } from './palaceCraft.js';
 import { buildOffice } from './palaceOffice.js';
+import { candlelight } from './palaceWicks.js';
 import { buildWorks } from './palaceWorks.js';
 import { buildCourt } from './palaceCourt.js';
 import { furnishAisle } from './palaceAisle.js';
@@ -174,11 +175,13 @@ export function buildPalaceStructure(plan, layout) {
   moving.position.copy(tier.position);
   moving.position.y += FLOOR_Y;
   moving.rotation.copy(tier.rotation);
-  const kit = palaceCraft(tier, rng);
+  const wicks = [];
+  const kit = palaceCraft(tier, rng, wicks);
   stage(kit, plan, shell.high);
   const build = plan.wing === 0 ? buildOffice :
     plan.wing === 1 || ['belfry', 'verdict'].includes(plan.structure) ? buildWorks : buildCourt;
   const parts = build(kit, moving, plan, createRng(plan.seed + ':desk'));
+  if (wicks.length) parts.flicker = candlelight(moving, wicks);
   for (const p of station) {
     const desk = K.put(new THREE.Group(), p.x, 0, p.z);
     desk.rotation.y = p.ry;

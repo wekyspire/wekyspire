@@ -31,8 +31,17 @@
 | 宴厅主教·马尔尚 | 手边的金光落下，后方杯盏颤动 |
 | 确认使·是与否 | 圆环和叉分别亮起。意图交换时天平换边，单独存活时倾角加大 |
 
+## 0.23 的演出接点
+
+沿路能认出同样的蜡封。公署的邮格吐出带圆蜡印的信，信翻落在一摞旧件上。到值房，夹头沿有垂度的索道把信交给另一只柜子，空车返回。内廷的椅子上也堆着信。两把仪仗扇按时俯下，席上没有人。两位确认使的光每次只能到一根杖上，保留原稿里只能回答「是」或「否」的限制。这里没有新增对白或故事解锁条件。
+
+- [水面](../src/stage/scenes/rooms/palaceWater.js)和积雪共用 `tileSheet`，只取实际砖顶，在材质里沿相机和光源的连线取一段破碎倒影。五个水圈槽接脚步、落雨、受击。地毯和火盆旁吸水，脚步声在干处不附带溅水。室内不需要额外的反射相机。烛火共用一块动态几何。
+- [值房](../src/stage/scenes/rooms/palaceLodge.js)复用公署信柜、蜡封件和内廷帷幔。第 30 层起接近内廷，信柜换成一排空椅。只替换第二章的营地、单独休息室和商店背景。扣款按已显示的金额变动发声。落拳按动作标记震落积水。天气在舞台时间上先起风、再闪电、再传来远雷。没有剧本、互动和走位接管时才由角色回应。
+- [关节坐标](../src/stage/animator/palaceSockets.js)与高台转轴都能给出世界坐标。[传递特效](../src/stage/fx/relay.js)每帧重采两端，按抵达时刻放行节拍。先行中止不补发。换立绘时核对挂点，不要把屏幕坐标写死。剑尖、短刃和肩盾用同一近身求解器，落脚和碰撞各有自己的时刻。
+- [读招](../src/stage/fx/palaceSigns.js)只读已呈现快照。削针包含打在盾上的攻击。玩家出到第三张牌时，灯税吏拨珠回灯。双使共用一根线，第三张牌让一方接答，另一方退让。断线只演一次。已转段标志由 Bridge 投影，守钟人的机芯加快，主教席上的烛光退到酒杯边。加载转段后的现场不会再演一遍转段。
+
 ## 复现和检查
 
-- 开发服上打开 `roomGallery.html?floor=19&seed=2712`。维持种子切换楼层、同行和挑战。用 `roomGallery.html?floor=35&seed=2712&enemy=oracleYes` 看双使。动作逐帧检查用 `fxGallery.html?motion=bolt&ms=159`。
-- `node tools/testPalacePlan.mjs --survey` 扩大路线抽样，检查占地、估计遮挡、同种子重建、机构和资源释放。`node tools/testBattleMotionBrowser.mjs --palace` 在真实网页里走四场首领和两组普通编队。
+- 开发服上打开 `roomGallery.html?floor=19&seed=2712`。维持种子切换楼层、同行和挑战。用 `roomGallery.html?floor=35&seed=2712&enemy=oracleYes` 看双使。动作逐帧检查用 `fxGallery.html?motion=bolt&ms=159`、`?motion=thrust&ms=279`、`?motion=prayer&ms=525` 和 `?motion=muted&ms=224`。
+- `node tools/testPalacePlan.mjs --survey` 扩大路线抽样，检查占地、估计遮挡、同种子重建、机构和资源释放。`node tools/testBattleMotionBrowser.mjs --palace` 在真实网页里走四场首领、三组普通编队和一次主动止钟。`node tools/testInteractionsBrowser.mjs checkPalaceRooms` 用鼠标核对交易、打桩和同行。
 - `node tools/saveForge.mjs --out palace-soak --floor 35 --seed 2712` 建立隔离调试档。`node tools/gpuSoak.mjs --save palace-soak --rounds 6 --height 1080 --speed 3 --gc --same-loot --assert-resources` 固定掉落比较回图后的开销。要观察背包逐渐装满的情形，去掉 `--same-loot`，把 `--assert-resources` 改成 `--assert-rt`。Three 统计的纹理字节数只用于同条件比较。

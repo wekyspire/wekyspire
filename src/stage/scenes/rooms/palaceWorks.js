@@ -41,14 +41,17 @@ function clock(k, moving, rng, court) {
     t.face(0, -14, 0.53, 2.21, 0.27, P.gold);
   });
   const parts = { head, pendulum };
+  if (!court) parts.chimes = [];
   for (const d of [-1, 1]) {
     const x = d * 10.22;
     k.block(x, 11.46, -2.2, 0.92, 22.92, 1, P.woodDark, 'wood');
     if (!court) {
       const lift = d === -1 ? 4 : 0;
       k.block(x, 21.85, -0.94, 1.5, 1.62, 3.37, P.wood, 'wood');
-      k.beam([x, 21.85, 0], [x, 11.15 + lift, 0], 0.24, P.iron, 'metal');
-      bell(k, x, 6.5 + lift, 0, 2.85);
+      parts.chimes.push(joint(moving, d < 0 ? 'high' : 'low', rng, x, 21.85, 0, t => {
+        t.beam([0, 0, 0], [0, -10.7 + lift, 0], 0.24, P.iron, 'metal');
+        bell(t, 0, -15.35 + lift, 0, 2.85);
+      }));
     } else {
       // 七支长短烛沿每侧烛阶升高，给钟楼留出一圈暗处。
       for (let i = 0; i < 7; i++) {

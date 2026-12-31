@@ -667,7 +667,7 @@ registerSkill({
     sctx.kernel.submitInstruction(new GainManaInstruction({ amount: 6 }));
     return true;
   },
-  describe: () => '抽2牌焚毁，获得6魏启',
+  describe: () => '抽2并焚毁，获得6魏启',
 });
 
 

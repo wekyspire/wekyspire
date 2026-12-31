@@ -446,7 +446,7 @@ const clearsAtPlayerTurnEnd = (effectId) => (unit) => ({
 function registerBreathEffect({ id, name }) {
   registerEffect({
     id, type: 'buff', stacking: 'count', name,
-    description: '本回合内每弃 1 张牌：抽 1 张牌（每层 1 张）。回合结束时消散。',
+    description: '本回合内每弃 1 张牌：抽1（每层 1 张）。回合结束时消散。',
     icon: '🌬️',
     color: 'green',
     subscriptions: (unit) => [{

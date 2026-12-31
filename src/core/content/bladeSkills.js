@@ -355,8 +355,8 @@ const cycloneCard = (id, name, tier, damage, count, cd, promotesTo = null) => re
     drawCards(sctx, count, { from: 'bottom' });
     return true;
   },
-  describe: () => `${damage}伤害，从牌库末抽${count}牌`,
-  battleDescribe: (sctx) => `${resolvedDamageText(sctx, damage)}，从牌库末抽${count}牌`,
+  describe: () => `${damage}伤害，从牌库末抽${count}`,
+  battleDescribe: (sctx) => `${resolvedDamageText(sctx, damage)}，从牌库末抽${count}`,
 });
 cycloneCard('cycloneSlashC', '回旋斩', 'C', 10, 1, 1, 'cycloneSlashB');
 cycloneCard('cycloneSlashB', '回旋斩', 'B', 12, 1, 1, 'cycloneSlashA');
@@ -457,8 +457,8 @@ registerSkill({
     });
     return true;
   },
-  describe: () => '10伤害，弃两侧牌，抽2牌插入两侧',
-  battleDescribe: (sctx) => `${resolvedDamageText(sctx, 10)}，弃两侧牌，抽2牌插入两侧`,
+  describe: () => '10伤害，弃两侧牌，抽2补位',
+  battleDescribe: (sctx) => `${resolvedDamageText(sctx, 10)}，弃两侧牌，抽2补位`,
 });
 
 // 精致飞刀（B，0费无冷却）：10伤害，选 1 张手牌焚毁（结算期选牌：段0请求，段1读应答焚毁）。
@@ -569,8 +569,8 @@ const breathCard = (id, name, tier, { exhaust = true, promotesTo = null } = {}) 
     addEffect(sctx, 'breath', 1);
     return true;
   },
-  describe: () => '本回合每弃1牌：抽1牌',
-  battleDescribe: () => '本回合每弃1牌：抽1牌',
+  describe: () => '本回合每弃1牌：抽1',
+  battleDescribe: () => '本回合每弃1牌：抽1',
 });
 breathCard('breathB', '呼吸', 'B', { promotesTo: 'breathA' });
 breathCard('breathA', '呼吸', 'A', { exhaust: false });
@@ -898,8 +898,8 @@ const bladeArtCard = (id, name, tier, n, { deep = false, series } = {}) => regis
       },
     }],
   },
-  describe: () => `抽${n}牌，选${n}张手牌丢弃`,
-  battleDescribe: (sctx) => `抽${n}牌，选${n}张手牌丢弃`,
+  describe: () => `抽${n}，选${n}张手牌丢弃`,
+  battleDescribe: (sctx) => `抽${n}，选${n}张手牌丢弃`,
 });
 bladeArtCard('bladeArtB', '刀法', 'B', 1);
 bladeArtCard('bladeHeartA', '刃心', 'A', 2, { deep: true });

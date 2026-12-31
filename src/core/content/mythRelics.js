@@ -29,7 +29,7 @@ shrineRelic({
 
 shrineRelic({
   id: 'hiddenSheath', name: '藏锋鞘',
-  description: '回合结束时若还有行动力，下回合额外获得1行动力并抽1张牌。',
+  description: '回合结束时若还有行动力，下回合额外获得1行动力并抽1。',
   flavor: '归鞘时留一寸，出鞘时快一步。',
   subscriptions: () => [{
     when: PlayerTurnEndInstruction, phase: 'post',
@@ -84,7 +84,7 @@ shrineRelic({
 
 shrineRelic({
   id: 'azureQuill', name: '回蓝羽',
-  description: '每回合首次使敌人/named{破防}时，回复1魏启并抽1张牌。',
+  description: '每回合首次使敌人/named{破防}时，回复1魏启并抽1。',
   flavor: '蘸一点碎甲的粉末，就能续写咒文。',
   subscriptions: firstBreak('relic:azureQuill', () => [
     new GainManaInstruction({ amount: 1 }), new DrawCardsInstruction({ count: 1 }),

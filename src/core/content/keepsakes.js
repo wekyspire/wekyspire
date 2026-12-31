@@ -11,7 +11,7 @@ function keepsake(def) {
 
 keepsake({
   id: 'rainStamp', name: '回邮信封',
-  description: '每场战斗的第二回合多抽2张牌，额外获得1行动力。',
+  description: '每场战斗的第二回合多抽2，额外获得1行动力。',
   flavor: '别舔封口。伸到屋檐外就好。',
   subscriptions: () => [{
     when: PlayerTurnStartInstruction, phase: 'post',

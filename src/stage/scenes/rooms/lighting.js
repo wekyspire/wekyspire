@@ -185,6 +185,18 @@ export const LIGHTING_PRESETS = {
   },
 };
 
+// 宫内值房保留火盆、展柜与聚焦光的原有通道。只把空处的环境光换成廊下阴天。
+const underEaves = {
+  hemi: [0x536177, 0x272933, 0.89],
+  moon: 0.51, fill: 0.19, bounce: [[105, 79], [116, 82]],
+  battleGlow: [0x98a6b4, 2450, 151],
+  centerFill: [0x9dabbf, 3420, 147],
+};
+LIGHTING_PRESETS.palaceCamp = { ...LIGHTING_PRESETS.winterCamp, ...underEaves };
+LIGHTING_PRESETS.palaceShop = { ...LIGHTING_PRESETS.shop, ...underEaves,
+  lamp: { ...LIGHTING_PRESETS.shop.lamp, base: 2450, dist: 96 },
+};
+
 /**
  * 按预设组装灯光。fireAnchors=[{x,y,z}]（composeRoom 从 lightSource 道具收集的火位）；
  * lampAnchors=[{x,y,z,gain}]（`lamp` 标签的自发光体：机器/彩灯串，只出光池不出火）。

@@ -265,7 +265,7 @@ export class BattleStage {
     // 单位常驻 aura（fx/aura.js）：uniqueID → AuraHost。由显示状态 diff 驱动
     // （_syncUnits 里对账），观战端经同一份 state sync 自动一致
     this._unitAuras = new Map();
-    this._battleSigns = createBattleSigns(this.scene, this._units);
+    this._battleSigns = createBattleSigns(this.scene, this._units, this._sounds?.play);
     this._castStroke = castStroke(this.uiScene, this._sm);
     // 命名寻址注册表（fx/cast.js）：剧本/相机经名字拿句柄。战斗内登记
     // unit:<uniqueID> 与 role:player。
@@ -293,6 +293,8 @@ export class BattleStage {
     for (const n of this._scene3D.notifiables) {
       this._cast.register(`prop:${n.name}`, n);
     }
+    const works = this._scene3D.interior?.works;
+    if (works) this._cast.register('palace:works', works);
     // 场景交互世界接线：燃烧世界接世界粒子池（sceneFire 类型 + 提案清零尾钩子）
     this._scene3D.combust.bindPool(this.particles2World);
     // 场景布光登记（Boss 剧本光照覆写寻址用）：light:hemi / light:dir<i> / light:point<i>
@@ -348,7 +350,6 @@ export class BattleStage {
       for (const btn of Object.values(this._buttons)) btn.updateFx(dt);
       this._pickerKit.update(dt);  // 特写 + 全屏选卡/选遗物的候选卡 fx（选中高亮收敛靠它）
       this._chantSceneFx.update(dt); // 咏唱场景演出包络（暖调/余烬/火流环绕逐帧派生）
-      this._battleSigns.update(dt);
       this._panel?.update(dt);       // 模态面板卡阵的 fx（奖励三选一 hover 高亮收敛）
       const fwd = this._sm.camera.getWorldDirection(this._viewDirection).negate();
       let incoming = 0;
@@ -363,6 +364,7 @@ export class BattleStage {
           unit.applyLightTint(this._scene3D.sampleStandeeTint(at, this._tintScratch));
         }
       }
+      this._battleSigns.update(dt); // 新一帧骨骼落位后再取杖尖和针尖
       this._castStroke.update(dt);
       this._followBubbles();      // 泡泡跟随锚点（单位浮动/受击位移时也跟得上）
       this._bubbles.update(dt);   // 角色自语/对话泡泡（自带冒出→停留→放缩消失时序）
@@ -1212,14 +1214,8 @@ export class BattleStage {
     this._pickerKit.closeDeckViewer(); // 与卡组画廊互斥（对开 = 两层全屏模态叠罗汉）
     const proj = this._snapshot;
     if (!proj) return;
-    const list = proj.zones[zone] ?? [];
-    // 顺序语义：牌库顶 = 数组首（展示最左）、牌库底（最新回库）= 最右
-    const subtitle = list.length === 0 ? '空空如也' : '最左为牌库顶';
-    this._viewer.open(list, {
-      zone,
-      title: `牌库 · ${list.length} 张`,
-      subtitle,
-    });
+    // 按牌库原顺序展示，首张在左。张数已在牌堆图标上。
+    this._viewer.open(proj.zones[zone] ?? [], { zone, title: '牌库' });
     this.uiScene.add(this._viewer);
   }
 

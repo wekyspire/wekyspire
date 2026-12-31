@@ -130,7 +130,7 @@ export class RoomStage {
       room: this._room, scene: this.scene, manager: stageManager, view: this.renderView, sounds,
     });
     this._roomUnits = createRoomUnits({
-      room: this._room, seed, sounds,
+      room: this._room, seed, sounds, notify: this.notify,
       scene: this.scene,
       unitArt: this._unitArt,
       remi: !!units?.remi,
@@ -284,6 +284,11 @@ export class RoomStage {
     // （症状是"点继续后营地 UI 突变了一下"——那一帧正是营地面板拿 prep 快照重绘的结果，
     // 随后才被幕间黑幕盖住）。
     this._removeStagePanel();
+    // 只在成功扣款的一拍让机关应答。初次同步、免费拉杆和买不起都不响。
+    if (snap.room === 'shop' && this._focused && snap.money < this._snap?.money) {
+      const at = this._room.interactives.get(this._focused);
+      if (at) this.notify('paid', { at });
+    }
     this._snap = snap;
     const fire = this._room?.campfire;
     if (snap.camp?.used && fire && !fire.spent) {
@@ -888,7 +893,7 @@ export class RoomStage {
     this._stepCamTween(dt);
     this._deckChip.update(dt);   // 卡组 chip 的 hover scale 包络
     const camPos = this._sm?.camera?.position ?? null;
-    this._room?.update(dt, null, camPos);
+    this._room?.update(dt, null, camPos, this._sounds?.play);
     for (const rig of this._rigs.values()) rig.update(dt);
     // 名牌只在全景接受指针，安慰奖选择时也要收起。
     for (const m of this._markers) {

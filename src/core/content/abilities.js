@@ -144,7 +144,7 @@ registerAbility({
 // 级联合法；订阅挂抽牌 POST，抽上来的余烬再触发由后续指令自然承接，无重入）。
 registerAbility({
   id: 'emberOut', requires: 'scorchVein', name: '烬灭', grade: 'master',
-  description: '抽到余烬时，抽 1。',
+  description: '抽到余烬时，抽1。',
   subscriptions: () => [{
     when: DrawCardsInstruction, phase: 'post',
     filter: (instr) => (instr.result?.drawn ?? []).some(c => c.defId === 'emberMoteC'),

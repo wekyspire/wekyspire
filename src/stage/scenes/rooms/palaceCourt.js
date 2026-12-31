@@ -64,6 +64,20 @@ function feast(k, moving, plan, rng) {
   return { cup: joint(moving, 'cup', rng, 0, 6.24, 1.19, t => chalice(t, 0, 0, 0, 3.13)) };
 }
 
+// 仪仗扇的齿轮还在行礼。扇根固定在两边空座后方，扇面折成深浅两道红。
+function fan(k) {
+  k.block(0, 8.19, 0, 0.39, 16.44, 0.35, P.straw, 'metal');
+  for (let i = -3; i <= 3; i++) {
+    const t = i * 0.111, r = 13.8 - 0.41 * Math.abs(i);
+    const point = (len, z) => [Math.sin(t) * len, Math.cos(t) * len, z];
+    k.beam(point(8.1, 0), point(r, 0), 1.41, i % 2 ? P.wine : P.bannerRed, 'cloth', 0.24);
+    k.beam(point(r - 0.7, 0.15), point(r - 0.33, 0.15), 1.41, P.straw, 'metal', 0.11);
+    k.beam(point(7.2, 0.18), point(r - 0.51, 0.18), 0.095, P.copper, 'metal');
+  }
+  k.diamond(0, 8.21, 0.31, 1.63, P.gold);
+  k.diamond(0, 15.85, 0, 1.28, P.gold);
+}
+
 function sword(k) {
   k.block(0, 3.3, 0, 0.89, 7, 0.94, P.copper, 'metal');
   k.diamond(0, 0, 0, 2.04, P.gold);
@@ -79,7 +93,11 @@ export function buildCourt(k, moving, plan, rng) {
     seat(k, 0, 0, -1.8, 1.83, true);
     for (const d of [-1, 1]) seat(k, d * 9.07, 0, 1.76, 1.08);
     k.letters(-0.2, 5.25, -1.1, 2, 4.8);
-    return {};
+    const fans = [-1, 1].map(d => {
+      k.face(d * 9.4, 6.28, -1.03, 1.84, 1.69, P.copper);
+      return joint(moving, d < 0 ? 'fanL' : 'fanR', rng, d * 9.4, 6.28, -0.42, fan);
+    });
+    return { fans };
   }
   // 剑枢钉在高台两侧。交剑、分列、折去一翼都从同一枢点转动。
   k.face(0, 14.42, -2, 8.51, 2.42, P.iron);

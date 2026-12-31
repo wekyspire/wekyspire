@@ -11,6 +11,8 @@ import { createRng } from '../kit/scatter.js';
 import { FLOOR_Y, FLOOR_X0 } from './walls.js';
 import { gateLight } from './gateLight.js';
 import { createPalaceMotion } from './palaceMotion.js';
+import { palaceWeather } from './palaceWeather.js';
+import { lodgeMotion } from './palaceLodge.js';
 
 const TAU = Math.PI * 2;
 const PALETTE = [
@@ -196,14 +198,15 @@ function rainPools(group, tick, rng, leaks) {
   }
 }
 
-export function createChapterInterior({ recipe, lighting, seed, marks, frost, gate, parts }) {
+export function createChapterInterior({ recipe, lighting, seed, marks, surface, campfire, gate, parts }) {
   const floor = recipe.towerFloor;
   const chapter = chapterOf(floor);
   const boss = recipe.fortress ? recipe.fortress.kind === 'keep' : kindStaticOf(floor) === 'boss';
   const rng = createRng(seed + ':indoor:' + floor);
-  const palace = recipe.palace;
+  const { palace, lodge } = recipe;
+  const runner = lodge && lodgeMotion(lodge, parts);
   const works = palace && createPalaceMotion(palace, parts);
-  const palette = palace ? { fog: 0x333a44, sky: 0x687480, pool: 0xb3bec9 } : PALETTE[chapter];
+  const palette = palace || lodge ? { fog: 0x333a44, sky: 0x687480, pool: 0xb3bec9 } : PALETTE[chapter];
   const group = new THREE.Group();
   group.name = 'chapterInterior';
   group.position.y = FLOOR_Y;
@@ -215,7 +218,7 @@ export function createChapterInterior({ recipe, lighting, seed, marks, frost, ga
   centerFill.color.lerp(new THREE.Color(palette.pool), 0.55);
   if (recipe.fog) recipe.fog = { ...recipe.fog, color: palette.fog, near: Math.min(recipe.fog.near, 154) };
   const cool = chapter === 3 || (chapter === 2 && floor % 2);
-  const shelter = recipe.shelter;
+  const shelter = recipe.shelter ?? lodge;
   const shell = recipe.layout?.shell;
   const lamp = shelter ? 0xf9c68c : shell ? 0xffdab0 : cool ? 0x76d6ff : 0xffaa55;
   const hook = shelter?.lamp ?? shell?.lamp ?? { x: -66, y: 32 + rng() * 5, z: -34, height: 16 };
@@ -223,18 +226,22 @@ export function createChapterInterior({ recipe, lighting, seed, marks, frost, ga
   bounceA.position.set(hook.x, FLOOR_Y + hook.y - 0.75 * hook.height, hook.z + 2);
   hanging(group, tick, rng, cool ? '冷灯' : '暖灯', hook.x, hook.y, hook.z, hook.height, shell ? 0.047 : 0.086,
     { color: lamp, pool: bounceA, ...(shell || shelter ? { gain: 0.44, halo: 0.22, power: shelter ? 2.45 : 7.6, floor: 0.52, offset: shelter ? 0 : 7.4 } : {}) }, !!(shell || shelter));
+  const weather = (palace || lodge) && palaceWeather(group, recipe, surface);
   let flash = 0, next = 3 + rng() * 5;
   const hall = recipe.fortress;
   const backlight = gate && hall && gateLight(group, shell, hall.guardian);
-  frost?.mount(group, backlight);
+  surface?.mount(group, backlight);
   const haze = hall && uniform(0.09 * hall.wind);
   if (palace) {
     const { deck } = recipe.layout;
     // 反弹光随台面法线转动。照在秤杆和文书上，触发机关时才稍微抬亮。
     bounceB.position.set(deck.x + 14 * Math.sin(deck.ry), FLOOR_Y + 21, deck.z + 14 * Math.cos(deck.ry));
     bounceB.color.setHex(palace.wing === 1 || parts.scale ? 0xb0c4d4 : 0xe3c59f);
+    if (parts.bell || parts.cup) {
+      const early = bounceB.color.clone(), late = new THREE.Color(parts.bell ? 0x6087bb : 0xb7423f);
+      tick.push(() => bounceB.color.lerpColors(early, late, works.late));
+    }
     hanging(group, tick, rng, '风铃', -75.6, 26.9, 4, 9.3, 0.11 * palace.wind, null, true);
-    rainPools(group, tick, rng, recipe.layout.leaks);
     fogBank(group, clock, -62, 23, 0.117, vec3(0.16, 0.19, 0.24));
   } else if (shell) {
     // 门内只留一灯。将原有的反弹光移到横梁下方，灯灭时仍能看清空位与台阶。
@@ -259,6 +266,12 @@ export function createChapterInterior({ recipe, lighting, seed, marks, frost, ga
     }
     if (recipe.fog) recipe.fog = { ...recipe.fog, near: 141, far: 448, color: 0x323841 };
     fogBank(group, clock, -51, 17, haze, rot ? vec3(0.19, 0.26, 0.14) : vec3(0.17, 0.20, 0.23));
+  } else if (lodge) {
+    bounceB.position.set(lodge.court ? 15 : 6, FLOOR_Y + 14, -54);
+    bounceB.color.setHex(0x9aafc4);
+    tick.push(() => { bounceB.intensity *= 4.65; });
+    hanging(group, tick, rng, '风铃', -27, lodge.h - 0.2, -56.2, 7, 0.12, null, true);
+    fogBank(group, clock, -55, 12, 0.106, vec3(0.16, 0.21, 0.27));
   } else if (shelter) {
     bounceB.color.setHex(0x89a3c5);
     bounceB.position.set(29, FLOOR_Y + 4, -73);
@@ -307,40 +320,52 @@ export function createChapterInterior({ recipe, lighting, seed, marks, frost, ga
     if (since < 0.32 && force >= strength) return;
     since = 0;
     force = strength;
-    if (chapter === 1) {
-      flash = Math.max(flash, (palace ? 0.47 : 0.86) * force);
+    if (chapter === 1 && !weather) {
+      flash = Math.max(flash, 0.86 * force);
       next = Math.max(next, 5);
     }
   }
   const interactions = {
-    ...(frost ? {
-      footfall: { respond: (_, { at, force = 1 }) => frost.sweep(at, force * 11) },
-      heat: { respond: (_, { at, temp = 1 }) => frost.sweep(at, 9 + temp * 6, true) },
+    ...(surface ? {
+      footfall: { respond: (_, { at, force = 1 }) => {
+        surface.sweep(at, force * 11);
+        weather?.step(at, force);
+      } },
+      heat: { respond: (_, { at, temp = 1 }) => surface.sweep(at, 9 + temp * 6, true) },
     } : {}),
     ...(palace ? {
-      palaceAct: { respond: (_, { force } = {}) => works.impulse(force) },
+      palaceAct: { respond: (_, { force, rite } = {}) => works.impulse(force, rite) },
     } : {}),
-    ...(hall || palace ? { impact: { respond: (_, { at, severity = 4, guardBreak } = {}) => {
+    ...(lodge?.shop ? {
+      paid: { respond: (_, { at }) => {
+        runner.stamp(at);
+        surface.sweep(at, 14);
+      } },
+    } : {}),
+    ...(hall || palace || lodge ? { impact: { respond: (_, { at, severity = 4, guardBreak } = {}) => {
       jolt(0.35);
-      if (!guardBreak) frost?.sweep(at, 11 + severity * 1.45);
+      if (lodge && !lodge.shop) weather.shake();
+      if (!guardBreak) surface?.sweep(at, 11 + severity * 1.45);
+      if (!guardBreak && severity >= 6) weather?.step(at, 0.72);
       if (!guardBreak) marks?.strike(at, Math.min(1.45, 0.65 + severity * 0.09));
     } } } : {}),
     guardBreak: { respond: (_, { at } = {}) => {
       jolt(1);
-      frost?.sweep(at, 24);
+      surface?.sweep(at, 24);
+      weather?.step(at, 1.13);
       marks?.strike(at, 1.44);
     } },
     bossReveal: { respond: (_, { at } = {}) => {
       jolt(0.77);
       works?.reveal();
       lowerGate(3.8);
-      frost?.sweep(at, 29, hall?.guardian === 'pyro');
+      surface?.sweep(at, 29, hall?.guardian === 'pyro');
       if (boss) marks?.strike(recipe.layout?.trails?.[0] ?? at, 1.82);
     } },
     phaseChange: { respond: (_, { id } = {}) => {
       jolt(1);
       lowerGate(8.4);
-      if (hall) frost?.sweep(recipe.layout.trails[0], 33, id === 'pyro');
+      if (hall) surface?.sweep(recipe.layout.trails[0], 33, id === 'pyro');
       works?.impulse();
       if (hall && id === 'corruptSource') sporeMist = 0.17;
     } },
@@ -348,7 +373,6 @@ export function createChapterInterior({ recipe, lighting, seed, marks, frost, ga
   };
   function update(dt, particles, sound) {
     clock.value += dt;
-    frost?.update(dt);
     since += dt;
     if (gate && gateTime < 0.24 && gateTime + dt >= 0.24) {
       // 齿栅落到底才震下横木的积雪。两束从两根固定门柱的内侧滑落。
@@ -372,11 +396,16 @@ export function createChapterInterior({ recipe, lighting, seed, marks, frost, ga
     if (backlight) backlight.update(gateTime, FLOOR_Y - gate.position.y);
     const shock = since < 1.25 ? force * THREE.MathUtils.smoothstep(since, 0, 0.14)
       * (1 - THREE.MathUtils.smoothstep(since, 0.14, 1.25)) ** 2 : 0;
-    const sway = since < 4 ? force * Math.sin(since * 6.7) * Math.exp(-since * 1.43) : 0;
-    if (chapter === 1) {
+    let sway = since < 4 ? force * Math.sin(since * 6.7) * Math.exp(-since * 1.43) : 0;
+    if (weather) {
+      weather.update(dt, sound);
+      sway += weather.wind;
+      flash = weather.flash;
+      runner?.update(dt, sway, sound);
+    } else if (chapter === 1) {
       next -= dt;
       if (next < 0) {
-        flash = palace ? 0.46 : 1;
+        flash = 1;
         next = 8 + rng() * 14;
       }
       flash *= Math.exp(-dt * 7);
@@ -394,11 +423,14 @@ export function createChapterInterior({ recipe, lighting, seed, marks, frost, ga
         speed: 1.7, vbx: 4, vby: snow ? -5.6 : -19.7, gravity: 0, ttl: snow ? 5 : 1.4,
       });
     }
+    let gleam = campfire?.heat ?? 1;
     if (works) {
-      const spark = works.update(dt, clock.value, shock, sway, flash);
+      const spark = works.update(dt, clock.value, shock, sway, flash, sound);
+      gleam = 1 + spark * 2.4;
       bounceB.intensity *= (parts.scale ? 12 : 8.6) * (1 + 0.61 * spark);
       if (emitter) emitter.rate = (19 + 7 * Math.sin(clock.value * 0.57)) * palace.wind;
     }
+    surface?.update(dt, flash, gleam);
     if (hall) {
       // 沿左侧原有的光路扬尘。复用同一个发射器，连击也只更改瞬时流量。
       const breeze = hall.wind * (1 + 0.14 * Math.sin(clock.value * 0.91));
@@ -410,7 +442,7 @@ export function createChapterInterior({ recipe, lighting, seed, marks, frost, ga
     }
   }
   return {
-    group, update, interactions, works,
+    group, update, interactions, works, weather,
     dispose() { emitter?.stop?.(); emitter = null; },
   };
 }

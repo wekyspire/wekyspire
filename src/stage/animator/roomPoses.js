@@ -8,6 +8,9 @@ const down = { crouch: 0.12, stretch: -0.045, nod: -0.11, flare: 0.26 };
 export const ROOM_POSES = {
   idle: poseClip('归位', [[0], [300]]),
   listen: poseClip('偏头', [[0], [260, { twist: 0.14, nod: -0.12, bend: 0.035 }], [710, { twist: 0.09, nod: -0.046 }], [1240]]),
+  rain: poseClip('檐下听雷', [[0], [165, { crouch: 0.043, arm: 0.037, twist: -0.09 }],
+    [493, { bend: -0.071, nod: -0.147, twist: 0.198, arm: 0.026, elbow: 0.66 }],
+    [1130, { bend: -0.044, nod: -0.122, twist: 0.142 }], [1710]]),
   warm: poseClip('伸手向火', [[0], [255, { bend: 0.048, twist: -0.08, arm: 0.03, elbow: 0.73 }],
     [560, { ...warm, nod: 0.15, arm: 0.06, elbow: 2.21 }], [920, warm]]),
   rest: poseClip('烤暖护腕', [[0, warm],
@@ -22,6 +25,9 @@ export const ROOM_POSES = {
     [418, { step: 0.018, bend: 0.092, twist: -0.14, crouch: 0.064, arm: 0.032, elbow: 1.03 }, 'out'],
     [710]], { impact: 242 }),
   // 瑞米用正面画，原画向左。尾巴的摆动与抬头错半拍。
+  ears: poseClip('惊醒', [[0], [125, { crouch: 0.12, bend: -0.09, flare: 0.32 }, 'out'],
+    [278, { nod: 0.32, stretch: 0.062, flare: -0.65, twist: 0.13 }],
+    [550, { nod: 0.14, twist: -0.26, flare: 0.12 }], [1020, { nod: 0.19, twist: -0.31, flare: -0.2 }], [1570]]),
   sit: poseClip('伏下', [[0], [445, down], [740, { ...down, nod: 0.058, flare: -0.16 }]]),
   curious: poseClip('歪耳细听', [[0], [195, { nod: 0.24, bend: -0.055, twist: 0.16, flare: 0.28 }],
     [450, { nod: 0.19, bend: -0.077, twist: 0.13, flare: -0.41 }], [1190]]),

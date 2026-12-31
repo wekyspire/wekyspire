@@ -21,15 +21,19 @@ function serviceLines(line, wing, end) {
   }
 }
 
-function aisle(p, plan, layout) {
+export function palaceAisle(plan, layout) {
   const cx = -6, cz = -19;
   const slope = (layout.shell.door.x - cx) / (cz + 80);
   const cos = 1 / Math.hypot(1, slope), sin = slope * cos;
+  return { cx, cz, cos, sin, width: plan.apron ? 15 : 13.3, end: plan.apron ? 39 : 33 };
+}
+
+function aisle(p, plan, layout) {
+  const { cx, cz, cos, sin, width, end } = palaceAisle(plan, layout);
   const line = (x, z, u, v, ...args) =>
     p.line(cx + x * cos - z * sin, cz + z * cos + x * sin, cx + u * cos - v * sin, cz + v * cos + u * sin, ...args);
-  const c = shade(P.straw, -0.28), end = plan.apron ? 39 : 33;
+  const c = shade(P.straw, -0.28);
   if (plan.wing === 2) {
-    const width = plan.apron ? 15 : 13.3;
     const tone = plan.structure === 'verdict' || plan.structure === 'oath' ? P.bannerBlue : P.wine;
     line(0, -66, 0, end, width * 2, shade(tone, -0.67), 0.49);
     line(0, -63, 0, end - 2.3, width * 1.57, P.night, 0.24);

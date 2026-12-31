@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import '../src/core/content/index.js';
 import { createRun } from '../src/core/run/runFlow.js';
+import { FIRST_CHAPTER_FLOORS } from '../src/core/run/towerLayout.js';
 import { enterRoom, setFloor } from '../src/core/debug/ops.js';
 import { snapshotRun } from '../src/shell/saves.js';
 import { SPOTS } from '../src/shell/foley.js';
@@ -303,6 +304,16 @@ async function checkHand() {
   await h.waitBattle();
   await h.waitCutsceneEnd();
   await idleHand();
+  // 牌堆有计数，画廊只留标题。点空白处照常关闭。
+  await h.clickAt(await h.screenOfUi('rs._piles.deck.getWorldPosition(new V())'));
+  await h.waitFor(() => window.battleStage()._viewer.opened);
+  assert.deepEqual(await h.eval(() => {
+    const st = window.battleStage(), deck = st._viewer;
+    return [deck._title.name, deck.children.length - deck.count, deck.count === st._snapshot.zones.deck.length];
+  }), ['牌库', 2, true]); // 除卡牌外只有背板和标题
+  await p.mouse.click(47, 133);
+  await h.waitFor(() => !window.battleStage()._viewer.opened);
+  assert.equal(await h.eval(() => window.battleStage()._viewer.children.length), 0);
   await h.dbgCall('gainApInBattle', 10);
   await h.dbgCall('addCardToHand', 'slashC');
   await h.dbgCall('addCardToHand', 'whetstoneA');
@@ -779,6 +790,73 @@ async function checkBankRisk() {
   console.log('通过 · 透支、三个转轮的词条、选择前锁定、结算后回银行');
 }
 
+// 交易只响应已经上屏的余额变更。提款、刷新同一面板和免费摇奖都不能再敲一次铃。
+async function checkPalaceRooms() {
+  await open('counter', 23, 'shop', 1);
+  await settleRoom(null);
+  await h.eval(() => {
+    const st = window.roomStage();
+    const receipt = st._room.interior.interactions.paid;
+    const play = receipt.respond;
+    window.bells = [];
+    receipt.respond = (prop, data) => {
+      window.bells.push(st._focused);
+      play(prop, data);
+    };
+  });
+  await clickMarker('bank');
+  assert(await h.clickPanelBtn('bank:deposit:all'));
+  await settleRoom('bank');
+  await h.eval(() => { const s = window.roomStage(); s.setPanel(s._snap); });
+  assert(await h.clickPanelBtn('bank:withdraw'));
+  await settleRoom('bank');
+  assert.deepEqual(await h.eval(() => window.bells), ['bank']);
+  await p.keyboard.press('Escape');
+  await settleRoom(null);
+  await clickMarker('slot');
+  const receipts = ['bank'];
+  for (let i = 0; i < 2; i++) {
+    const paid = await h.eval(() => !window.roomStage()._snap.slot.freeRolls);
+    if (paid) receipts.push('slot');
+    assert(await h.clickPanelBtn('slot:spin'));
+    await settleRoom('slot');
+    assert.deepEqual(await h.eval(() => window.bells), receipts);
+  }
+  assert.deepEqual(receipts, ['bank', 'slot']);
+  const visit = story => open(story ? 'lodge' : 'solo-lodge', 34, 'campTraining', 2712, null, run => {
+    run.route = 'body';
+    Object.assign(run.player, { trainingCount: 1, ascensionCount: 1, bodyLevel: 1 });
+    run.storyMode = story;
+  });
+  await visit(true);
+  // 正式版故事只开放到第一章。核对上限后用肉鸽档进值房，开发服额外验瑞米。
+  const solo = await h.eval(() => window.testRun.run.totalFloors) === FIRST_CHAPTER_FLOORS;
+  if (solo) {
+    assert.equal(await h.eval(() => window.testRun.run.floor), FIRST_CHAPTER_FLOORS);
+    await visit(false);
+  }
+  await settleRoom(null, false);
+  assert.deepEqual(await h.eval(() => [window.testRun.run.floor,
+    !!window.roomStage().scene.getObjectByName('room-unit:remi')]), [34, !solo]);
+  await h.eval(() => {
+    const st = window.roomStage();
+    window.echoes = [];
+    const hit = st._room.interior.interactions.impact, play = hit.respond;
+    hit.respond = (p, data) => { window.echoes.push('impact'); play(p, data); };
+    for (const name of window.testRun.run.storyMode ? ['knight', 'remi'] : ['knight']) {
+      const actor = st.scene.getObjectByName('room-unit:' + name);
+      const act = actor.setPose.bind(actor);
+      actor.setPose = (pose, opts) => { window.echoes.push(pose); return act(pose, opts); };
+    }
+  });
+  await h.waitFor(() => window.echoes.includes('rain') && (!window.testRun.run.storyMode || window.echoes.includes('ears')));
+  await clickMarker('training');
+  assert(await h.clickPanelBtn('train:begin'));
+  await settleRoom('training');
+  assert.equal(await h.eval(() => window.echoes.filter(e => e === 'impact').length), 1);
+  console.log('通过 · 南孚宫的交易、听雷与打桩');
+}
+
 async function checkSlot() {
   await open('gift', 5, 'shop', 1);
   await settleRoom(null);
@@ -821,7 +899,7 @@ async function checkSlot() {
 
 try {
   const only = new Set(process.argv.slice(2));
-  for (const check of [checkBurn, checkGrip, checkCompanion, checkWolf, checkHand, checkLoadout, checkEvent, checkCamp, checkRejoin, checkTrainingUpgrade, checkShop, checkDetours, checkBankRisk, checkSlot]) {
+  for (const check of [checkBurn, checkGrip, checkCompanion, checkWolf, checkHand, checkLoadout, checkEvent, checkCamp, checkRejoin, checkTrainingUpgrade, checkShop, checkDetours, checkBankRisk, checkSlot, checkPalaceRooms]) {
     if (!only.size || only.has(check.name)) await check();
   }
 } finally {

@@ -30,14 +30,19 @@ export function createStandeeSkin(w, h, kind, id) {
   const sentry = kind === 'guard', robe = kind === 'robe', moth = kind === 'moth';
   const warden = id === 'candleWarden', commander = id === 'knightCommander';
   const marksman = /^(recruitGunner|sniper)/.test(id);
+  const rogue = kind === 'rogue';
   const cloak = id === 'pyro', roots = id === 'corruptSource', plates = id === 'pangolinKing';
   const boss = wolf || machine || cloak || roots || plates || warden || commander;
   const knight = kind === 'knight';
   // 瑞米正面图朝左，背面图朝右。区分头颈与尾巴，翻面后仍绕各自的根部转。
   const fox = kind === 'companion';
+  const armed = sentry || robe || rogue;
+  const cloth = cloak || roots || robe || rogue;
+  // 窄立绘的步幅随腿间距缩小，收脚时不让两条腿交叉翻面。
+  const gait = knight || fox || hound ? 1 : sentry || rogue ? Math.min(0.61, w / h) : 0;
   const nose = id === 'remi_front' ? -1 : 1;
   const flexible = kind === 'root' || kind === 'gel';
-  const articulated = hound || fox || knight || rake || sentry || robe || moth;
+  const articulated = gait > 0 || rake || robe || moth;
   const cols = boss ? 30 : knight ? 24 : articulated ? 20 : 10;
   const rows = boss || articulated ? 24 : 14;
   const geometry = new PlaneGeometry(w, h, cols, rows);
@@ -58,7 +63,8 @@ export function createStandeeSkin(w, h, kind, id) {
     weights.push({
       tail: hound ? smooth(0.74, 0.99, u) * smooth(0, 0.19, v) * (1 - smooth(0.46, 0.69, v))
         : fox ? (1 - smooth(0.17, 0.53, along)) * smooth(0.31, 0.61, v) : 0,
-      foot: knight || fox || hound ? (smooth(0.29, 0.71, u) * 2 - 1) * (1 - smooth(0.04, 0.33, v)) : 0,
+      foot: gait ? (smooth(commander ? 0.6 : 0.29, commander ? 0.88 : 0.71, u) * 2 - 1)
+        * (1 - smooth(0.04, 0.33, v)) * gait : 0,
       x: rest[j * 3] / h, y: v,
       // 守钟人与钟壳在同一张手绘上。空隙内衰减权重，不让钟座随手腕旋转。
       // 守钟人与右侧座钟共用一张画。只在中间的透明带过渡，限制朝钟摆一侧的位移。
@@ -75,12 +81,12 @@ export function createStandeeSkin(w, h, kind, id) {
         * (1 - smooth(0.67, 0.78, v))
         : hound ? smooth(0.19, 0.27, u) * (1 - smooth(0.32, 0.43, u))
           * smooth(0.28, 0.365, v) * (1 - smooth(0.408, 0.455, v)) : 0,
-      hem: cloak || roots || robe ? (u - 0.5) * smooth(0.01, 0.13, v) * (1 - smooth(0.15, 0.55, v)) : 0,
+      hem: cloth ? (u - 0.5) * smooth(0.01, 0.13, v) * (1 - smooth(0.15, 0.55, v)) : 0,
       scale: plates ? smooth(0.41, 0.86, v) * smooth(0.12, 0.4, u) * (1 - smooth(0.66, 0.99, u)) : 0,
       brace: machine ? (u < 0.42 ? -0.45 : 0.45) : 0,
       arm: knight ? smooth(0.58, 0.9, u) * smooth(0.20, 0.38, v) * (1 - smooth(0.53, 0.85, v))
         : commander ? (1 - smooth(0.38, 0.68, u)) * smooth(0.36, 0.57, v) * (1 - smooth(0.68, 0.84, v))
-        : sentry || robe ? (1 - smooth(0.19, 0.54, u)) * smooth(0.15, 0.41, v)
+        : armed ? (1 - smooth(0.19, 0.54, u)) * smooth(0.15, 0.41, v)
           * (1 - smooth(marksman ? 0.57 : 0.66, 0.91, v))
         : rake ? smooth(0.33, 0.57, u) * (1 - smooth(0.69, 0.92, u))
           * smooth(0.09, 0.23, v) * (1 - smooth(0.32, 0.63, v)) : 0,
@@ -105,11 +111,11 @@ export function createStandeeSkin(w, h, kind, id) {
     const twist = clamp(p.twist, -0.56, 0.56);
     const nod = clamp(p.nod + restWeight * (knight ? 0.15 : -0.09), -0.32, 0.32) * reach * (fox ? 0.78 : 1);
     const arm = knight ? clamp(p.arm, -0.064, 0.14) : rake ? clamp(p.arm, -0.08, 0.11)
-      : sentry || robe ? clamp(p.arm, -0.072, 0.104) * Math.min(1, w / h * 1.4) : 0;
+      : armed ? clamp(p.arm, -0.072, 0.104) * Math.min(1, w / h * 1.4) : 0;
     const elbow = knight ? clamp(p.elbow ?? 0, 0, 2.55) : 0;
     const jaw = wolf || hound ? clamp(p.jaw ?? 0, -0.6, 1) : 0;
-    const stride = knight || fox || hound ? clamp(p.stride ?? 0, -1, 1) : 0;
-    const flare = hound || fox || cloak || roots || plates || robe || moth ? clamp(p.flare ?? 0, -1, 1) : 0;
+    const stride = gait ? clamp(p.stride ?? 0, -1, 1) : 0;
+    const flare = hound || fox || cloth || plates || moth ? clamp(p.flare ?? 0, -1, 1) : 0;
     if (!(crouch || bend || twist || nod || arm || jaw || flare || stride || elbow)) return reset();
     if (dirty && last.crouch === crouch && last.bend === bend && last.twist === twist
       && last.nod === nod && last.arm === arm && last.elbow === elbow && last.jaw === jaw && last.flare === flare && last.stride === stride) return;
@@ -124,7 +130,7 @@ export function createStandeeSkin(w, h, kind, id) {
     const tc = Math.cos(tailAngle) - 1, ts = Math.sin(tailAngle);
     const fold = moth ? flare * 0.85 : 0;
     const wingY = Math.cos(fold) - 1, wingZ = Math.sin(fold);
-    const armX = sentry || robe ? -0.64 : rake ? -0.54 : 1;
+    const armX = armed ? -0.64 : rake ? -0.54 : 1;
     for (let j = 0; j < weights.length; j++) {
       const { x, y, knee, spine, head, arm: sleeve, jaw: chin, scale, hem, brace, mobile, wing, tail, foot } = weights[j];
       const tx = x + (hound ? -0.28 : nose * 0.18) * w / h, ty = y - (hound ? 0.31 : 0.45);

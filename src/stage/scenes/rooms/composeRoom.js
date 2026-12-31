@@ -21,6 +21,7 @@ import {
 } from './walls.js';
 import { buildFloor } from './floor.js';
 import { frostFloor } from './frost.js';
+import { palaceWater } from './palaceWater.js';
 import { generateTerrain, buildTerrain } from './terrain.js';
 import { lightCampfire } from '../interactive/campfire.js';
 import { createLighting } from './lighting.js';
@@ -33,6 +34,7 @@ import { buildPalaceStructure } from './palaceStructure.js';
 import { buildPalaceTraces } from './palaceTraces.js';
 import { createChapterInterior } from './chapterInterior.js';
 import { dressShelter, buildShelter, shelterMarks } from './winterShelter.js';
+import { dressLodge, buildLodge, lodgeMarks } from './palaceLodge.js';
 import { getRecipe, mergeRecipeOverride } from './presets.js';
 import { createPropPhysics } from '../../fx/phys/propPhysics.js';
 import { createCombustion } from '../../fx/phys/combustion.js';
@@ -52,7 +54,8 @@ function measure(obj) {
  * @param override 开场阵容、楼层、旅途种子及首领的专属房间配方
  */
 export function composeRoom(recipeId, seed, override = null) {
-  const baseRecipe = dressShelter(mergeRecipeOverride(getRecipe(recipeId), override), seed);
+  const base = mergeRecipeOverride(getRecipe(recipeId), override);
+  const baseRecipe = dressLodge(dressShelter(base, seed), seed);
   const hall = planFortress(baseRecipe, seed);
   const palace = planPalace(baseRecipe, seed);
   const keepout = buildKeepout(hall ?? palace);
@@ -140,7 +143,8 @@ export function composeRoom(recipeId, seed, override = null) {
   const door = layout?.shell.door ?? { x: 30, w: 13, h: 22 };
   const back = buildBackWall(wallRng, { door, slits: recipe.wall.slits, brickChance: recipe.wall.brickChance, skinCfg: recipe.wallSkin, wallTh });
   staticRoot.add(back.group);
-  const structure = palace ? buildPalaceStructure(palace, layout) : hall && buildFortressStructure(hall, layout);
+  const structure = palace ? buildPalaceStructure(palace, layout)
+    : recipe.lodge ? buildLodge(recipe.lodge) : hall && buildFortressStructure(hall, layout);
   if (structure) {
     staticRoot.add(structure.root);
     if (structure.gate) liveRoot.add(structure.gate);
@@ -158,10 +162,11 @@ export function composeRoom(recipeId, seed, override = null) {
     }))] : terra.pitRects,
     area: { x0: FLOOR_X0 + 8, z0: FLOOR_Z0 + 6, x1: RX1 - 10, z1: RZ1 - 14 },
   }), 0, FLOOR_Y, 0));
-  const paving = (layout || recipe.shelter) && createRng((hall ?? palace ?? recipe.shelter).seed + ':paving');
+  const pavingPlan = hall ?? palace ?? recipe.shelter ?? recipe.lodge;
+  const paving = pavingPlan && createRng(pavingPlan.seed + ':paving');
   if (recipe.shelter) staticRoot.add(buildShelter(recipe.shelter));
-  const frost = hall ? frostFloor(hall) : null;
-  staticRoot.add(K.put(buildTerrain(terra.grid, paving, frost?.tile), 0, FLOOR_Y, 0)); // 体素柱地形（台/坑/缝/坡，与道具同批）
+  const surface = hall ? frostFloor(hall) : (palace || recipe.lodge) && palaceWater(recipe);
+  staticRoot.add(K.put(buildTerrain(terra.grid, paving, surface?.tile), 0, FLOOR_Y, 0)); // 体素柱地形（台/坑/缝/坡，与道具同批）
 
   // ---- 摆放工具：占用红线 ----
   const claim = (x, z, fx, fz, margin = 1.2) => {
@@ -557,8 +562,9 @@ export function composeRoom(recipeId, seed, override = null) {
     : hall && buildFortressTraces(hall, layout, terra.heightAt);
   if (marks) group.add(marks.mesh);
   if (recipe.shelter) group.add(shelterMarks(recipe, placements));
+  if (recipe.lodge) group.add(lodgeMarks(recipe, placements));
   const interior = recipe.towerFloor ? createChapterInterior({
-    recipe, lighting, seed, marks, frost, gate: structure?.gate, parts: structure?.parts,
+    recipe, lighting, seed, marks, surface, campfire, gate: structure?.gate, parts: structure?.parts,
   }) : null;
   if (interior) {
     group.add(interior.group);

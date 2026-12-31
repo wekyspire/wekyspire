@@ -322,9 +322,9 @@ export class UnitObject extends THREE.Group {
   get bodyType() { return bodyType(this.side, this._defId); }
 
   /** 立绘局部锚点，u 自左向右，v 自脚到头。 */
-  bodyAnchor(u, v) {
-    if (this._skin) return this._body.localToWorld(this._skin.point(u, v));
-    return this._standee.localToWorld(new THREE.Vector3(0, v * this._standeeHeight, 0));
+  bodyAnchor(u, v, out = new THREE.Vector3()) {
+    if (this._skin) return this._body.localToWorld(this._skin.point(u, v, out));
+    return this._standee.localToWorld(out.set(0, v * this._standeeHeight, 0));
   }
 
   // 挂件的父级是立绘网格。每帧在骨架变形后更新局部位置，换图时仍沿用原来的 UV 锚点。
@@ -776,6 +776,7 @@ export class UnitObject extends THREE.Group {
     this._standee.rotation.set(0, 0, 0);
     this._standee.scale.set(1, 1, 1);
     this._impactT = this._fxLayer.body.uHit.value = 0;
+    this._fxLayer.body.uSurgeStart.value = -10;
   }
 
   /** 短促的受光面扫亮，手绘的暗部和颜色仍然保留。dir 是冲量方向。 */

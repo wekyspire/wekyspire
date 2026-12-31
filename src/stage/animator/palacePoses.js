@@ -42,6 +42,22 @@ export const NAY = poseClip('确认使·否', [
   [1050],
 ], { impact: 624 });
 
+// 回应沿两根杖之间的线传递。玩家只管出牌，不等它们点头。
+export const PASS = poseClip('让答', [
+  [0], [113, { arm: 0.08, twist: 0.14, bend: -0.065, nod: 0.09, flare: 0.46 }],
+  [244, { arm: -0.034, crouch: 0.083, roll: 0.062, nod: -0.112, flare: -0.46 }, 'in'], [540],
+]);
+export const ANSWER = poseClip('接答', [
+  [0], [164, { crouch: 0.043, arm: -0.04, nod: -0.16, twist: -0.11 }],
+  [356, { lift: 0.108, arm: 0.095, roll: -0.13, flare: 0.56, nod: 0.086 }, 'out'],
+  [442, { crouch: 0.064, arm: 0.063, flare: -0.27, bend: 0.076 }, 'in'], [682],
+]);
+export const ALONE = poseClip('杖端落空', [
+  [0], [146, { bend: 0.17, roll: 0.13, arm: 0.086, flare: 0.47, twist: 0.28 }, 'out'],
+  [389, { crouch: 0.104, arm: -0.083, bend: -0.161, nod: -0.193, flare: -0.33 }],
+  [667, { crouch: 0.108, arm: -0.081, bend: -0.146, nod: -0.161, flare: -0.19 }], [1040],
+]);
+
 export const PALACE_ARRIVALS = {
   knightCommander: SALUTE, candleWarden: LIGHT_WICKS, bishopMarchand: CONSECRATE,
   oracleYes: AYE, oracleNo: NAY,
@@ -92,8 +108,95 @@ export const POWDER = poseClip('振翅落粉', [
   [443, { flare: -0.31, nod: 0.046 }], [583],
 ], { cast: 264 });
 
-export function palaceAction(id, kind, melee = false, fx = null) {
+// 出手的施力点与招式共享 cast。退势留给原轨道，既不改结算也不阻塞下一名演员。
+export const DECREE = poseClip('骑士长·点将', [
+  [0], [113, { bend: 0.09, arm: -0.083, twist: -0.17, crouch: 0.035 }],
+  [215, { bend: -0.104, arm: 0.109, twist: 0.16, nod: 0.069 }, 'in'],
+  [282, { bend: -0.092, arm: 0.095, twist: 0.12, nod: 0.065 }],
+  [484, { arm: 0.048, bend: -0.041, nod: -0.12, crouch: 0.048 }], [675],
+], { cast: 215 });
+
+export const OATH = poseClip('侍从·领命', [
+  [0], [98, { twist: -0.13, nod: 0.085, arm: -0.046 }],
+  [211, { bend: -0.163, crouch: 0.128, arm: 0.065, nod: -0.195, twist: 0.12 }, 'in'],
+  [376, { bend: -0.12, crouch: 0.116, arm: 0.06, nod: -0.15 }], [592],
+], { cast: 211 });
+
+export const CHIME = poseClip('卡珊·鸣钟', [
+  [0], [184, { arm: 0.061, bend: -0.081, nod: 0.166, twist: -0.145, flare: 0.64 }],
+  [296, { arm: -0.058, bend: 0.131, nod: -0.114, crouch: 0.098, flare: -0.77 }, 'in'],
+  [368, { arm: -0.054, bend: 0.083, crouch: 0.087, flare: -0.34 }],
+  [593, { arm: 0.054, bend: -0.09, nod: 0.041, twist: 0.107, flare: 0.5 }], [818],
+], { cast: 296 });
+
+export const STILL = poseClip('卡珊·止钟', [
+  [0], [129, { arm: 0.056, twist: -0.108, nod: 0.158, flare: 0.26 }],
+  [224, { crouch: 0.065, arm: 0.044, twist: 0.17, bend: -0.086, nod: -0.123, flare: -0.36 }],
+  [385, { crouch: 0.067, arm: 0.035, twist: 0.128, bend: -0.091, nod: -0.114, flare: -0.22 }], [629],
+], { cast: 224 });
+
+export const POUR = poseClip('马尔尚·倾杯', [
+  [0], [165, { arm: -0.07, crouch: 0.071, bend: 0.096, nod: -0.21, twist: -0.156, flare: -0.42 }],
+  [249, { step: -0.053, bend: -0.174, arm: 0.092, twist: 0.19, nod: 0.117, flare: 0.72 }, 'in'],
+  [399, { bend: -0.141, arm: 0.068, twist: 0.132, nod: 0.06, flare: 0.41 }], [678],
+], { cast: 249 });
+
+export const PRAYER = poseClip('马尔尚·回流', [
+  [0], [186, { crouch: 0.104, bend: -0.07, nod: -0.131, arm: -0.045, flare: -0.33 }],
+  [315, { crouch: 0.084, bend: -0.056, nod: -0.114, arm: 0.021, flare: 0.16 }],
+  [525, { arm: 0.096, bend: 0.097, twist: -0.103, nod: 0.18, flare: 0.82 }, 'out'],
+  [593, { arm: 0.08, bend: 0.07, nod: 0.15, flare: 0.61 }], [806],
+], { cast: 186, receive: 525 });
+
+export const VERDICT = poseClip('双使·落杖', [
+  [0], [118, { crouch: 0.091, arm: -0.057, twist: -0.23, bend: 0.034, flare: -0.34 }],
+  [216, { lift: 0.118, arm: 0.076, twist: 0.17, roll: -0.072, flare: 0.66, nod: 0.16 }, 'out'],
+  [322, { crouch: 0.136, arm: 0.09, bend: -0.13, nod: -0.17, flare: 0.77 }, 'in'],
+  [479, { crouch: 0.03, arm: 0.053, twist: 0.091, flare: -0.31 }], [645],
+], { cast: 156, strike: 322 });
+
+export const WARD = poseClip('双使·相护', [
+  [0], [112, { crouch: 0.051, bend: -0.079, nod: -0.137, flare: -0.4 }],
+  [225, { arm: 0.087, lift: 0.038, bend: 0.106, twist: -0.22, nod: 0.13, flare: 0.57 }, 'out'],
+  [420, { arm: 0.069, bend: 0.079, twist: -0.162, flare: 0.26 }], [662],
+], { cast: 225 });
+
+export const BEADS = poseClip('灯税吏·拨珠', [
+  [0], [75, { twist: -0.14, crouch: 0.051, nod: -0.191, arm: -0.053 }],
+  [143, { twist: 0.2, arm: 0.076, nod: 0.071, flare: 0.47 }, 'in'],
+  [219, { twist: -0.132, arm: -0.045, nod: -0.119, crouch: 0.043 }],
+  [279, { twist: 0.164, arm: 0.068, flare: 0.43, nod: 0.062 }, 'in'], [487],
+], { cast: 143 });
+
+export const GROUND = poseClip('铁卫·卸电', [
+  [0], [105, { twist: 0.162, arm: 0.083, bend: -0.086 }],
+  [163, { crouch: 0.146, bend: -0.157, nod: -0.086, arm: -0.046, twist: -0.089 }, 'in'],
+  [295, { crouch: 0.115, bend: -0.123, arm: -0.037, twist: -0.073 }], [561],
+], { cast: 163 });
+
+export const BUGLE = poseClip('号手·点名', [
+  [0], [108, { arm: -0.036, bend: 0.081, nod: 0.139, flare: -0.51 }],
+  [198, { arm: 0.107, bend: -0.092, nod: 0.113, twist: 0.097, flare: 0.66 }, 'out'],
+  [345, { arm: 0.088, crouch: 0.041, bend: -0.061, flare: -0.34 }],
+  [473, { arm: 0.076, bend: -0.055, nod: 0.075, flare: 0.38 }], [651],
+], { cast: 198 });
+
+// 号声过后，队列逐个顿首。只占回应轨，不接管行动和受击。
+export const PRESENT = poseClip('应点', [
+  [0], [81, { nod: -0.126, bend: -0.061, crouch: 0.059, arm: 0.051 }, 'out'],
+  [168, { bend: 0.048, twist: -0.117, arm: -0.028, flare: 0.26 }], [357],
+]);
+
+export function palaceAction(id, kind, melee = false, fx = null, kinds = []) {
   if (melee) return draw;
+  if (id === 'knightCommander') return kinds.includes('defend') ? brace : DECREE;
+  if (id === 'courtSquire') return OATH;
+  if (id === 'candleWarden') return fx === 'toll' ? CHIME : fx === 'muted' ? STILL : order;
+  if (id === 'bishopMarchand') return kinds.includes('buff') ? PRAYER : POUR;
+  if (id === 'oracleYes' || id === 'oracleNo') return fx === 'twinWard' ? WARD : VERDICT;
+  if (id === 'lateBugler' || id === 'bugler') return BUGLE;
+  if (id === 'lampClerk') return fx === 'receipt' ? order : BEADS;
+  if (fx === 'grounded') return GROUND;
   if (fx === 'forkedBolt') return discharge;
   if (kind === 'engine') return furnace;
   if (kind === 'moth') return POWDER;

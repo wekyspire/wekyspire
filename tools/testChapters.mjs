@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import '../src/core/content/index.js';
 import { BattleDriver } from '../src/core/sdk/driver.js';
+import { projectCardFull } from '../src/bridge/projection.js';
 import { DealDamageInstruction, GainShieldInstruction } from '../src/core/instructions/combat.js';
 import { UnitSpawnInstruction } from '../src/core/instructions/units.js';
 import { AddEffectInstruction } from '../src/core/instructions/effects.js';
@@ -15,7 +16,7 @@ import { restoreRunFromSave } from '../src/core/run/saveRestore.js';
 import { generateEncounter, spawnEnemy } from '../src/core/run/floorEnemyGenerator.js';
 import { isBattleKind } from '../src/core/run/towerLayout.js';
 import { createSkillRuntime } from '../src/core/state/skillRuntime.js';
-import { getSkillDefinition } from '../src/core/skills/registry.js';
+import { allSkills, getSkillDefinition } from '../src/core/skills/registry.js';
 import { getEffectDefinition } from '../src/core/effects/registry.js';
 import { ENEMY_INITIAL_SLOTS, lowestFreeEnemySlot } from '../src/core/state/battleState.js';
 import { activeRelics } from '../src/core/run/prep.js';
@@ -154,6 +155,19 @@ function hit(d, target, amount) {
         assert(!ids.some(id => excluded.has(id)));
         assert.equal(new Set(ids).size, ids.length);
       }
+    }
+  }
+}
+
+// 普通抽牌只写「抽N」，指定牌种、位置等额外条件仍要写明。
+{
+  assert.equal(getSkillDefinition('adrenalineB').describe(), '获得1行动点，抽2');
+  assert.equal(getSkillDefinition('adrenalineA').describe(), '获得1行动点，抽3');
+  const d = battle(['slime']);
+  for (const { id } of allSkills()) {
+    const { text, textAlt } = projectCardFull(d.battle, createSkillRuntime(id));
+    for (const face of [text, textAlt]) {
+      if (face) assert.doesNotMatch(face, /抽(?:\s+\d|\d+\s*(?:张|[牌卡](?![库组堆])))/u, id);
     }
   }
 }

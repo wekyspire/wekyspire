@@ -99,7 +99,7 @@ export function drawCard(battle, defId) {
 export function drawCards(battle, count = 5) {
   const n = Math.max(1, Math.floor(Number(count) || 5));
   submit(battle, [new DrawCardsInstruction({ count: n })]);
-  return `抽 ${n} 张`;
+  return `抽${n}`;
 }
 
 /** 给单位加效果层数（target: 'player' | 'enemy:<uniqueID|索引>'）。 */

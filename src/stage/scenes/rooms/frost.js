@@ -1,6 +1,7 @@
 // 要塞地面。直接取铺地器产出的整砖顶面，保留错缝、缺砖和台阶。
 // 风把雪粉推向上风口的砖沿。四个可覆盖的落点共用一个绘制批次，不为每次命中造材质。
 import * as THREE from 'three';
+import { tileSheet } from './tileSheet.js';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
   uniform, uv, positionLocal, float, vec2, vec3, max, min, abs, length, mix,
@@ -10,26 +11,13 @@ import {
 const fade = (a, b, t) => oneMinus(smoothstep(a, b, t));
 
 export function frostFloor(plan) {
-  const xyz = [], edge = [], indices = [];
-  function tile(x, z, w, d, height) {
-    if (height < -2 || x < -88 || x > 64 || z > 34) return;
-    const i = xyz.length / 3;
-    const l = x - w / 2, r = x + w / 2, a = z - d / 2, b = z + d / 2, y = height + 0.064;
-    xyz.push(l, y, a, l, y, b, r, y, b, r, y, a);
-    edge.push(0, 0, 0, d, w, d, w, 0);
-    indices.push(i, i + 1, i + 2, i, i + 2, i + 3);
-  }
-
+  const { tile, geometry } = tileSheet();
   const gusts = Array.from({ length: 4 }, () => uniform(new THREE.Vector4(0, 0, 10, 1)));
   const time = uniform(0);
   const wind = plan.wind;
   function mount(parent, gate) {
-    if (!indices.length) return;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(xyz, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(edge, 2));
-    geo.setIndex(indices);
-    xyz.length = edge.length = indices.length = 0;
+    const geo = geometry();
+    if (!geo) return;
 
     const p = positionLocal.xz;
     const phase = plan.towerFloor * 1.23;

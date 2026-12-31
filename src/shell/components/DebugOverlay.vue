@@ -397,7 +397,7 @@ watch(tab, (t) => {
             <button @click="dbg.gainShieldInBattle(50)">护盾 +50</button>
             <button @click="dbg.gainManaInBattle(3)">魏启 +3</button>
             <button @click="dbg.gainApInBattle(3)">AP +3</button>
-            <button @click="dbg.drawCards(5)">抽 5 张</button>
+            <button @click="dbg.drawCards(5)">抽5</button>
           </div>
           <div class="row">
             <span class="k">加卡</span>

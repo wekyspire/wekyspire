@@ -12,11 +12,10 @@ import { WORLD_HEIGHT, UI_CAMERA_LOOK_AT_Y } from '../StageManager.js';
 import { releaseGpuResource } from '../gpuResources.js';
 
 const HALF_UI_W = ((WORLD_HEIGHT * 16) / 9) / 2; // UI pass 固定 16:9 取景（与 PlayerStatusObject 同推导）
-const UI_BOTTOM = UI_CAMERA_LOOK_AT_Y - WORLD_HEIGHT / 2;
 
 const BG_Z = 80;   // 模态层深度缺省：高于手牌扇（静息 z≤15）、图标（z=5）、状态栏（z=6）
 
-// 网格安全带：上让标题行、下让提示行；列数穷举取"能放的最大卡"
+// 网格安全带：上让标题行、下留悬浮余量；列数穷举取"能放的最大卡"
 const GRID = { top: 29, bottom: -47, gapX: 2, gapY: 2.5, scaleMax: 0.72, marginX: 8 };
 // 悬浮抬升：正交相机下 z 不放大只压层，视觉放大全靠 scale；liftY 让邻卡错开一点
 const HOVER = { scale: 1.25, liftY: 2, liftZ: 5, rate: 10 };
@@ -42,7 +41,7 @@ export class CardGalleryObject extends THREE.Group {
     this._bgZ = bgZ;
     this._cardZ = bgZ + 1;
     this._entries = [];      // { id, obj, x, y, baseScale, hovered, t }
-    this._texts = [];        // 标题/副标题/提示面片
+    this._title = null;
     this._bg = null;
     this._opened = false;
     this.zone = null;
@@ -69,9 +68,9 @@ export class CardGalleryObject extends THREE.Group {
   /**
    * 打开画廊（幂等：先清场）。
    * @param {Array} cards 卡牌投影列表（顺序即展示顺序：行优先、行内居中）
-   * @param {object} opts  zone: 归属区域名（宿主语义透传） / title / subtitle / hint
+   * @param {object} opts  zone: 归属区域名（宿主语义透传） / title
    */
-  open(cards, { zone = null, title = '', subtitle = '', hint = '点击空白处关闭' } = {}) {
+  open(cards, { zone = null, title = '' } = {}) {
     this.close();
     this._opened = true;
     this.zone = zone;
@@ -86,10 +85,15 @@ export class CardGalleryObject extends THREE.Group {
     this._picker?.addPickable(this._bgId, this._bg, { kind: 'viewer', space: 'ui' });
 
     if (title) {
-      this._addText(title, { fontPx: 26, tint: '#f2f4fa', y: 31.5 });
-      this._addText(subtitle, { fontPx: 14, tint: '#a0a0a0', y: 27.5 });
+      const { texture, width, height } = bakeAutoLine(title, { fontPx: 26, tint: '#f2f4fa' });
+      this._title = new THREE.Mesh(
+        new THREE.PlaneGeometry(width / 10, height / 10),
+        new THREE.MeshBasicMaterial({ map: texture, transparent: true }),
+      );
+      this._title.name = title;
+      this._title.position.set(0, 31.5, this._bgZ + 0.5);
+      this.add(this._title);
     }
-    this._addText(hint, { fontPx: 13, tint: '#7a7a7a', y: UI_BOTTOM + 2.6 });
 
     const list = cards ?? [];
     if (!list.length) return;
@@ -145,13 +149,13 @@ export class CardGalleryObject extends THREE.Group {
       e.obj.dispose();
     }
     this._entries = [];
-    for (const t of this._texts) {
-      this.remove(t);
-      releaseGpuResource(t.geometry);
-      releaseGpuResource(t.material.map);
-      releaseGpuResource(t.material);
+    if (this._title) {
+      this.remove(this._title);
+      releaseGpuResource(this._title.geometry);
+      releaseGpuResource(this._title.material.map);
+      releaseGpuResource(this._title.material);
+      this._title = null;
     }
-    this._texts = [];
     this.remove(this._bg);
     releaseGpuResource(this._bg.geometry);
     releaseGpuResource(this._bg.material);
@@ -215,17 +219,5 @@ export class CardGalleryObject extends THREE.Group {
       if (!best || s > best.scale + 1e-4) best = { cols, scale: s };
     }
     return best ?? { cols: 1, scale: GRID.scaleMax };
-  }
-
-  _addText(text, opts) {
-    if (!text) return;
-    const { texture, width, height } = bakeAutoLine(text, { fontPx: opts.fontPx, tint: opts.tint });
-    const mesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(width / 10, height / 10),
-      new THREE.MeshBasicMaterial({ map: texture, transparent: true }),
-    );
-    mesh.position.set(0, opts.y, this._bgZ + 0.5);
-    this.add(mesh);
-    this._texts.push(mesh);
   }
 }

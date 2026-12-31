@@ -399,7 +399,7 @@ registerEnemy({
     return {
       kinds: ['attack'], hits: 1,
       damage: (phase === 0 ? 9 : 11) + unit.getStat('attack'),
-      note: `你每抽3张牌它攻击+2（当前+${unit.getEffectStacks('strength')}）`,
+      note: `你每抽3，它攻击+2（当前+${unit.getEffectStacks('strength')}）`,
     };
   },
 });

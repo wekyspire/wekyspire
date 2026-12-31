@@ -5,6 +5,8 @@ import { chapterStart, chapterOf, isBattleKind, kindStaticOf, deriveBattleSeed }
 import { buildRoomTable, roomOf } from '../src/core/run/runFlow.js';
 import { generateEncounter, generateSideBattle } from '../src/core/run/floorEnemyGenerator.js';
 import { battleRoomOverride } from '../src/shell/battleRoom.js';
+import { waterRings } from '../src/stage/scenes/rooms/palaceWater.js';
+import { dressLodge } from '../src/stage/scenes/rooms/palaceLodge.js';
 import { planPalace, planPalaceLayout } from '../src/stage/scenes/rooms/palacePlan.js';
 import { roomFraming, screenBox } from '../src/stage/scenes/rooms/roomFraming.js';
 import { buildKeepout, rectsIntersect } from '../src/stage/scenes/rooms/roomKeepout.js';
@@ -98,7 +100,12 @@ for (const [id, recipe] of structures) {
     emitters.push(em);
     return em;
   } };
-  const tick = () => interior.update(0.12, pool);
+  const sounds = new Set();
+  const tick = () => room.update(0.12, pool, null, id => sounds.add(id));
+  assert(room.group.getObjectByName('palace:rain'));
+  for (const [key, pin] of Object.entries(works.anchors)) {
+    if (pin) assert(pin(room.group.position.clone()).toArray().every(Number.isFinite), id + '/' + key);
+  }
   tick();
   const at = { x: -5, z: -20 };
   interactions.impact.respond(null, { at, guardBreak: true });
@@ -130,7 +137,20 @@ for (const [id, recipe] of structures) {
       assert.equal(works.state.toll, fx);
     }
   }
-  for (let j = 0; j < 48; ++j) tick();
+  const sample = {
+    seal: 'ram', post: 'packet', dial: 'high', conductor: 'blade', audience: 'fanL', banquet: 'wicks',
+  }[id];
+  const moving = sample && room.group.getObjectByName('palace:' + sample);
+  const states = new Set();
+  for (let j = 0; j < 90; ++j) {
+    tick();
+    if (sample === 'wicks') states.add(moving.geometry.attributes.position.getY(2));
+    else if (sample) states.add(moving.rotation.z + moving.position.y);
+  }
+  if (sample) assert(states.size > 5, '机构停摆 ' + sample);
+  if (id === 'seal') assert(sounds.has('oak'));
+  if (id === 'post') assert(sounds.has('deal'));
+  if (id === 'conductor') assert(sounds.has('catch'));
   assert.equal(emitters.length, 1);
   assert(emitters[0].rate > 0);
   assert(marks.mesh.geometry.attributes.position.array.every(Number.isFinite));
@@ -145,7 +165,89 @@ for (const [id, recipe] of structures) {
   again.dispose();
   flushGpuResourcesNow();
 }
+
+function ripples() {
+  const { rings, sweep, update } = waterRings();
+  const active = () => rings.filter(r => r.value.z < 2).map(r => r.value);
+  for (const at of [null, { x: NaN, z: 0 }, { x: 1 }]) sweep(at, 12);
+  sweep({ x: 0, z: 0 }, Infinity);
+  assert.equal(active().length, 0);
+  sweep({ x: 2, z: -9 }, 4);
+  update(0.03);
+  sweep({ x: 3, z: -9 }, 13);
+  assert.equal(active().length, 1);
+  assert.equal(active()[0].w, 13);
+  for (let x = 10; x <= 50; x += 10) { update(0.12); sweep({ x, z: -8 }, 5); }
+  assert.deepEqual(active().map(v => v.x).sort((a, b) => a - b), [10, 20, 30, 40, 50]);
+  update(2);
+  assert.equal(active().length, 0);
+}
+
+function lodge(id, towerFloor) {
+  const create = () => composeRoom(id, seedFor(2712, towerFloor), { towerFloor });
+  const room = create(), plan = room.recipe.lodge;
+  const { weather, interactions } = room.interior;
+  const hook = room.group.getObjectByName('palace:runner');
+  const packet = hook.getObjectByName('palace:packet');
+  assert.equal(plan.shop, id === 'shop');
+  assert.equal(plan.court, towerFloor >= 30);
+  assert.equal(room.recipe.wall.slits.length, 0);
+  assert.deepEqual([...room.interactives.keys()].sort(), id === 'camp' ? ['camp', 'training']
+    : plan.shop ? ['bank', 'shop', 'slot'] : ['camp']);
+  assert.equal(room.group.getObjectByName('palace:rain').material.depthWrite, false);
+  const sounds = [], events = [];
+  const listen = (name, params) => {
+    assert(Object.values(params).every(Number.isFinite));
+    sounds.push(name);
+  };
+  const tick = () => room.update(1 / 20, null, null, listen);
+  tick();
+  const loaded = packet.visible;
+  // 先迎风、再白光、最后听到雷。跑满一个索道周期，检查送到一封、空车返回。
+  let empty = false, lit = false, prev = 0;
+  for (let i = 0; i < 240; i++) {
+    tick();
+    if (weather.flash > 0 && !lit) { events.push('flash'); lit = true; }
+    if (weather.heard > prev) { prev = weather.heard; events.push('storm'); }
+    if (weather.wind !== 0 && !events.length) events.push('wind');
+    if (!packet.visible) empty = true;
+    assert(Number.isFinite(hook.position.y) && hook.position.x <= 43 && hook.position.x >= -32);
+  }
+  assert(loaded && empty && packet.visible);
+  assert.deepEqual(events, ['wind', 'flash', 'storm']);
+  for (const name of ['catch', 'chime', 'storm']) assert.equal(sounds.filter(x => x === name).length, 1);
+  sounds.length = 0;
+  const front = room.interactives.get(plan.shop ? 'shop' : 'camp');
+  interactions.footfall.respond(null, { at: front });
+  tick();
+  assert.equal(sounds.includes('splash'), plan.shop, '火边干燥');
+  if (plan.shop) {
+    interactions.paid.respond(null, { at: front });
+    tick(); tick();
+    assert.equal(sounds.filter(x => x === 'catch').length, 1);
+  } else {
+    room.campfire.extinguish(false);
+    if (id === 'camp') interactions.impact.respond(null, { at: room.interactives.get('training') });
+    for (let i = 0; i < 42; i++) tick();
+    assert.equal(room.campfire.level, 0);
+    if (id === 'camp') assert(sounds.includes('drop'), '落拳震落积水');
+  }
+  room.dispose();
+  const again = create();
+  assert.deepEqual(again.recipe.lodge, plan);
+  assert.equal(again.interior.weather.heard, 0);
+  if (!plan.shop) assert(!again.campfire.spent);
+  again.dispose();
+  flushGpuResourcesNow();
+}
+
+ripples();
+for (const [id, f] of [['camp', 22], ['campRest', 29], ['camp', 34], ['shop', 23], ['shop', 33]]) lodge(id, f);
+for (const f of [1, 18, 37, 52]) {
+  const plain = { ...getRecipe('camp'), towerFloor: f };
+  assert.equal(dressLodge(plain, 71), plain);
+}
 assert.equal(JSON.stringify(base), saved);
 assert.equal(gpuResourceStats().active, initial.active);
 assert.equal(gpuResourceStats().queued, initial.queued);
-console.log('南孚宫通过 ·', samples[0].length + samples[1].length, '份布局 / 六座厅堂与四场首领 / 机关与资源回收');
+console.log('南孚宫通过 ·', samples[0].length + samples[1].length, '份布局 / 六座厅堂与四场首领 / 五处值房 / 落雨、送信、机关与资源回收');

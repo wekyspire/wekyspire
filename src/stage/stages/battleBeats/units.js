@@ -14,6 +14,7 @@ import { impactPose } from '../../animator/hitPoses.js';
 import { playPose, startPose } from '../../animator/PoseMixer.js';
 import { companionRush } from '../../fx/companionRush.js';
 import { startle } from '../../animator/companionPoses.js';
+import { palaceMelee, enterCourt, stepFor } from '../../fx/scripts/enemies/palaceMelee.js';
 import { fortressMelee } from '../../fx/scripts/enemies/fortressMelee.js';
 import { runScript } from '../../fx/script.js';
 import { unitH } from '../../fx/scripts/enemies/fxPieces.js';
@@ -54,7 +55,8 @@ export const unitBeats = {
     // 瑞米和敌人的移动共用靠近、命中、回位三个时点。
     const hall = this._scene3D?.recipe;
     const lungeChoreo = !lunging ? null : remiCharge ? companionRush
-      : enemyLungeOverrideOf(src._defId) ?? (hall?.fortress || hall?.palace ? fortressMelee : null);
+      : enemyLungeOverrideOf(src._defId) ?? (hall?.palace && stepFor(src) ? palaceMelee
+        : hall?.fortress || hall?.palace ? fortressMelee : null);
 
     const h = runScript(async (ctx) => {
       // 命中演出（伤害节拍驱动）：伤害量/攻击来向在这里才有真值——
@@ -292,6 +294,12 @@ export const unitBeats = {
     // 正好以「从地上挣起来」的同一语言复苏；普通召唤 rotation.x≈0 时维持原 78° 平躺起立。
     unit.restoreBody();
     unit.showStatus();
+    if (unit._defId === 'courtSquire' && this._scene3D?.recipe?.palace) {
+      billboard.rotation.x = 0;
+      billboard.scale.y = 1;
+      this._fxRunScript(ctx => enterCourt(ctx, this._spellDeps(), unit)).promise.then(finish);
+      return;
+    }
     const startRad = Math.abs(billboard.rotation.x) > 0.1
       ? Math.abs(billboard.rotation.x)
       : THREE.MathUtils.degToRad(78);

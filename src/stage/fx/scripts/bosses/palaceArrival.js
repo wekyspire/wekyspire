@@ -1,5 +1,6 @@
 // 宫殿：剑尖、烛台、圣杯和两块答牌均跟随原画的关节。招式复用同一组画笔。
 import { PALACE_ARRIVALS } from '../../../animator/palacePoses.js';
+import { STAFF, SWORD, HAND, CENSER, CLOCK, CANDLE } from '../../../animator/palaceSockets.js';
 import { beat, ramp } from '../../unitInk.js';
 
 const gold = 0xe6bc74, chalk = 0xfff6da, steel = 0xb7d5eb, wine = 0xba5051;
@@ -7,7 +8,7 @@ const TAU = Math.PI * 2;
 
 // 剑锷到剑尖依次掠过一道光。剑尖下方的积水溅开两道向前的波纹。
 function salute({ socket, ink, shine, ground }) {
-  const tip = socket(0.026, 0.692);
+  const tip = socket(...SWORD);
   const flash = shine(tip, 0xffcd83, 0.46);
   const edge = ink(tip, p => {
     p.stroke([[-0.024, 0.004], [0.084, -0.01], [0.24, -0.042]], 0.014, chalk, 0.87);
@@ -40,7 +41,7 @@ function salute({ socket, ink, shine, ground }) {
 
 // 三支烛火逐一点燃。表盘转动，整点时一圈刻度从座钟传开。
 export function vigil({ socket, ink, shine }) {
-  const candles = [[0.009, 0.725], [0.066, 0.77], [0.125, 0.719]].map(([u, v], i) => {
+  const candles = [[0.009, 0.725], CANDLE, [0.125, 0.719]].map(([u, v], i) => {
     const wick = socket(u, v);
     const tongue = ink(wick, p => {
       p.stroke([[0, -0.021], [0, 0.008], [-0.007, 0.034], [0.004, 0.074]], 0.029, 0xff9948, 1);
@@ -48,7 +49,7 @@ export function vigil({ socket, ink, shine }) {
     });
     return { tongue, light: shine(wick, 0xff9f48, 0.31), at: 90 + i * 130 };
   });
-  const face = socket(0.817, 0.775);
+  const face = socket(...CLOCK);
   const light = shine(face, gold, 0.55);
   const hands = ink(face, p => {
     p.stroke([[0, 0.068], [0, 0], [-0.036, -0.016]], 0.0075, chalk, 0.42);
@@ -81,7 +82,7 @@ export function vigil({ socket, ink, shine }) {
 }
 
 export function benediction({ socket, ink, shine, ground }) {
-  const hand = socket(0.066, 0.804);
+  const hand = socket(...HAND);
   const lamp = shine(hand, gold, 0.48);
   const rays = ink(hand, p => {
     for (let i = 0; i < 9; i++) {
@@ -91,7 +92,7 @@ export function benediction({ socket, ink, shine, ground }) {
     }
     p.star(0, 0.018, 0.069, chalk);
   });
-  const censer = socket(0.092, 0.472);
+  const censer = socket(...CENSER);
   const bowl = shine(censer, wine, 0.39, 0.34);
   const drops = ink(censer, p => {
     p.stroke([[0, 0], [0.003, 0.084], [0.029, 0.212], [0.004, 0.29]], 0.015, wine, 0.88);
@@ -120,7 +121,7 @@ export function benediction({ socket, ink, shine, ground }) {
 export function verdict({ socket, ink, shine }, unit) {
   const yes = unit._defId === 'oracleYes';
   const color = yes ? 0x93d6f2 : 0xe98491;
-  const staff = yes ? socket(0.242, 0.767) : socket(0.225, 0.751);
+  const staff = socket(...STAFF[unit._defId]);
   const mark = ink(staff, p => {
     if (yes) {
       p.arc(0.142, 0.038, gold);

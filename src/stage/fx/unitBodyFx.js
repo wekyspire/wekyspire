@@ -176,6 +176,12 @@ export function attachUnitBodyFx(material) {
     uCalm: uniform(0),
     uTime: uniform(0),
     moonRim: false, palace: false, uRim: uniform(1),
+    uSurgeStart: uniform(-10), uSurgeRate: uniform(1), uSurgeColor: uniform(new Color()),
+    surge(color, ms) {
+      rec.uSurgeColor.value.setHex(color);
+      rec.uSurgeRate.value = 1000 / Math.max(1, ms);
+      rec.uSurgeStart.value = rec.uTime.value;
+    },
     uHit: uniform(0), uHitDir: uniform(1), uHitColor: uniform(new Color(0xffffff)),
     // map 落地（立绘异步到图）后由 setArt 调：重建 colorNode 链（无图占位色块不建效果链）。
     // 重复调用幂等（同构图命中 program 缓存）。
@@ -194,6 +200,14 @@ export function attachUnitBodyFx(material) {
         const exposure = smoothstep(0.02, 0.76, uv().y).mul(rec.uRim);
         const light = rec.palace ? vec3(0.28, 0.39, 0.51) : vec3(0.39, 0.67, 1.0);
         lit = lit.add(light.mul(edge).mul(exposure));
+        if (rec.palace) {
+          // 借用月光已采的轮廓。窄带掠过后立刻回到布料原色，连发也只替换本体的这一道光。
+          const phase = rec.uTime.sub(rec.uSurgeStart).mul(rec.uSurgeRate);
+          const d = abs(uv().y.add(uv().x.mul(0.17)).sub(phase.mul(1.64).sub(0.22)));
+          const wave = oneMinus(smoothstep(0.014, 0.19, d));
+          const rim = edge.mul(2.9).add(0.078).mul(wave);
+          lit = lit.add(rec.uSurgeColor.mul(rim));
+        }
       }
       // 刃面反光从接触侧掠过，中央留白很短。仅在主通道写入，不抬高 bloom 偏移。
       const along = uv().x.sub(0.5).mul(rec.uHitDir).add(0.5).add(uv().y.sub(0.5).mul(0.22));

@@ -213,10 +213,7 @@ export function createStagePickerKit({
     const viewer = ensurePromoteViewer();
     viewer.attachPicker(pickerNow());
     const cards = promotes.targets.map(t => ({ uniqueID: t.defId, ...withLabels(t.view) }));
-    viewer.open(cards, {
-      title: `升级方向 · ${promotes.name}`,
-      hint: '点击空白处返回卡组',
-    });
+    viewer.open(cards, { title: `升级方向 · ${promotes.name}` });
   }
 
   function closePromoteViewer() { promoteViewer?.close(); }
@@ -719,7 +716,7 @@ export function createStagePickerKit({
      * 数据边界：kit 不读 run——条目由编排器经 core 的 deckViewEntries(run) 下发
      * （{uniqueID, defId, power, view}）；view 缺失（def 未注册等异常）退 defId 占位
      * 烘焙（与 openDevourPicker 兜底同款），不拦开界面。
-     * @returns 是否打开（恒 true；条目空 = 画廊显示「空空如也」背板）
+     * @returns 是否打开（恒 true，空卡组也保留标题）
      */
     openDeckViewer(entries = []) {
       // 升级方向索引（拾取 id → promotes 段）：点卡时查这里弹子层
@@ -733,7 +730,7 @@ export function createStagePickerKit({
       });
       const viewer = ensureDeckViewer();
       viewer.attachPicker(pickerNow());
-      viewer.open(cards, { title: `卡组 · ${cards.length} 张` });
+      viewer.open(cards, { title: '卡组' });
       return true;
     },
 

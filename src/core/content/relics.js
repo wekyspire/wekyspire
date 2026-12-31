@@ -239,7 +239,7 @@ registerRelic({
 
 registerRelic({
   id: 'lubricant', name: '润滑油', rarity: 'C', cost: 1,
-  description: '第二回合开始时，抽 4 牌。',
+  description: '第二回合开始时，抽4。',
   flavor: '请正确、正当地使用此物品',
   // 「回合抽牌之后再抽一次」：挂 P3 回合抽牌指令（reason 'turnStart'）的 POST，
   // 在自然抽牌（抽到容量）之后追加一枚**独立的** 4 张抽牌——满手也照抽 4（吃超载
@@ -356,7 +356,7 @@ registerRelic({
 
 registerRelic({
   id: 'adrenalineSyringe', name: '肾上腺素注射器', rarity: 'C', cost: 1,
-  description: '每场战斗中，第一次单次造成超过 15 点伤害后，抽 3 牌。',
+  description: '每场战斗中，第一次单次造成超过 15 点伤害后，抽3。',
   flavor: '其中装填的的的确确是肾上腺素，不要怀疑',
   subscriptions: () => [{
     when: DealDamageInstruction,
@@ -373,7 +373,7 @@ registerRelic({
 
 registerRelic({
   id: 'masterInsight', name: '宗师的心得', rarity: 'C', cost: 1,
-  description: '每场战斗打出的第三张牌，打出后抽 1 牌。',
+  description: '每场战斗打出的第三张牌，打出后抽1。',
   // 铭刻（flavor：tooltip 效果描述后另起一段展示）——叠炎体系
   // 「与燃烧博弈」的设计哲学注脚：收益与风险并存
   flavor: '不要玩火，不要玩火，玩火必自焚',
@@ -487,7 +487,7 @@ registerRelic({
 
 registerRelic({
   id: 'ancientTome', name: '古书序章', rarity: 'B', cost: 2, acquisition: ['gurpas'], // SHOP.md §二：仅在古尔帕斯的店出售
-  description: '战斗开始时，抽 2 张牌；本场战斗手牌上限 +1。',
+  description: '战斗开始时，抽2；本场战斗手牌上限 +1。',
   flavor: '很少有人在意这本书的内容了',
   battleModifiers: { maxHandSize: 1 },
   onBattleStart(ctx) {
@@ -786,7 +786,7 @@ registerRelic({
 // 软补 dump 不补牌的痛点；限每回合 1 次，不破坏「弃牌=止损」的定位。
 registerRelic({
   id: 'scavengerPouch', name: '拾荒者的口袋', rarity: 'B', cost: 1,
-  description: '每回合你第一次弃牌时，抽 1 张牌。',
+  description: '每回合你第一次弃牌时，抽1。',
   flavor: '破铜烂铁也是钱',
   subscriptions: () => [{
     when: DumpCardsInstruction,
@@ -874,7 +874,7 @@ registerRelic({
 // 咏唱引擎不吃这件收益）。
 registerRelic({
   id: 'squirrelHoard', name: '囤囤鼠之宝藏', rarity: 'C', cost: 1,
-  description: '你的回合结束时，若自由牌不多于 2 张，下回合多抽 1 张。',
+  description: '你的回合结束时，若自由牌不多于 2 张，下回合多抽1。',
   flavor: '囤囤囤囤囤',
   subscriptions: () => [{
     when: PlayerTurnEndInstruction,

@@ -8,7 +8,9 @@ import { HIT_POSES } from '../stage/animator/hitPoses.js';
 import { DRAW, PUNCH, THROW, GUARD } from '../stage/animator/castPoses.js';
 import { STRIKES, RAKE, RIP } from '../stage/animator/strikePoses.js';
 import { PYRO, KARDAS, MEFM, PANGOLIN, SOURCE } from '../stage/animator/bossPoses.js';
-import { PALACE_ARRIVALS, palaceAction } from '../stage/animator/palacePoses.js';
+import { THRUST, SHOULDER, KNIFE, MARCH } from '../stage/animator/palaceSteps.js';
+import { palaceEdge } from '../stage/fx/scripts/enemies/palaceMelee.js';
+import { PALACE_ARRIVALS, palaceAction, STILL, CHIME, DECREE, OATH, PRAYER, POUR, VERDICT, WARD, PASS, ANSWER, ALONE } from '../stage/animator/palacePoses.js';
 import { palaceActCues } from '../stage/fx/scripts/enemies/palaceActs.js';
 import { startArrival } from '../stage/fx/scripts/bosses/arrival.js';
 
@@ -19,7 +21,7 @@ const clips = {
   },
   营地: {
     listen: [ROOM_POSES.listen], warm: [ROOM_POSES.warm], rest: [ROOM_POSES.rest],
-    measure: [ROOM_POSES.ready], train: [ROOM_POSES.strike],
+    measure: [ROOM_POSES.ready], train: [ROOM_POSES.strike], rain: [ROOM_POSES.rain],
   },
   敌方受力: {
     gel: [HIT_POSES.gel, 'slime'], shell: [HIT_POSES.shell, 'hedgehog'],
@@ -28,7 +30,8 @@ const clips = {
     tick: [HIT_POSES.tick, 'mossBallA'],
   },
   近战: {
-    thrust: [STRIKES.guard, 'knightCommander'], ambush: [STRIKES.rogue, 'corpAssassin'], sweep: [STRIKES.moth, 'motherNymph'],
+    thrust: [THRUST, 'knightCommander'], ambush: [KNIFE, 'corpAssassin'], shoulder: [SHOULDER, 'corpGuard'],
+    sweep: [STRIKES.moth, 'motherNymph'],
     ram: [STRIKES.shell, 'hedgehog'], dive: [STRIKES.flight, 'buzzbugA'],
     pounce: [wolfSpring, 'snowwolf'], snap: [wolfSnap, 'snowwolf'],
     finish: [wolfFinish, 'snowwolf'], retreat: [wolfRetreat, 'snowwolf'],
@@ -39,8 +42,17 @@ const clips = {
     cloak: [HIT_POSES.rogue, 'spy'], moth: [HIT_POSES.moth, 'nymph'], boiler: [HIT_POSES.engine, 'burnBot'],
     powder: [palaceAction('nymph', 'moth'), 'nymph'],
     bolt: [palaceAction('wireGuard', 'guard', false, 'forkedBolt'), 'wireGuard', 'forkedBolt'],
+    grounded: [palaceAction('wireGuard', 'guard', false, 'grounded'), 'wireGuard', 'grounded'],
+    receipt: [palaceAction('lampClerk', 'robe', false, 'receipt'), 'lampClerk', 'receipt'],
     horn: [palaceAction('lateBugler', 'robe'), 'lateBugler', 'rollCall'],
     abacus: [palaceAction('lampClerk', 'robe'), 'lampClerk', 'abacus'],
+  },
+  宫中仪典: {
+    decree: [DECREE, 'knightCommander', 'order'], march: [MARCH, 'courtSquire'], oath: [OATH, 'courtSquire'],
+    toll: [CHIME, 'candleWarden', 'toll'], muted: [STILL, 'candleWarden', 'muted'],
+    prayer: [PRAYER, 'bishopMarchand', 'prayer'], pour: [POUR, 'bishopMarchand', 'pour'],
+    yes: [VERDICT, 'oracleYes', 'yes'], no: [VERDICT, 'oracleNo', 'no'], ward: [WARD, 'oracleNo', 'twinWard'],
+    pass: [PASS, 'oracleNo'], answer: [ANSWER, 'oracleYes'], alone: [ALONE, 'oracleYes'],
   },
   首领登场: {
     ...Object.fromEntries(Object.entries(PALACE_ARRIVALS).map(([id, clip]) => [id, [clip, id]])),
@@ -126,14 +138,19 @@ export function installMotionPreview({ player, enemy, selectEnemy, actors, prepa
       const stride = player.position.clone().sub(home);
       stride.y = 0;
       stride.setLength(8);
-      const paint = fx && palaceActCues({
+      const paint = [THRUST, KNIFE, SHOULDER].includes(clip) ? palaceEdge(owner, actor, clip) : fx && palaceActCues({
         ctx: owner, unit: actor, kinds: ['attack'], args: { fx, hits: fx === 'forkedBolt' ? 4 : 2 },
       }, fx === 'forkedBolt' ? 0x8de8ff : 0xf0b761, clip).paint;
       const reaction = Object.values(HIT_POSES).includes(clip);
-      if (attack) owner.onKill(() => actor.position.copy(home));
+      const moves = attack || clip === MARCH;
+      if (clip === MARCH) stride.set(5.4, 0, -11.7);
+      if (moves) owner.onKill(() => actor.position.copy(home));
       track = startPose(owner, actor, clip, {
         lane: 'preview', direction: attack || (!defId && reaction) ? -1 : 1,
-        onFrame: attack ? (_, pose) => actor.position.copy(home).addScaledVector(stride, pose.travel) : paint,
+        onFrame: moves ? (ms, pose) => {
+          actor.position.copy(home).addScaledVector(stride, pose.travel);
+          if (paint) paint(ms);
+        } : paint,
       });
     }
   }

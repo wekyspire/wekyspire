@@ -1,8 +1,16 @@
 // 公署的印机和邮格。看得见纸张送来，印机压下，出件格却上着锁。
 import { K, P, shade } from '../kit/index.js';
+import { inkStrokes } from '../../fx/inkGeometry.js';
 import { joint } from './palaceCraft.js';
 
-function drawers({ block, diamond }, rng, n, rows, width, z, y) {
+// 信件用上边作转轴，索道和收信口用同一枚蜡印。
+export function packet(j) {
+  j.block(0, -1.4, 0, 4.58, 2.8, 0.32, P.parchment, 'cloth');
+  for (const d of [-1, 1]) j.beam([2.24 * d, 0, 0.18], [0, -1.67, 0.18], 0.125, P.wood, 'wood');
+  j.face(0, -1.59, 0.26, 0.48, 0.18, P.potionRed, 'cloth', 7);
+}
+
+export function drawers({ block, diamond }, rng, n, rows, width, z, y) {
   const dx = width / n;
   const h = 2.85;
   block(0, y + rows * h / 2, z - 1.47, width + 0.62, rows * h + 0.66, 2.9, P.woodDark, 'wood');
@@ -60,7 +68,7 @@ export function buildOffice(kit, moving, plan, rng) {
     drawers(kit, rng, 5, 5, 23.4, -3.35, 8.2);
     block(0, 23.5, -4, 25.64, 1.5, 4.22, P.wood, 'wood');
     block(0, 23.32, -1.74, 25.58, 0.34, 0.22, P.gold, 'metal');
-    // 黄铜翻板搭在杆上，风只揭动缝里卡住的一角信纸。
+    // 邮格上方送出的信翻落在捆上。底下的取件口仍锁着。
     for (const d of [-1, 1]) {
       const x = d * 11.9;
       block(x, 12.5, 0.43, 1.3, 24.9, 1.3, P.woodDark, 'wood');
@@ -73,7 +81,10 @@ export function buildOffice(kit, moving, plan, rng) {
     for (const dir of [-1, 1]) beam([dir * 4.82, 19.28, 0.26], [0, 16.55, 0.26], 0.22, P.wood, 'wood');
     face(0, 16.65, 0.35, 0.83, 0.28, P.potionRed, 'cloth', 8);
     letters(1.3, 7.28, 2.67, 7, 4.9);
-    return { flap: joint(moving, 'flap', rng, 1.35, 10.32, 4.18, k => {
+    block(0, 14.37, 0, 6.4, 0.52, 1.84, P.woodDark, 'wood');
+    block(0, 14.23, 0.98, 6.38, 0.16, 0.36, P.copper, 'metal');
+    const mail = joint(moving, 'packet', rng, 0, 14.15, 0.96, packet);
+    return { mail, flap: joint(moving, 'flap', rng, 1.35, 10.32, 4.18, k => {
       k.block(0, -1.66, 0, 4.82, 3.38, 0.1, P.flour, 'cloth');
       k.diamond(1.4, -2.44, 0.09, 0.74, P.blood, 'cloth');
       for (let i = 0; i < 3; i++) k.block(-0.97, -0.73 - i * 0.43, 0.09, 1.9, 0.12, 0.11, P.clayDark, 'cloth');
@@ -97,7 +108,15 @@ export function buildOffice(kit, moving, plan, rng) {
   diamond(0, 21.66, 4, 1.52, P.gold);
   block(0, 7.34, 2.53, 7.43, 0.1, 4.5, P.flour, 'cloth');
   face(0, 7.45, 2.51, 1.85, 0.06, P.potionRed, 'cloth').rotation.x = 0;
-  return { ram: joint(moving, 'ram', rng, 0, 7.52, 1.74, k => {
+  const pen = inkStrokes();
+  pen.arc(1, 0.12, 0xffb670);
+  pen.arc(0.83, 0.07, 0xff8553);
+  const seal = pen.mesh({ glow: true, opacity: 0 });
+  seal.name = 'palace:seal';
+  seal.position.set(0, 7.53, 2.51);
+  seal.rotation.x = -Math.PI / 2;
+  moving.add(seal);
+  return { seal, ram: joint(moving, 'ram', rng, 0, 7.52, 1.74, k => {
     k.spindle(0, 8.2, 0, 1.1, 15.92, P.iron);
     k.spindle(0, 4.33, 0, 1.88, 3.6, P.copper, 1.24);
     k.block(0, 1.15, 0, 6.17, 2.25, 4.02, P.copper, 'metal');

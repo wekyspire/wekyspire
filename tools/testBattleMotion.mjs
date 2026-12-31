@@ -1,4 +1,4 @@
-// 第一章动作的无头回归。剧本时钟、显示姿势、网格与命中门都不需要浏览器。
+// 战斗动作的无头回归。剧本时钟、显示姿势、网格与命中门都不需要浏览器。
 import assert from 'node:assert/strict';
 import { Scene, PointLight, Group } from 'three';
 import '../src/core/content/index.js';
@@ -9,7 +9,8 @@ import { dustLanding } from '../src/stage/fx/scripts/enemies/fxPieces.js';
 import { resolveDamageFx } from '../src/stage/fx/spells/damageFx.js';
 import { PoseMixer, startPose, playPose, poseClip } from '../src/stage/animator/PoseMixer.js';
 import { StageAnimator } from '../src/stage/animator/StageAnimator.js';
-import { PALACE_ARRIVALS, palaceAction } from '../src/stage/animator/palacePoses.js';
+import { KNIFE, MARCH, SHOULDER, THRUST } from '../src/stage/animator/palaceSteps.js';
+import { PALACE_ARRIVALS, palaceAction, ANSWER, ALONE, PASS, PRESENT } from '../src/stage/animator/palacePoses.js';
 import { ROOM_POSES } from '../src/stage/animator/roomPoses.js';
 import { wolfSpring, wolfSnap, wolfFinish, wolfRetreat } from '../src/stage/animator/houndPoses.js';
 import { foxRush, startle, watchFox } from '../src/stage/animator/companionPoses.js';
@@ -21,6 +22,42 @@ import * as casts from '../src/stage/animator/castPoses.js';
 import { bodyType, createStandeeSkin } from '../src/stage/animator/standeeSkin.js';
 import { runScript } from '../src/stage/fx/script.js';
 import { createProjectileTracker, trackedGate } from '../src/stage/fx/spells/projectileTrack.js';
+import { createBattleSigns } from '../src/stage/fx/battleSigns.js';
+
+// 两杖任一端失去同伴，余光都要跟着仍在摆动的那一端收回。直接读档没有断弦声。
+for (const left of [true, false]) {
+  const scene = new Scene(), units = new Map(), cues = [];
+  const pair = ['oracleYes', 'oracleNo'].map((defId, i) => {
+    const actor = Object.assign(new Group(), {
+      _defId: defId, _rig: new Group(), hasArt: true,
+      bodyAnchor(u, v, out) { return out.copy(this.position); },
+    });
+    actor.position.set(i * 28 - 14, 17 + i, 0);
+    units.set(defId, actor);
+    return { uniqueID: defId, defId, hp: 10, intention: { fx: i ? 'no' : 'twinWard' } };
+  });
+  const survivor = pair[left ? 0 : 1], tip = units.get(survivor.uniqueID).position;
+  const signs = createBattleSigns(scene, units, name => cues.push(name));
+  signs.sync([survivor]);
+  signs.update(0.1);
+  assert.equal(scene.children.length, 0);
+  signs.sync(pair);
+  signs.update(0.1);
+  const [thread, spark] = scene.children[0].children;
+  const span = thread.scale.x;
+  for (let i = 0; i < 16; i++) {
+    tip.y += 0.1;
+    signs.sync([survivor]);
+    signs.update(1 / 30);
+    if (i === 8) assert(thread.scale.x > 0 && thread.scale.x < span);
+  }
+  assert(thread.position.distanceTo(tip) < 1e-5 && spark.position.distanceTo(tip) < 1e-5);
+  signs.update(0.1);
+  assert(!scene.children[0].visible);
+  assert.deepEqual(cues, ['steel']);
+  signs.dispose();
+  assert.equal(scene.children.length, 0);
+}
 
 assert.throws(() => poseClip('错字', [[0], [10, { sqush: 1 }]]));
 assert.throws(() => poseClip('倒序', [[0], [5], [4]]));
@@ -271,7 +308,7 @@ const walk = poseClip('换脚', [[0], [120, { stride: 1, bend: 0.04, twist: 0.11
 const rigs = [
   ['beast', 722 / 473, 'snowwolf'], ['shell', 1.1, 'hedgehog'], ['gel', 1.12, 'slime'],
   ['companion', 397 / 443, 'remi'], ['companion', 405 / 443, 'remi_front'],
-  ['guard', 0.60, 'palaceGuard'], ['guard', 0.77, 'wireGuard'], ['guard', 0.26, 'sniper'],
+  ['guard', 0.56, 'courtSquire'], ['guard', 0.36, 'corpGuard'], ['guard', 0.60, 'palaceGuard'], ['guard', 0.77, 'wireGuard'], ['guard', 0.26, 'sniper'],
   ['robe', 0.96, 'lampClerk'], ['robe', 0.74, 'lateBugler'], ['robe', 0.52, 'channeler'],
   ['rogue', 0.32, 'killer'], ['engine', 1.26, 'burnBot'], ['moth', 1.01, 'nymph'],
   ['guard', 0.82, 'knightCommander'], ['robe', 0.89, 'candleWarden'], ['robe', 0.54, 'bishopMarchand'],
@@ -291,16 +328,25 @@ for (const [kind, w, id, entrance] of rigs) {
   const rest = p.array.slice();
   const clips = [HIT_POSES[kind], HIT_POSES.stagger, HIT_POSES.dodge, HIT_POSES.brace, HIT_POSES.tick];
   if (entrance) clips.push(entrance);
-  if (id === 'wireGuard') clips.push(palaceAction(id, kind, false, 'forkedBolt'));
+  const act = (fx, ...kinds) => palaceAction(id, kind, false, fx, kinds);
+  if (id === 'wireGuard') clips.push(act('forkedBolt'), act('grounded'));
+  if (id === 'candleWarden') clips.push(act('toll'), act('muted'));
+  if (id === 'bishopMarchand') clips.push(act(null, 'buff'));
+  if (id === 'lampClerk') clips.push(act('receipt'));
+  if (id === 'oracleYes' || id === 'oracleNo') clips.push(act('twinWard'), PASS, ANSWER, ALONE);
+  if (id === 'knightCommander') clips.push(THRUST, act(null, 'defend'));
+  else if (kind === 'guard') clips.push(SHOULDER);
+  if (id === 'courtSquire') clips.push(MARCH);
+  if (kind === 'rogue') clips.push(KNIFE);
   if (PALACE_ARRIVALS[id]) clips.push(PALACE_ARRIVALS[id]);
-  if (['guard', 'rogue', 'engine', 'moth', 'robe'].includes(kind)) clips.push(palaceAction(id, kind));
+  if (['guard', 'rogue', 'engine', 'moth', 'robe'].includes(kind)) clips.push(palaceAction(id, kind), PRESENT);
   if (kind === 'guard' || kind === 'rogue') clips.push(palaceAction(id, kind, true));
   if (STRIKES[kind]) clips.push(STRIKES[kind]);
   if (id === 'youngRakshasa') clips.push(RIP);
   if (id === 'snowwolf') clips.push(wolfSpring, wolfSnap, wolfFinish, wolfRetreat);
   if (kind === 'knight' || kind === 'companion') clips.push(walk);
-  if (kind === 'knight') clips.push(...Object.values(casts), FACE_GATE, watchFox, ROOM_POSES.warm, ROOM_POSES.rest, ROOM_POSES.ready, ROOM_POSES.strike);
-  if (kind === 'companion') clips.push(foxRush, startle, ROOM_POSES.sit, ROOM_POSES.alert, ROOM_POSES.happy, ROOM_POSES.sleepy, ROOM_POSES.curious, ROOM_POSES.lookback);
+  if (kind === 'knight') clips.push(...Object.values(casts), FACE_GATE, watchFox, ROOM_POSES.rain, ROOM_POSES.warm, ROOM_POSES.rest, ROOM_POSES.ready, ROOM_POSES.strike);
+  if (kind === 'companion') clips.push(foxRush, startle, ROOM_POSES.ears, ROOM_POSES.sit, ROOM_POSES.alert, ROOM_POSES.happy, ROOM_POSES.sleepy, ROOM_POSES.curious, ROOM_POSES.lookback);
   const restPose = winterPose({ side: kind === 'knight' ? 'player' : 'enemy', _defId: id });
   if (restPose) clips.push(restPose.clip);
   for (const clip of clips) {

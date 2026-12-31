@@ -11,9 +11,11 @@ const REMI_ART = {
   back: { file: 'unit_remi.webp', facing: 1 },
 };
 
-export function createRoomUnits({ scene, unitArt, remi = false, sword = false, room, sounds, seed = 0 } = {}) {
+export function createRoomUnits({ scene, unitArt, remi = false, sword = false, room, sounds, notify, seed = 0 } = {}) {
   const units = new Map(), directed = new Set();
   const rng = createRng(seed + ':actors');
+  const weather = room?.interior?.weather;
+  let heard = weather?.heard;
   const fire = room?.interactives?.get('camp');
   const post = room?.interactives?.get('training');
   const home = fire
@@ -21,6 +23,7 @@ export function createRoomUnits({ scene, unitArt, remi = false, sword = false, r
     : { x: -8, z: -6 };
   function step(n, position) {
     const left = n % 2 === 1;
+    if (weather) notify?.('footfall', { at: position, force: 0.57 });
     sounds?.play(left ? 'boot' : 'heel', { pan: position.x / 52, rate: left ? 0.89 : 0.96 });
   }
   function spawn(name, art, standeeHeight, x, z) {
@@ -103,6 +106,7 @@ export function createRoomUnits({ scene, unitArt, remi = false, sword = false, r
       blendMs: 64, onCue: name => {
         if (name !== 'impact') return;
         onImpact();
+        if (weather && post) notify?.('impact', { at: post, severity: 5 });
         if (free(fox)) fox.setPose('alert');
       },
     }).whenDone();
@@ -127,6 +131,16 @@ export function createRoomUnits({ scene, unitArt, remi = false, sword = false, r
       if (args.wait) await track.whenDone();
     }
     else actor.face(args.dir);
+  }
+
+  // 只在空闲远景里听雷。正在执行剧情、走位、聚焦或查看机器时错过这一声，不在归位后补演。
+  function hearThunder() {
+    if (heard === weather?.heard) return;
+    heard = weather.heard;
+    if (focus || glance) return;
+    if (free(knight) && !knight.moving) knight.setPose('rain');
+    if (free(fox) && !fox.moving) fox.setPose('ears');
+    idleIn = 3.25;
   }
 
   function idle() {
@@ -159,6 +173,7 @@ export function createRoomUnits({ scene, unitArt, remi = false, sword = false, r
         glance = hover;
         if (hover) look(hover);
       }
+      hearThunder();
       idleIn -= dt;
       if (idleIn <= 0) idle();
       for (const actor of units.values()) actor.tick(dt, camera, key);

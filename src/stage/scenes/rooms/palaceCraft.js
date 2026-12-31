@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { K, P, shade, mergeStatic } from '../kit/index.js';
 import { masonry } from './masonry.js';
 
-export function palaceCraft(root, rng) {
+export function palaceCraft(root, rng, wicks) {
   const kit = masonry(root, rng);
   const { put, block, beam } = kit;
   function spindle(x, y, z, radius, height, color = P.gold, top = radius, family = 'metal', seg = 9) {
@@ -47,6 +47,10 @@ export function palaceCraft(root, rng) {
   function candle(x, y, z, h = 1.8) {
     spindle(x, y + 0.15, z, 0.61, 0.3, P.copper, 0.68);
     spindle(x, y + h / 2, z, 0.34, h, P.wax, 0.3, 'stone', 6);
+    if (wicks) {
+      wicks.push({ x, y: y + h, z });
+      return;
+    }
     const flame = spindle(x, y + h + 0.52, z, 0.24, 0.94, P.bread, 0, 'unlit', 5);
     K.gradeY(flame, P.straw, P.wax);
   }

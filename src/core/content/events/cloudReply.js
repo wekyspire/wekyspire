@@ -14,7 +14,7 @@ registerEvent({
     const choices = [];
     const available = relicPool(run, { sources: ['event'] });
     if (hasFlag(run, 'cloudLetter') && available.some(r => r.id === 'rainStamp')) {
-      choices.push({ id: 'letter', label: '“我这儿晴。你那儿呢？”', hint: '寄回信，获回邮信封。每场战斗第 2 回合多抽 2 张牌，行动力 +1' });
+      choices.push({ id: 'letter', label: '“我这儿晴。你那儿呢？”', hint: '寄回信，获回邮信封。每场战斗第 2 回合多抽2，行动力 +1' });
     }
     if (hasFlag(run, 'cloudSample') && available.some(r => r.id === 'cloudBottle')) {
       choices.push({ id: 'sample', label: '把瓶子放在窗外晒一晒', hint: '获一瓶晴天。回合末留两张未咏唱的手牌，下回合多 4 护盾' });
